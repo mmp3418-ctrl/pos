@@ -1,36 +1,116 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# منظومة المتجر
 
-## Getting Started
+تطبيق ويب أحادي المستأجر لنقاط البيع وإدارة المتجر، بواجهة عربية واتجاه RTL.
 
-First, run the development server:
+المرحلة الحالية تشمل تأسيس المشروع ومخطط قاعدة البيانات. واجهات البيع والمخزون والتقارير لم تُبنَ بعد.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## التقنيات
+
+- Next.js App Router
+- TypeScript
+- Tailwind CSS
+- Supabase (PostgreSQL + Auth)
+- Lucide React
+
+## هيكل المجلدات
+
+```text
+src/app/(auth)/login                 صفحة تسجيل الدخول
+src/app/(dashboard)                  هيكل الإدارة وصفحاته المؤقتة
+src/components/ui                    مكونات واجهة عامة
+src/components/pos                   مكونات نقطة البيع (لاحقًا)
+src/components/layout                هيكل التنقل
+src/lib/supabase                     عملاء المتصفح والخادم
+src/lib/utils.ts                     تنسيق العملة والتاريخ وتطبيع الباركود
+src/types/database.ts                أنواع الجداول ودالة complete_sale
+src/middleware.ts                    حماية المسارات وتحديث جلسة Supabase
+supabase/migrations/001_initial_schema.sql  المخطط وRLS ودالة البيع
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## الإعداد
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. انسخ ملف البيئة أو استخدم `.env.local` إن كان موجودًا:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+copy .env.example .env.local
+```
 
-## Learn More
+2. ضع قيم مشروع Supabase في `.env.local`:
 
-To learn more about Next.js, take a look at the following resources:
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+لا تضع مفتاح `service_role` في أي متغير `NEXT_PUBLIC_*`. ملف `.env.local` مستبعد من Git.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+3. في Supabase SQL Editor الصق محتوى:
 
-## Deploy on Vercel
+```text
+supabase/migrations/001_initial_schema.sql
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+ثم نفّذ الاستعلام. الملف قابل لإعادة التشغيل.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+4. أنشئ مستخدمًا من Authentication. الصف في `profiles` يُنشأ تلقائيًا بدور `cashier`. عيّن أول مدير بهذا الاستعلام بعد استبدال المعرّف:
+
+```sql
+UPDATE public.profiles
+SET role = 'admin'
+WHERE id = 'USER_UUID';
+```
+
+5. ثبّت الحزم وشغّل بيئة التطوير:
+
+```bash
+npm install
+npm run dev
+```
+
+6. افتح [http://localhost:3000/login](http://localhost:3000/login).
+
+## الأوامر
+
+| الأمر | الوظيفة |
+| --- | --- |
+| `npm run dev` | تشغيل خادم التطوير |
+| `npm run build` | بناء نسخة الإنتاج |
+| `npm run start` | تشغيل نسخة الإنتاج |
+| `npm run lint` | فحص ESLint |
+
+## قاعدة البيانات
+
+الجداول: `store_settings`, `profiles`, `categories`, `products`, `stock_movements`, `customers`, `suppliers`, `shifts`, `sales`, `sale_items`, `purchases`, `purchase_items`, `expenses`, `payments`.
+
+- المبالغ والكميات مخزّنة كـ `NUMERIC(14, 3)` لأن الدينار الليبي يستخدم ثلاث خانات عشرية.
+- المخزون لا ينزل تحت الصفر على مستوى القاعدة.
+- أرقام فواتير البيع متسلسلة عبر `sale_invoice_seq` وبالشكل `INV-000001`.
+- `complete_sale` تنفّذ البيع في معاملة واحدة: التحقق من الوردية والمخزون، تثبيت تكلفة الصنف، خصم الكمية، تسجيل الحركة، وتحديث رصيد العميل عند البيع الآجل أو الجزئي.
+
+## الصلاحيات
+
+- المدير: وصول كامل.
+- الكاشير: قراءة الأصناف/التصنيفات/العملاء/الإعدادات النشطة، فتح وقراءة ورديته، إنشاء المبيعات ومصروفاته، وقراءة مبيعاته.
+- الكاشير لا يعدّل إعدادات المتجر، ولا يحذف المبيعات، ولا يقرأ المشتريات أو بنودها أو الموردين.
+- دور الحساب يُؤخذ من `app_metadata` فقط عند إنشاء المستخدم، والقيمة الافتراضية `cashier`.
+
+## المصادقة والمسارات
+
+- المستخدم غير المسجّل يُحوَّل إلى `/login`.
+- المستخدم المسجّل يُحوَّل من `/login` إلى لوحة التحكم.
+
+## العملة والتاريخ
+
+- إعداد المتجر الافتراضي: `LYD` و`ar-LY` والمنطقة `Africa/Tripoli`.
+- `formatCurrency` ما زال يستخدم وحدات صغرى صحيحة إلى أن تُربط واجهات البيع بالإعدادات.
+- `normalizeBarcodeInput` يوحّد إدخال الماسح قبل البحث.
+
+## الطباعة
+
+`src/app/globals.css` يتضمن قواعد `@media print` لإيصالات حرارية بعرض 80مم. أخفِ عناصر الواجهة بـ `no-print` وضع محتوى الإيصال داخل `.thermal-receipt`.
+
+## حدود المرحلة الحالية
+
+- الصفحات الداخلية مؤقتة.
+- لا توجد شاشات CRUD أو نقطة بيع بعد.
+- دالة `complete_sale` جاهزة للاستدعاء من التطبيق لاحقًا.
