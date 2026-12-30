@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans_Arabic } from "next/font/google";
+import { IBM_Plex_Sans_Arabic } from "next/font/google";
 
 import "./globals.css";
 
@@ -7,13 +7,6 @@ const ibmPlexArabic = IBM_Plex_Sans_Arabic({
   subsets: ["arabic", "latin"],
   weight: ["400", "500", "600", "700"],
   variable: "--font-ibm-plex-arabic",
-  display: "swap",
-});
-
-const ibmPlexMono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  variable: "--font-ibm-plex-mono",
   display: "swap",
 });
 
@@ -27,9 +20,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="ar"
       dir="rtl"
-      className={`${ibmPlexArabic.variable} ${ibmPlexMono.variable} dark h-full antialiased`}
+      className={`${ibmPlexArabic.variable} ${ibmPlexArabic.className} min-h-dvh antialiased`}
     >
-      <body className="min-h-full bg-background font-sans text-foreground">
+      <body className="min-h-dvh overflow-x-hidden bg-background text-foreground">
         {children}
       </body>
     </html>

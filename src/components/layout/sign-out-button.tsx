@@ -50,13 +50,13 @@ export function SignOutButton() {
         type="button"
         onClick={handleSignOut}
         disabled={isPending}
-        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-border bg-surface-raised px-3 text-sm font-medium text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-60"
+        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-60"
       >
         <LogOut className="size-4" aria-hidden="true" />
         {isPending ? "جارٍ الخروج..." : "تسجيل الخروج"}
       </button>
       {error ? (
-        <p role="alert" className="text-xs text-danger">
+        <p role="alert" className="text-sm text-foreground">
           {error}
         </p>
       ) : null}

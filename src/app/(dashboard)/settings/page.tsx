@@ -1,10 +1,21 @@
-import { PlaceholderPage } from "@/components/ui/placeholder-page";
+import { RoleGuard } from "@/components/auth/RoleGuard";
+import { SettingsWorkspace } from "@/components/settings/SettingsWorkspace";
+import { loadStoreSettings } from "@/lib/data/settings";
+import { createClient } from "@/lib/supabase/server";
 
-export default function SettingsPage() {
+export const metadata = {
+  title: "الإعدادات | منظومة المتجر",
+};
+
+export default async function SettingsPage() {
   return (
-    <PlaceholderPage
-      title="الإعدادات"
-      description="اسم المتجر والعملة والضريبة وإعدادات الإيصال ستُضبط من هنا لاحقًا."
-    />
+    <RoleGuard allow={["admin"]}>
+      <SettingsLoader />
+    </RoleGuard>
   );
+}
+
+async function SettingsLoader() {
+  const settings = await loadStoreSettings(await createClient());
+  return <SettingsWorkspace initial={settings} />;
 }

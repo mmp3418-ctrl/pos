@@ -7,14 +7,15 @@ export type Json =
   | Json[];
 
 export type UserRole = "admin" | "cashier";
-export type PaymentMethod = "cash" | "card" | "transfer" | "credit";
+export type PaymentMethod = "cash" | "card" | "transfer" | "credit" | "mixed";
 export type DocumentStatus =
   | "draft"
   | "issued"
   | "paid"
   | "partially_paid"
   | "void"
-  | "refunded";
+  | "refunded"
+  | "partial_refund";
 export type ShiftStatus = "open" | "closed";
 export type StockMovementType =
   | "sale"
@@ -27,6 +28,7 @@ export type PaymentDirection = "in" | "out";
 export type StoreSettings = {
   id: boolean;
   store_name: string;
+  logo_url: string | null;
   phone: string | null;
   address: string | null;
   currency_code: string;
@@ -35,6 +37,7 @@ export type StoreSettings = {
   tax_rate: number;
   receipt_header: string | null;
   receipt_footer: string | null;
+  hardware_config?: Json;
   created_at: string;
   updated_at: string;
 };
@@ -98,6 +101,7 @@ export type Supplier = {
 export type Shift = {
   id: string;
   cashier_id: string;
+  user_id?: string;
   status: ShiftStatus;
   opening_cash: number;
   closing_cash: number | null;
@@ -115,6 +119,7 @@ export type Sale = {
   customer_id: string | null;
   shift_id: string;
   cashier_id: string;
+  created_by?: string | null;
   subtotal: number;
   discount: number;
   total: number;
@@ -135,6 +140,7 @@ export type SaleItem = {
   unit_price: number;
   unit_cost: number;
   line_total: number;
+  total?: number;
   created_at: string;
 };
 
@@ -206,16 +212,136 @@ export type StockMovement = {
 export type CompleteSaleItemInput = {
   product_id: string;
   qty: number;
-  unit_price: number;
+  unit_price: number | string;
 };
 
 export type CompleteSaleArgs = {
   p_customer_id: string | null;
   p_shift_id: string;
-  p_discount: number;
-  p_paid_amount: number;
+  p_discount: number | string;
+  p_paid_amount: number | string;
   p_payment_method: PaymentMethod;
   p_items: CompleteSaleItemInput[];
+};
+
+export type AdjustStockArgs = {
+  p_product_id: string;
+  p_qty_delta: number | string;
+  p_movement_type: Extract<StockMovementType, "adjustment" | "sale_return">;
+  p_notes: string;
+};
+
+export type AdjustStockResult = {
+  movement_id: string;
+  product_id: string;
+  qty_before: number;
+  qty_after: number;
+  qty_delta: number;
+  movement_type: Extract<StockMovementType, "adjustment" | "sale_return">;
+};
+
+export type SaleRefund = {
+  id: string;
+  sale_id: string;
+  refund_number: string;
+  subtotal: number;
+  discount: number;
+  total: number;
+  cash_refund: number;
+  debt_reduction: number;
+  notes: string | null;
+  created_by: string;
+  created_at: string;
+};
+
+export type SaleRefundItem = {
+  id: string;
+  refund_id: string;
+  sale_item_id: string;
+  product_id: string;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+  created_at: string;
+};
+
+export type RefundSaleItemInput = {
+  sale_item_id: string;
+  qty: number | string;
+};
+
+export type RefundSaleArgs = {
+  p_sale_id: string;
+  p_items: RefundSaleItemInput[];
+  p_notes?: string | null;
+};
+
+export type RefundSaleResult = {
+  refund_id: string;
+  refund_number: string;
+  sale_id: string;
+  subtotal: number;
+  discount: number;
+  total: number;
+  cash_refund: number;
+  debt_reduction: number;
+  status: Extract<DocumentStatus, "refunded" | "partial_refund">;
+};
+
+export type RecordCustomerPaymentArgs = {
+  p_customer_id: string;
+  p_amount: number | string;
+  p_payment_method: Extract<PaymentMethod, "cash" | "card" | "transfer">;
+  p_note?: string | null;
+};
+
+export type RecordCustomerPaymentResult = {
+  payment_id: string;
+  customer_id: string;
+  amount: number;
+  balance: number;
+  payment_method: Extract<PaymentMethod, "cash" | "card" | "transfer">;
+};
+
+export type CompletePurchaseItemInput = {
+  product_id: string;
+  qty: number | string;
+  unit_cost: number | string;
+};
+
+export type CompletePurchaseArgs = {
+  p_supplier_id: string | null;
+  p_paid_amount: number | string;
+  p_payment_method: PaymentMethod;
+  p_items: CompletePurchaseItemInput[];
+};
+
+export type CompletePurchaseResult = {
+  purchase_id: string;
+  invoice_number: string;
+  total: number;
+  paid_amount: number;
+  remaining_amount: number;
+};
+
+export type RecordSupplierPaymentArgs = {
+  p_supplier_id: string;
+  p_amount: number | string;
+  p_payment_method: Extract<PaymentMethod, "cash" | "card" | "transfer">;
+  p_note?: string | null;
+};
+
+export type CloseShiftArgs = {
+  p_shift_id: string;
+  p_closing_cash: number | string;
+  p_notes?: string | null;
+};
+
+export type CloseShiftResult = {
+  shift_id: string;
+  expected_cash: number;
+  closing_cash: number;
+  difference: number;
 };
 
 export type CompleteSaleResult = {
@@ -257,8 +383,29 @@ export type Database = {
       >;
       products: TableDefinition<
         Product,
-        Pick<Product, "name"> & Partial<Omit<Product, "name">>,
-        Partial<Omit<Product, "id">>
+        Pick<Product, "name"> &
+          Partial<
+            Omit<
+              Product,
+              "name" | "cost_price" | "sale_price" | "stock_qty" | "min_stock_alert"
+            >
+          > & {
+            cost_price?: number | string;
+            sale_price?: number | string;
+            stock_qty?: number | string;
+            min_stock_alert?: number | string;
+          },
+        Partial<
+          Omit<
+            Product,
+            "id" | "cost_price" | "sale_price" | "stock_qty" | "min_stock_alert"
+          >
+        > & {
+          cost_price?: number | string;
+          sale_price?: number | string;
+          stock_qty?: number | string;
+          min_stock_alert?: number | string;
+        }
       >;
       customers: TableDefinition<
         Customer,
@@ -272,7 +419,10 @@ export type Database = {
       >;
       shifts: TableDefinition<
         Shift,
-        Pick<Shift, "cashier_id"> & Partial<Omit<Shift, "cashier_id">>,
+        Pick<Shift, "cashier_id"> &
+          Partial<Omit<Shift, "cashier_id" | "opening_cash">> & {
+            opening_cash?: number | string;
+          },
         Partial<Omit<Shift, "id">>
       >;
       sales: TableDefinition<
@@ -314,21 +464,49 @@ export type Database = {
       >;
       expenses: TableDefinition<
         Expense,
-        Pick<Expense, "created_by" | "category" | "amount"> & Partial<Expense>,
-        Partial<Omit<Expense, "id">>
+        Pick<Expense, "created_by" | "category"> &
+          Partial<Omit<Expense, "created_by" | "category" | "amount">> & {
+            amount: number | string;
+          },
+        Partial<Omit<Expense, "id" | "amount">> & {
+          amount?: number | string;
+        }
       >;
       payments: TableDefinition<
         Payment,
         Pick<Payment, "amount" | "payment_method" | "created_by"> & Partial<Payment>,
         Partial<Omit<Payment, "id">>
       >;
+      sale_refunds: TableDefinition<
+        SaleRefund,
+        Pick<
+          SaleRefund,
+          | "sale_id"
+          | "refund_number"
+          | "subtotal"
+          | "total"
+          | "created_by"
+        > &
+          Partial<SaleRefund>,
+        Partial<Omit<SaleRefund, "id">>
+      >;
+      sale_refund_items: TableDefinition<
+        SaleRefundItem,
+        Pick<
+          SaleRefundItem,
+          "refund_id" | "sale_item_id" | "product_id" | "qty" | "unit_price" | "line_total"
+        > &
+          Partial<SaleRefundItem>,
+        Partial<Omit<SaleRefundItem, "id">>
+      >;
       stock_movements: TableDefinition<
         StockMovement,
-        Pick<
-          StockMovement,
-          "product_id" | "movement_type" | "qty" | "qty_before" | "qty_after"
-        > &
-          Partial<StockMovement>,
+        Pick<StockMovement, "product_id" | "movement_type"> &
+          Partial<Omit<StockMovement, "product_id" | "movement_type" | "qty" | "qty_before" | "qty_after">> & {
+            qty: number | string;
+            qty_before: number | string;
+            qty_after: number | string;
+          },
         Partial<Omit<StockMovement, "id">>
       >;
     };
@@ -339,6 +517,30 @@ export type Database = {
       complete_sale: {
         Args: CompleteSaleArgs;
         Returns: CompleteSaleResult;
+      };
+      adjust_stock: {
+        Args: AdjustStockArgs;
+        Returns: AdjustStockResult;
+      };
+      refund_sale: {
+        Args: RefundSaleArgs;
+        Returns: RefundSaleResult;
+      };
+      record_customer_payment: {
+        Args: RecordCustomerPaymentArgs;
+        Returns: RecordCustomerPaymentResult;
+      };
+      complete_purchase: {
+        Args: CompletePurchaseArgs;
+        Returns: CompletePurchaseResult;
+      };
+      record_supplier_payment: {
+        Args: RecordSupplierPaymentArgs;
+        Returns: RecordCustomerPaymentResult;
+      };
+      close_shift: {
+        Args: CloseShiftArgs;
+        Returns: CloseShiftResult;
       };
       is_admin: {
         Args: Record<PropertyKey, never>;

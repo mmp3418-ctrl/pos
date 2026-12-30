@@ -1,0 +1,36 @@
+"use client";
+
+import { useState } from "react";
+
+import { HardwareTestPanel } from "@/components/hardware/HardwareTestPanel";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { Topbar } from "@/components/layout/Topbar";
+import type { DashboardSession } from "@/lib/auth/session";
+
+export function DashboardChrome({
+  session,
+  children,
+}: {
+  session: DashboardSession;
+  children: React.ReactNode;
+}) {
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+
+  return (
+    <div className="flex min-h-dvh overflow-x-hidden bg-background text-foreground">
+      <Sidebar
+        role={session.profile.role}
+        store={session.store}
+        isMobileOpen={isMobileNavOpen}
+        onClose={() => setIsMobileNavOpen(false)}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Topbar session={session} onOpenMenu={() => setIsMobileNavOpen(true)} />
+        <main className="min-w-0 flex-1 overflow-x-hidden p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
+          {children}
+        </main>
+      </div>
+      <HardwareTestPanel />
+    </div>
+  );
+}
