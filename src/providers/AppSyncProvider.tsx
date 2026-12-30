@@ -12,6 +12,7 @@ import {
 import { useRouter } from "next/navigation";
 
 import { writeShellCache } from "@/lib/cache/session-cache";
+import { saveSessionLockMinutes } from "@/lib/settings/session-lock";
 import { loadLiveShellState } from "@/lib/data/session";
 import type { LiveProfile } from "@/lib/data/session";
 import type { LiveStoreSettings } from "@/lib/data/settings";
@@ -69,6 +70,9 @@ export function AppSyncProvider({
     }
 
     writeShellCache({ storeSettings, profile, activeShift });
+    if (storeSettings.session_lock_minutes > 0) {
+      saveSessionLockMinutes(storeSettings.session_lock_minutes);
+    }
   }, [activeShift, profile, storeSettings]);
 
   useEffect(() => {

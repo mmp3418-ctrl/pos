@@ -21,13 +21,16 @@ type CartPanelProps = {
   error: string | null;
   priceWarning: string | null;
   stockByProductId: Record<string, number>;
+  hasLastReceipt: boolean;
   onIncrease: (productId: string) => void;
   onDecrease: (productId: string) => void;
   onRemove: (productId: string) => void;
   onDiscountChange: (value: string) => void;
   onDiscountModeChange: (mode: DiscountMode) => void;
   onHold: () => void;
+  onRecall: () => void;
   onResume: (cartId: string) => void;
+  onLastInvoice: () => void;
   onPay: (method: Extract<PaymentMethod, "cash" | "card" | "transfer">) => void;
   onSplit: () => void;
   onCancel: () => void;
@@ -49,13 +52,16 @@ export function CartPanel({
   error,
   priceWarning,
   stockByProductId,
+  hasLastReceipt,
   onIncrease,
   onDecrease,
   onRemove,
   onDiscountChange,
   onDiscountModeChange,
   onHold,
+  onRecall,
   onResume,
+  onLastInvoice,
   onPay,
   onSplit,
   onCancel,
@@ -64,73 +70,93 @@ export function CartPanel({
   const actionsDisabled = Boolean(disabled) || checkoutPending;
 
   return (
-    <aside className="flex min-h-0 flex-col gap-3 app-card">
-      <div className="flex items-center justify-between gap-3">
+    <aside className="flex min-h-[min(78dvh,52rem)] flex-col gap-3 app-card lg:min-h-[calc(100dvh-11rem)]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">السلة</h2>
-        <button
-          type="button"
-          disabled={actionsDisabled || items.length === 0}
-          onClick={onHold}
-          className="min-h-11 rounded-md border border-border px-3 text-sm font-medium disabled:opacity-60"
-        >
-          تعليق السلة
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={actionsDisabled || items.length === 0}
+            onClick={onHold}
+            className="min-h-9 rounded-md border border-border px-2 text-sm font-medium disabled:opacity-60"
+          >
+            تعليق
+          </button>
+          <button
+            type="button"
+            disabled={actionsDisabled || heldCarts.length === 0}
+            onClick={onRecall}
+            className="min-h-9 rounded-md border border-border px-2 text-sm font-medium disabled:opacity-60"
+          >
+            استرجاع
+          </button>
+          <button
+            type="button"
+            disabled={checkoutPending || !hasLastReceipt}
+            onClick={onLastInvoice}
+            className="min-h-9 rounded-md border border-border px-2 text-sm font-medium disabled:opacity-60"
+          >
+            آخر فاتورة
+          </button>
+        </div>
       </div>
 
-      {items.length === 0 ? (
-        <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted">
-          السلة فارغة. امسح باركودًا أو اختر صنفًا.
-        </p>
-      ) : (
-        <ul className="space-y-2">
-          {items.map((item) => (
-            <li key={item.product_id} className="rounded-md border border-border bg-surface-raised p-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="font-medium">{item.name}</p>
-                  <p className="text-sm tabular-nums text-muted">
-                    {formatCurrency(item.unit_price_minor, currency, locale)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={actionsDisabled}
-                  onClick={() => onRemove(item.product_id)}
-                  className="text-sm font-medium text-foreground disabled:opacity-60"
-                >
-                  حذف
-                </button>
-              </div>
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+      <div className="min-h-64 flex-1 overflow-y-auto">
+        {items.length === 0 ? (
+          <p className="rounded-md border border-dashed border-border px-3 py-10 text-center text-sm text-muted">
+            السلة فارغة. امسح باركودًا أو اختر صنفًا.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {items.map((item) => (
+              <li key={item.product_id} className="py-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">{item.name}</p>
+                    <p className="text-sm tabular-nums text-muted">
+                      {formatCurrency(item.unit_price_minor, currency, locale)}
+                    </p>
+                  </div>
                   <button
                     type="button"
                     disabled={actionsDisabled}
-                    onClick={() => onDecrease(item.product_id)}
-                    className="inline-flex size-11 items-center justify-center rounded-md border border-border disabled:opacity-60"
+                    onClick={() => onRemove(item.product_id)}
+                    className="text-sm font-medium text-foreground disabled:opacity-60"
                   >
-                    -
-                  </button>
-                  <span className="min-w-8 text-center tabular-nums">{item.qty}</span>
-                  <button
-                    type="button"
-                    disabled={
-                      actionsDisabled || item.qty >= (stockByProductId[item.product_id] ?? 0)
-                    }
-                    onClick={() => onIncrease(item.product_id)}
-                    className="inline-flex size-11 items-center justify-center rounded-md border border-border disabled:opacity-60"
-                  >
-                    +
+                    حذف
                   </button>
                 </div>
-                <p className="font-medium tabular-nums">
-                  {formatCurrency(lineTotalMinor(item.unit_price_minor, item.qty), currency, locale)}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={actionsDisabled}
+                      onClick={() => onDecrease(item.product_id)}
+                      className="inline-flex size-11 items-center justify-center rounded-md border border-border disabled:opacity-60"
+                    >
+                      -
+                    </button>
+                    <span className="min-w-8 text-center tabular-nums">{item.qty}</span>
+                    <button
+                      type="button"
+                      disabled={
+                        actionsDisabled || item.qty >= (stockByProductId[item.product_id] ?? 0)
+                      }
+                      onClick={() => onIncrease(item.product_id)}
+                      className="inline-flex size-11 items-center justify-center rounded-md border border-border disabled:opacity-60"
+                    >
+                      +
+                    </button>
+                  </div>
+                  <p className="font-medium tabular-nums">
+                    {formatCurrency(lineTotalMinor(item.unit_price_minor, item.qty), currency, locale)}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       {heldCarts.length > 0 ? (
         <div className="space-y-2">
@@ -143,8 +169,8 @@ export function CartPanel({
               onClick={() => onResume(cart.id)}
               className="flex min-h-11 w-full items-center justify-between rounded-md border border-border px-3 text-sm disabled:opacity-60"
             >
-              <span>سلة معلّقة {index + 1}</span>
-              <span className="text-muted">{cart.items.length} أصناف</span>
+              <span>معلّقة {index + 1}</span>
+              <span className="tabular-nums text-muted">{cart.items.length} أصناف</span>
             </button>
           ))}
         </div>
@@ -168,7 +194,7 @@ export function CartPanel({
                 : "bg-surface text-foreground"
             }`}
           >
-            % نسبة
+            %
           </button>
           <button
             type="button"
@@ -182,7 +208,7 @@ export function CartPanel({
                 : "bg-surface text-foreground"
             }`}
           >
-            مبلغ {currency}
+            {currency}
           </button>
         </div>
         <input

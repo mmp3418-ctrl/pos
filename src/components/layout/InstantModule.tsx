@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import { idbGet } from "@/lib/cache/idb";
 import {
   readModuleCache,
   subscribeSessionCache,
@@ -36,6 +37,17 @@ export function InstantModule<T>({
   useEffect(() => {
     let cancelled = false;
 
+    if (!readModuleCache<T>(cacheKey)) {
+      void idbGet<T>(`module.${cacheKey}`).then((stored) => {
+        if (cancelled || stored == null) {
+          return;
+        }
+
+        writeModuleCache(cacheKey, stored);
+        setFresh(stored);
+      });
+    }
+
     void loadRef.current()
       .then((next) => {
         if (cancelled) {
@@ -46,8 +58,17 @@ export function InstantModule<T>({
         setFresh(next);
         setError(null);
       })
-      .catch((loadError: unknown) => {
+      .catch(async (loadError: unknown) => {
         if (cancelled) {
+          return;
+        }
+
+        const local =
+          readModuleCache<T>(cacheKey) ?? (await idbGet<T>(`module.${cacheKey}`));
+        if (local != null) {
+          writeModuleCache(cacheKey, local);
+          setFresh(local);
+          setError(null);
           return;
         }
 

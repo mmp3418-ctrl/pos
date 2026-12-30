@@ -1,3 +1,4 @@
+import { idbGet, idbSet, IDB_KEYS } from "@/lib/cache/idb";
 import type { CartItem, HeldCart } from "@/lib/pos/types";
 import type { PaymentMethod } from "@/types/database";
 
@@ -79,9 +80,29 @@ export function saveHeldCarts(carts: HeldCart[]): boolean {
 
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(carts));
+    void idbSet(IDB_KEYS.heldCarts, carts);
     window.dispatchEvent(new Event(HELD_CARTS_EVENT));
     return true;
   } catch {
     return false;
   }
+}
+
+export async function hydrateHeldCarts(): Promise<HeldCart[]> {
+  const local = loadHeldCarts();
+  if (local.length > 0) {
+    void idbSet(IDB_KEYS.heldCarts, local);
+    return local;
+  }
+
+  const stored = await idbGet<unknown>(IDB_KEYS.heldCarts);
+  if (!Array.isArray(stored)) {
+    return [];
+  }
+
+  const carts = stored.filter(isHeldCart);
+  if (carts.length > 0) {
+    saveHeldCarts(carts);
+  }
+  return carts;
 }

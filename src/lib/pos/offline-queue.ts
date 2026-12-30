@@ -1,3 +1,4 @@
+import { idbGet, idbSet, IDB_KEYS } from "@/lib/cache/idb";
 import type { CartItem, CompletedReceipt, InvoiceIdentitySnapshot } from "@/lib/pos/types";
 import type { CompleteSaleInstantArgs, PaymentMethod } from "@/types/database";
 
@@ -88,6 +89,7 @@ export function saveOfflineSales(sales: QueuedOfflineSale[]): boolean {
 
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sales));
+    void idbSet(IDB_KEYS.offlineSales, sales);
     notifyQueueChange();
     return true;
   } catch {
@@ -119,4 +121,23 @@ export function pendingOfflineSales(sales = loadOfflineSales()): QueuedOfflineSa
     (sale) =>
       sale.status === "pending" || sale.status === "failed" || sale.status === "syncing",
   );
+}
+
+export async function hydrateOfflineSales(): Promise<QueuedOfflineSale[]> {
+  const local = loadOfflineSales();
+  if (local.length > 0) {
+    void idbSet(IDB_KEYS.offlineSales, local);
+    return local;
+  }
+
+  const stored = await idbGet<unknown>(IDB_KEYS.offlineSales);
+  if (!Array.isArray(stored)) {
+    return [];
+  }
+
+  const sales = stored.filter(isQueuedSale);
+  if (sales.length > 0) {
+    saveOfflineSales(sales);
+  }
+  return sales;
 }

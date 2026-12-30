@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EnvironmentSelfCheck } from "@/components/settings/EnvironmentSelfCheck";
@@ -12,6 +12,14 @@ import {
   type DiscountMode,
   type LiveStoreSettings,
 } from "@/lib/data/settings";
+import { loadProductsModule } from "@/lib/data/inventory";
+import { catalogToCsv } from "@/lib/products/csv";
+import { getCurrencyScale, minorToDecimalString } from "@/lib/money";
+import { milliToQtyString } from "@/lib/qty";
+import {
+  loadSessionLockMinutes,
+  saveSessionLockMinutes,
+} from "@/lib/settings/session-lock";
 import { validateLogoFile } from "@/lib/uploads/logo";
 import { createClient } from "@/lib/supabase/client";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
@@ -26,15 +34,27 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
   const [success, setSuccess] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [logoPending, setLogoPending] = useState(false);
+  const [backupPending, setBackupPending] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
-      setForm(await loadStoreSettings(createClient()));
+      const next = await loadStoreSettings(createClient());
+      setForm({
+        ...next,
+        session_lock_minutes:
+          next.session_lock_minutes > 0
+            ? next.session_lock_minutes
+            : loadSessionLockMinutes(),
+      });
       setError(null);
     } catch {
       setError("تعذر تحديث إعدادات المتجر.");
     }
   }, []);
+
+  useEffect(() => {
+    saveSessionLockMinutes(form.session_lock_minutes);
+  }, [form.session_lock_minutes]);
 
   useDomainSync(["settings"], refresh);
 
@@ -56,7 +76,10 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
       currency_code: form.currency_code.toUpperCase(),
       low_stock_threshold: form.low_stock_threshold,
       barcode_prefix: form.barcode_prefix.toUpperCase(),
+      session_lock_minutes: form.session_lock_minutes,
     });
+
+    saveSessionLockMinutes(form.session_lock_minutes);
 
     setPending(false);
     if (result.error) {
@@ -142,6 +165,57 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
     setForm((current) => ({ ...current, logo_url: publicUrl }));
     setSuccess("تم تحديث الشعار.");
     await refresh();
+  }
+
+  function downloadFile(filename: string, content: string, type: string) {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function exportBackup() {
+    if (backupPending) {
+      return;
+    }
+
+    setBackupPending(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const catalog = await loadProductsModule(createClient(), profile.role);
+      const scale = getCurrencyScale(form.currency_code, form.locale);
+      const products = catalog.products.map((product) => ({
+        name: product.name,
+        price: minorToDecimalString(product.sale_price_minor, scale),
+        wholesale_price: minorToDecimalString(product.wholesale_price_minor, scale),
+        barcode: product.barcode ?? "",
+        stock_qty: milliToQtyString(product.stock_qty_milli),
+      }));
+      downloadFile(
+        "manzuma-backup.json",
+        JSON.stringify(
+          {
+            exported_at: new Date().toISOString(),
+            settings: form,
+            products,
+          },
+          null,
+          2,
+        ),
+        "application/json",
+      );
+      downloadFile("manzuma-products.csv", catalogToCsv(products), "text/csv;charset=utf-8");
+      setSuccess("تم تنزيل النسخة الاحتياطية.");
+    } catch {
+      setError("تعذر إنشاء النسخة الاحتياطية.");
+    } finally {
+      setBackupPending(false);
+    }
   }
 
   const tabs: Array<{ id: SettingsTab; label: string }> = [
@@ -239,6 +313,25 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
               />
             </label>
             <label className="space-y-2 text-sm">
+              <span className="font-medium">قفل الشاشة بعد الخمول</span>
+              <select
+                value={String(form.session_lock_minutes)}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    session_lock_minutes: Number.parseInt(event.target.value, 10) || 0,
+                  }))
+                }
+                className="app-field"
+              >
+                <option value="0">بدون قفل</option>
+                <option value="5">5 دقائق</option>
+                <option value="10">10 دقائق</option>
+                <option value="15">15 دقيقة</option>
+                <option value="30">30 دقيقة</option>
+              </select>
+            </label>
+            <label className="space-y-2 text-sm">
               <span className="font-medium">بادئة الباركود</span>
               <input
                 dir="ltr"
@@ -288,13 +381,25 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
             </p>
           ) : null}
           {success ? <p className="text-sm font-medium text-foreground">{success}</p> : null}
-          <button
-            type="submit"
-            disabled={pending}
-            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-          >
-            {pending ? "جارٍ الحفظ..." : "حفظ إعدادات المنشأة"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={pending}
+              className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+            >
+              {pending ? "جارٍ الحفظ..." : "حفظ إعدادات المنشأة"}
+            </button>
+            <button
+              type="button"
+              disabled={backupPending}
+              onClick={() => {
+                void exportBackup();
+              }}
+              className="inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 text-sm font-semibold disabled:opacity-60"
+            >
+              {backupPending ? "جارٍ التصدير..." : "نسخة احتياطية"}
+            </button>
+          </div>
         </form>
       ) : null}
 

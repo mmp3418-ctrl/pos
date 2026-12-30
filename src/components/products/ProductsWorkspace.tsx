@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
 import { BarcodeLabelsModal } from "@/components/products/BarcodeLabelsModal";
@@ -9,8 +9,11 @@ import { ProductFormModal } from "@/components/products/ProductFormModal";
 import { StockAdjustmentModal } from "@/components/products/StockAdjustmentModal";
 import { loadProductsModule, setProductActive } from "@/lib/data/inventory";
 import { formatCurrency, normalizeBarcodeInput } from "@/lib/format";
+import { getCurrencyScale, minorToDecimalString } from "@/lib/money";
+import { catalogToCsv } from "@/lib/products/csv";
+import { importCatalogFile } from "@/lib/products/import-catalog";
 import type { CatalogCategory, CatalogProduct, CatalogStore } from "@/lib/products/types";
-import { formatQty } from "@/lib/qty";
+import { formatQty, milliToQtyString, qtyToMilli } from "@/lib/qty";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
@@ -64,6 +67,10 @@ export function ProductsWorkspace({
   );
   const [adjustProduct, setAdjustProduct] = useState<CatalogProduct | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [importPending, setImportPending] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const lowStockMilli = qtyToMilli(storeSettings.low_stock_threshold);
 
   const categoryNameById = useMemo(() => {
     return Object.fromEntries(liveCategories.map((category) => [category.id, category.name]));
@@ -78,7 +85,7 @@ export function ProductsWorkspace({
         return false;
       }
 
-      if (lowStockOnly && product.stock_qty_milli > product.min_stock_alert_milli) {
+      if (lowStockOnly && product.stock_qty_milli > lowStockMilli) {
         return false;
       }
 
@@ -100,7 +107,7 @@ export function ProductsWorkspace({
         : false;
       return nameMatch || barcodeMatch;
     });
-  }, [categoryId, liveProducts, lowStockOnly, search, statusFilter]);
+  }, [categoryId, liveProducts, lowStockMilli, lowStockOnly, search, statusFilter]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -141,6 +148,59 @@ export function ProductsWorkspace({
     await refresh();
   }
 
+  function downloadCatalog() {
+    const scale = getCurrencyScale(liveStore.currency_code, liveStore.locale);
+    const csv = catalogToCsv(
+      liveProducts.map((product) => ({
+        name: product.name,
+        price: minorToDecimalString(product.sale_price_minor, scale),
+        wholesale_price: minorToDecimalString(product.wholesale_price_minor, scale),
+        barcode: product.barcode ?? "",
+        stock_qty: milliToQtyString(product.stock_qty_milli),
+      })),
+    );
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "catalog.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleImport(file: File | undefined) {
+    if (!file || importPending || !isAdmin) {
+      return;
+    }
+
+    setImportPending(true);
+    setActionError(null);
+    setImportMessage(null);
+
+    try {
+      const result = await importCatalogFile(file, {
+        userId,
+        currency: liveStore.currency_code,
+        locale: liveStore.locale,
+        barcodePrefix: storeSettings.barcode_prefix,
+        defaultMinStock: String(storeSettings.low_stock_threshold),
+      });
+      await refresh();
+      setImportMessage(
+        result.errors.length === 0
+          ? `تم استيراد ${result.created} صنف.`
+          : `تم استيراد ${result.created} صنف. ${result.errors.slice(0, 4).join(" ")}`,
+      );
+      if (result.created === 0 && result.errors.length > 0) {
+        setActionError(result.errors[0] ?? "تعذر استيراد الملف.");
+      }
+    } catch (error: unknown) {
+      setActionError(error instanceof Error ? error.message : "تعذر قراءة ملف الاستيراد.");
+    } finally {
+      setImportPending(false);
+    }
+  }
+
   return (
     <div className="products-workspace space-y-4">
       <PageHeader
@@ -163,8 +223,33 @@ export function ProductsWorkspace({
               >
                 صنف جديد
               </button>
+              <button
+                type="button"
+                disabled={importPending}
+                onClick={() => importInputRef.current?.click()}
+                className="min-h-11 rounded-md border border-border px-3 text-sm font-medium disabled:opacity-60"
+              >
+                {importPending ? "جارٍ الاستيراد..." : "استيراد"}
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className="sr-only"
+                onChange={(event) => {
+                  void handleImport(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+              />
             </>
           ) : null}
+          <button
+            type="button"
+            onClick={downloadCatalog}
+            className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
+          >
+            تصدير
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -235,13 +320,18 @@ export function ProductsWorkspace({
               setPage(1);
             }}
           />
-          عرض منخفض المخزون فقط
+          منخفض المخزون
         </label>
       </section>
 
       {actionError ? (
         <p role="alert" className="text-sm text-foreground font-medium">
           {actionError}
+        </p>
+      ) : null}
+      {importMessage ? (
+        <p role="status" className="text-sm text-foreground">
+          {importMessage}
         </p>
       ) : null}
 
@@ -261,6 +351,7 @@ export function ProductsWorkspace({
                   <th className="px-3 py-3 text-end font-medium">التكلفة</th>
                 ) : null}
                 <th className="px-3 py-3 text-end font-medium">سعر البيع</th>
+                <th className="px-3 py-3 text-end font-medium">سعر الجملة</th>
                 <th className="px-3 py-3 text-end font-medium">المخزون</th>
                 <th className="px-3 py-3 text-start font-medium">الحالة</th>
                 <th className="px-3 py-3 text-start font-medium">إجراءات</th>
@@ -268,8 +359,7 @@ export function ProductsWorkspace({
             </thead>
             <tbody>
               {pageItems.map((product) => {
-                const lowStock =
-                  product.stock_qty_milli <= product.min_stock_alert_milli;
+                const lowStock = product.stock_qty_milli <= lowStockMilli;
 
                 return (
                   <tr key={product.id} className="border-t border-border">
@@ -294,6 +384,13 @@ export function ProductsWorkspace({
                     <td className="px-3 py-3 text-end tabular-nums">
                       {formatCurrency(
                         product.sale_price_minor,
+                        liveStore.currency_code,
+                        liveStore.locale,
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-end tabular-nums">
+                      {formatCurrency(
+                        product.wholesale_price_minor,
                         liveStore.currency_code,
                         liveStore.locale,
                       )}

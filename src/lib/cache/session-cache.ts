@@ -68,6 +68,9 @@ export function readShellCache<T>(): T | null {
 export function writeShellCache(value: unknown): void {
   writeSessionCache(SHELL_KEY, value);
   writeShellCookie(value);
+  void import("@/lib/cache/idb").then(({ idbSet, IDB_KEYS }) => {
+    void idbSet(IDB_KEYS.shell, value);
+  });
 }
 
 export function parseShellCookie(raw: string | undefined): unknown {
@@ -126,6 +129,9 @@ export function readModuleCache<T>(moduleKey: string): T | null {
 
 export function writeModuleCache(moduleKey: string, value: unknown): void {
   writeSessionCache(`${MODULE_PREFIX}${moduleKey}`, value);
+  void import("@/lib/cache/idb").then(({ idbSet }) => {
+    void idbSet(`module.${moduleKey}`, value);
+  });
 }
 
 export function clearSessionCache(): void {

@@ -11,6 +11,7 @@ import {
   subscribeSessionCache,
   writeShellCache,
 } from "@/lib/cache/session-cache";
+import { idbGet, IDB_KEYS } from "@/lib/cache/idb";
 import { loadLiveShellState } from "@/lib/data/session";
 import type { LiveProfile } from "@/lib/data/session";
 import {
@@ -107,35 +108,49 @@ export function DashboardShell({
     let cancelled = false;
 
     async function hydrate() {
-      const supabase = createClient();
-      const { data } = await supabase.auth.getClaims();
-      const userId = data?.claims?.sub;
-      const email =
-        typeof data?.claims?.email === "string" ? data.claims.email : null;
-
-      if (!userId || typeof userId !== "string") {
-        router.replace("/login");
-        return;
+      const cachedShell = asShellState(await idbGet(IDB_KEYS.shell));
+      if (!cancelled && cachedShell) {
+        if (!getCachedShell()) {
+          writeShellCache(cachedShell);
+        }
+        setLive((current) => current ?? cachedShell);
       }
 
-      const nextLive = await loadLiveShellState(supabase, userId, email);
-      if (cancelled) {
-        return;
-      }
+      try {
+        const supabase = createClient();
+        const { data } = await supabase.auth.getClaims();
+        const userId = data?.claims?.sub;
+        const email =
+          typeof data?.claims?.email === "string" ? data.claims.email : null;
 
-      if (!nextLive.profile || !nextLive.profile.is_active) {
-        await supabase.auth.signOut();
-        router.replace("/login");
-        return;
-      }
+        if (!userId || typeof userId !== "string") {
+          if (!getCachedShell()) {
+            router.replace("/login");
+          }
+          return;
+        }
 
-      const next: ShellState = {
-        storeSettings: nextLive.storeSettings,
-        profile: nextLive.profile,
-        activeShift: nextLive.activeShift,
-      };
-      setLive(next);
-      writeShellCache(next);
+        const nextLive = await loadLiveShellState(supabase, userId, email);
+        if (cancelled) {
+          return;
+        }
+
+        if (!nextLive.profile || !nextLive.profile.is_active) {
+          await supabase.auth.signOut();
+          router.replace("/login");
+          return;
+        }
+
+        const next: ShellState = {
+          storeSettings: nextLive.storeSettings,
+          profile: nextLive.profile,
+          activeShift: nextLive.activeShift,
+        };
+        setLive(next);
+        writeShellCache(next);
+      } catch {
+        // Keep the last cached shell when the network is unavailable.
+      }
     }
 
     void hydrate();

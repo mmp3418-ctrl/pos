@@ -27,6 +27,7 @@ import { isNetworkCheckoutFailure } from "@/lib/pos/checkout-network";
 import { resolveDiscountMinor, type DiscountMode } from "@/lib/pos/discount";
 import {
   enqueueOfflineSale,
+  hydrateOfflineSales,
   OFFLINE_QUEUE_EVENT,
   pendingOfflineSales,
   removeOfflineSale,
@@ -38,9 +39,17 @@ import {
 } from "@/lib/pos/price-floor";
 import {
   HELD_CARTS_EVENT,
+  hydrateHeldCarts,
   loadHeldCarts,
   saveHeldCarts,
 } from "@/lib/pos/held-carts";
+import {
+  hydrateLastReceipt,
+  loadLastReceipt,
+  saveLastReceipt,
+} from "@/lib/pos/last-receipt";
+import { idbGet } from "@/lib/cache/idb";
+import { readModuleCache, writeModuleCache } from "@/lib/cache/session-cache";
 import type {
   CartItem,
   CompletedReceipt,
@@ -164,6 +173,8 @@ export function PosWorkspace({
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutPending, setCheckoutPending] = useState(false);
   const [receipt, setReceipt] = useState<CompletedReceipt | null>(null);
+  const [lastReceiptReady, setLastReceiptReady] = useState(false);
+  const [reprintLast, setReprintLast] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
   const [hardwareMessage, setHardwareMessage] = useState<string | null>(null);
@@ -428,8 +439,21 @@ export function PosWorkspace({
       const catalog = await loadPosCatalog(createClient());
       setProducts(catalog.products);
       setLiveCategories(catalog.categories);
+      writeModuleCache("pos", catalog);
     } catch {
-      // Keep the last successful catalog if a background refresh fails.
+      const cached =
+        readModuleCache<{
+          products: PosProduct[];
+          categories: PosCategory[];
+        }>("pos") ??
+        (await idbGet<{
+          products: PosProduct[];
+          categories: PosCategory[];
+        }>("module.pos"));
+      if (cached?.products) {
+        setProducts(cached.products);
+        setLiveCategories(cached.categories ?? []);
+      }
     }
   }, [setLiveCategories, setProducts]);
 
@@ -518,6 +542,16 @@ export function PosWorkspace({
   }, [refreshCatalog]);
 
   useEffect(() => {
+    void hydrateHeldCarts();
+    void hydrateOfflineSales().then(() => {
+      setLastReceiptReady(Boolean(loadLastReceipt()));
+    });
+    void hydrateLastReceipt().then((record) => {
+      setLastReceiptReady(Boolean(record));
+    });
+  }, []);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => {
       void syncOfflineQueue();
     }, 0);
@@ -553,6 +587,18 @@ export function PosWorkspace({
           resetSaleFields();
           focusBarcodeField();
         }
+        return;
+      }
+
+      const target = event.target;
+      const typingInField =
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (typingInField && event.key !== "F2" && event.key !== "F3" && event.key !== "F4" && event.key !== "F6") {
         return;
       }
 
@@ -656,6 +702,8 @@ export function PosWorkspace({
       }
 
       setReceipt(localReceipt);
+      saveLastReceipt({ receipt: localReceipt, store: liveStore });
+      setLastReceiptReady(true);
       setProducts((current) =>
         current.map((product) => {
           const sold = items.find((item) => item.product_id === product.id);
@@ -709,7 +757,7 @@ export function PosWorkspace({
         return;
       }
 
-      setReceipt({
+      const completed: CompletedReceipt = {
         invoice_number: sale.invoice_number,
         created_at: new Date().toISOString(),
         cashier_name: liveCashierName,
@@ -724,7 +772,10 @@ export function PosWorkspace({
         remaining_minor: majorToMinor(sale.remaining_amount, scale),
         payment_method: sale.payment_method,
         store_snapshot: identitySnapshot,
-      });
+      };
+      setReceipt(completed);
+      saveLastReceipt({ receipt: completed, store: liveStore });
+      setLastReceiptReady(true);
 
       if (openDrawerAfter) {
         openDrawer();
@@ -763,6 +814,7 @@ export function PosWorkspace({
       error={checkoutError ?? (totalsResult.ok ? null : totalsResult.error)}
       priceWarning={priceWarning}
       stockByProductId={stockByProductId}
+      hasLastReceipt={lastReceiptReady}
       onIncrease={(productId) => {
         const product = products.find((entry) => entry.id === productId);
         if (product) {
@@ -795,6 +847,26 @@ export function PosWorkspace({
         persistHeldCarts([held, ...heldCarts]);
         resetSaleFields();
         focusBarcodeField();
+      }}
+      onRecall={() => {
+        const selected = heldCarts[0];
+        if (!selected) {
+          return;
+        }
+
+        const current = snapshotCurrentCart();
+        const remaining = heldCarts.filter((cart) => cart.id !== selected.id);
+        persistHeldCarts(current ? [current, ...remaining] : remaining);
+        restoreCart(selected);
+      }}
+      onLastInvoice={() => {
+        const last = loadLastReceipt();
+        if (!last) {
+          setCheckoutError("لا توجد فاتورة سابقة لإعادة الطباعة.");
+          return;
+        }
+        setReceipt(last.receipt);
+        setReprintLast(true);
       }}
       onResume={(cartId) => {
         const selected = heldCarts.find((cart) => cart.id === cartId);
@@ -872,7 +944,7 @@ export function PosWorkspace({
           </div>
         ) : null}
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(22rem,0.9fr)]">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(28rem,1.2fr)]">
           <ProductCatalog
             categories={liveCategories}
             products={filteredProducts}
@@ -922,7 +994,7 @@ export function PosWorkspace({
             className="absolute inset-0 bg-black/50"
             onClick={() => setCartOpen(false)}
           />
-          <div className="absolute inset-x-0 bottom-0 max-h-[92dvh] overflow-y-auto rounded-t-lg bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(26rem,92vw)] md:rounded-none md:p-4">
+          <div className="absolute inset-x-0 bottom-0 max-h-[92dvh] overflow-y-auto rounded-t-lg bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(32rem,92vw)] md:rounded-none md:p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-lg font-semibold">السلة</h2>
               <button
@@ -955,9 +1027,10 @@ export function PosWorkspace({
         <ThermalReceipt
           store={liveStore}
           receipt={receipt}
-          autoPrint={storeSettings.auto_print_receipt}
+          autoPrint={storeSettings.auto_print_receipt || reprintLast}
           onNewSale={() => {
             setReceipt(null);
+            setReprintLast(false);
             resetSaleFields();
             focusBarcodeField();
           }}

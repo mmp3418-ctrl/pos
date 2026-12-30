@@ -24,6 +24,7 @@ export type LiveStoreSettings = {
   invoice_footer: string | null;
   show_discount_on_invoice: boolean;
   show_tax_on_invoice: boolean;
+  session_lock_minutes: number;
 };
 
 export const DEFAULT_STORE_SETTINGS: LiveStoreSettings = {
@@ -47,6 +48,7 @@ export const DEFAULT_STORE_SETTINGS: LiveStoreSettings = {
   invoice_footer: null,
   show_discount_on_invoice: true,
   show_tax_on_invoice: false,
+  session_lock_minutes: 0,
 };
 
 function asString(value: unknown): string | null {
@@ -102,6 +104,7 @@ function mapSettingsRow(row: Record<string, unknown>): LiveStoreSettings {
     invoice_footer: asString(row.invoice_footer),
     show_discount_on_invoice: asBoolean(row.show_discount_on_invoice, true),
     show_tax_on_invoice: asBoolean(row.show_tax_on_invoice, false),
+    session_lock_minutes: Math.max(0, Math.floor(asNumber(row.session_lock_minutes, 0))),
   };
 }
 
@@ -135,6 +138,7 @@ export type StoreSettingsUpdate = {
   invoice_footer?: string | null;
   show_discount_on_invoice?: boolean;
   show_tax_on_invoice?: boolean;
+  session_lock_minutes?: number;
 };
 
 export async function updateStoreSettings(
@@ -179,6 +183,15 @@ export async function updateStoreSettings(
     !/^[A-Z0-9-]{1,12}$/.test(payload.invoice_prefix)
   ) {
     return { error: "بادئة رقم الفاتورة يجب أن تكون حروفًا أو أرقامًا قصيرة." };
+  }
+
+  if (
+    payload.session_lock_minutes !== undefined &&
+    (!Number.isFinite(payload.session_lock_minutes) ||
+      payload.session_lock_minutes < 0 ||
+      payload.session_lock_minutes > 240)
+  ) {
+    return { error: "مهلة قفل الشاشة يجب أن تكون بين 0 و 240 دقيقة." };
   }
 
   const current = await loadStoreSettings(db);
@@ -230,6 +243,9 @@ export async function updateStoreSettings(
   }
   if (payload.show_tax_on_invoice !== undefined) {
     livePayload.show_tax_on_invoice = payload.show_tax_on_invoice;
+  }
+  if (payload.session_lock_minutes !== undefined) {
+    livePayload.session_lock_minutes = payload.session_lock_minutes;
   }
 
   const attempts: Array<Record<string, unknown>> = [

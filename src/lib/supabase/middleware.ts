@@ -7,7 +7,14 @@ import type { Database } from "@/types/database";
 const LOGIN_PATH = "/login";
 
 function isPublicPath(pathname: string): boolean {
-  return pathname === LOGIN_PATH || pathname.startsWith(`${LOGIN_PATH}/`);
+  return (
+    pathname === LOGIN_PATH ||
+    pathname.startsWith(`${LOGIN_PATH}/`) ||
+    pathname === "/sw.js" ||
+    pathname === "/manifest.webmanifest" ||
+    pathname === "/manifest.json" ||
+    pathname.startsWith("/icons/")
+  );
 }
 
 function copySessionCookies(

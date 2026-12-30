@@ -3,11 +3,13 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { SessionLockOverlay } from "@/components/auth/SessionLockOverlay";
 import { HardwareTestPanel } from "@/components/hardware/HardwareTestPanel";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import type { DashboardSession } from "@/lib/auth/session";
 import { DASHBOARD_ROUTES } from "@/lib/navigation/routes";
+import { useAppSync } from "@/providers/AppSyncProvider";
 
 export function DashboardChrome({
   session,
@@ -17,6 +19,7 @@ export function DashboardChrome({
   children: React.ReactNode;
 }) {
   const router = useRouter();
+  const { profile } = useAppSync();
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   useEffect(() => {
@@ -40,6 +43,7 @@ export function DashboardChrome({
         </main>
       </div>
       <HardwareTestPanel />
+      <SessionLockOverlay username={profile.username} />
     </div>
   );
 }
