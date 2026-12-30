@@ -19,6 +19,7 @@ type CartPanelProps = {
   disabled?: boolean;
   checkoutPending: boolean;
   error: string | null;
+  priceWarning: string | null;
   stockByProductId: Record<string, number>;
   onIncrease: (productId: string) => void;
   onDecrease: (productId: string) => void;
@@ -46,6 +47,7 @@ export function CartPanel({
   disabled,
   checkoutPending,
   error,
+  priceWarning,
   stockByProductId,
   onIncrease,
   onDecrease,
@@ -208,6 +210,12 @@ export function CartPanel({
           <dd className="tabular-nums">{formatCurrency(totalMinor, currency, locale)}</dd>
         </div>
       </dl>
+
+      {priceWarning ? (
+        <p role="status" className="text-sm text-foreground">
+          {priceWarning}
+        </p>
+      ) : null}
 
       {error ? (
         <p role="alert" className="text-sm font-medium text-foreground">

@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import { EnvironmentSelfCheck } from "@/components/settings/EnvironmentSelfCheck";
 import { HardwareSettingsTab } from "@/components/settings/HardwareSettingsTab";
 import { UsersSettingsPanel } from "@/components/settings/UsersSettingsPanel";
 import {
@@ -153,6 +154,7 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
   return (
     <div className="space-y-4">
       <PageHeader title="الإعدادات" />
+      <EnvironmentSelfCheck />
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="أقسام الإعدادات">
         {tabs.map((item) => (

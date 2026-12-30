@@ -58,6 +58,7 @@ export function ProductsWorkspace({
   const [page, setPage] = useState(1);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
+  const [labelProductIds, setLabelProductIds] = useState<string[]>([]);
   const [formProduct, setFormProduct] = useState<CatalogProduct | null | undefined>(
     undefined,
   );
@@ -166,7 +167,10 @@ export function ProductsWorkspace({
           ) : null}
           <button
             type="button"
-            onClick={() => setLabelsOpen(true)}
+            onClick={() => {
+              setLabelProductIds([]);
+              setLabelsOpen(true);
+            }}
             className="min-h-11 rounded-lg border border-border px-3 text-sm font-medium"
           >
             طباعة الملصقات
@@ -327,6 +331,16 @@ export function ProductsWorkspace({
                             </button>
                             <button
                               type="button"
+                              onClick={() => {
+                                setLabelProductIds([product.id]);
+                                setLabelsOpen(true);
+                              }}
+                              className="min-h-11 rounded-md border border-border px-3"
+                            >
+                              ملصق
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => void toggleActive(product)}
                               className="min-h-11 rounded-md border border-border px-3"
                             >
@@ -401,9 +415,11 @@ export function ProductsWorkspace({
       ) : null}
 
       <BarcodeLabelsModal
+        key={labelProductIds.join("-") || "all-labels"}
         open={labelsOpen}
         store={liveStore}
         products={liveProducts}
+        initialSelectedIds={labelProductIds}
         onClose={() => setLabelsOpen(false)}
       />
     </div>

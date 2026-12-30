@@ -47,12 +47,25 @@ type InvoiceDocumentProps = {
 export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProps) {
   const { storeSettings } = useAppSync();
   const liveStore = resolveLiveStore(store, storeSettings);
+  const snapshot = receipt.store_snapshot;
+  const displayStore = snapshot
+    ? {
+        ...liveStore,
+        store_name: snapshot.store_name,
+        logo_url: snapshot.logo_url,
+        phone: snapshot.phone,
+        address: snapshot.address,
+      }
+    : liveStore;
   const lines = buildInvoiceLines(receipt);
   const parity = assertInvoiceParity(receipt);
   const taxMinor = invoiceTaxMinor(receipt, storeSettings.tax_rate);
-  const invoiceHeader = storeSettings.invoice_header || liveStore.receipt_header;
-  const invoiceFooter =
-    storeSettings.invoice_footer || liveStore.receipt_footer;
+  const invoiceHeader = snapshot
+    ? displayStore.store_name
+    : storeSettings.invoice_header || liveStore.receipt_header;
+  const invoiceFooter = snapshot
+    ? snapshot.invoice_footer
+    : storeSettings.invoice_footer || liveStore.receipt_footer;
   const articleClass =
     variant === "a4"
       ? "large-invoice bg-white text-black"
@@ -63,11 +76,11 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
       <article className={articleClass} dir="rtl">
         <header className="large-invoice-header">
           <div className="flex items-start gap-4">
-            {liveStore.logo_url ? (
+            {displayStore.logo_url ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={liveStore.logo_url}
-                alt={liveStore.store_name}
+                src={displayStore.logo_url}
+                alt={displayStore.store_name}
                 width={72}
                 height={72}
                 className="size-[72px] object-contain"
@@ -75,12 +88,12 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
             ) : null}
             <div className="min-w-0">
               <p className="text-sm">فاتورة بيع</p>
-              <h2 className="text-2xl font-bold">{liveStore.store_name}</h2>
-              {invoiceHeader ? (
+              <h2 className="text-2xl font-bold">{displayStore.store_name}</h2>
+              {!snapshot && invoiceHeader ? (
                 <p className="text-sm">{invoiceHeader}</p>
               ) : null}
-              {liveStore.phone ? <p className="text-sm">{liveStore.phone}</p> : null}
-              {liveStore.address ? <p className="text-sm">{liveStore.address}</p> : null}
+              {displayStore.phone ? <p className="text-sm">{displayStore.phone}</p> : null}
+              {displayStore.address ? <p className="text-sm">{displayStore.address}</p> : null}
             </div>
           </div>
           <dl className="large-invoice-meta">
@@ -92,8 +105,8 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
               <dt>التاريخ</dt>
               <dd>
                 {formatDateTime(receipt.created_at, {
-                  locale: liveStore.locale,
-                  timeZone: liveStore.timezone,
+                  locale: displayStore.locale,
+                  timeZone: displayStore.timezone,
                 })}
               </dd>
             </div>
@@ -133,13 +146,13 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
                 <td>{item.name}</td>
                 <td className="tabular-nums">{formatQty(qtyToMilli(item.qty))}</td>
                 <td className="tabular-nums">
-                  {formatCurrency(item.unit_price_minor, liveStore.currency_code, liveStore.locale)}
+                  {formatCurrency(item.unit_price_minor, displayStore.currency_code, displayStore.locale)}
                 </td>
                 <td className="tabular-nums">
-                  {formatCurrency(item.discount_minor, liveStore.currency_code, liveStore.locale)}
+                  {formatCurrency(item.discount_minor, displayStore.currency_code, displayStore.locale)}
                 </td>
                 <td className="tabular-nums">
-                  {formatCurrency(item.line_total_minor, liveStore.currency_code, liveStore.locale)}
+                  {formatCurrency(item.line_total_minor, displayStore.currency_code, displayStore.locale)}
                 </td>
               </tr>
             ))}
@@ -150,39 +163,39 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
           <div>
             <dt>المجموع الفرعي</dt>
             <dd className="tabular-nums">
-              {formatCurrency(receipt.subtotal_minor, liveStore.currency_code, liveStore.locale)}
+              {formatCurrency(receipt.subtotal_minor, displayStore.currency_code, displayStore.locale)}
             </dd>
           </div>
           <div>
             <dt>الخصم</dt>
             <dd className="tabular-nums">
-              {formatCurrency(receipt.discount_minor, liveStore.currency_code, liveStore.locale)}
+              {formatCurrency(receipt.discount_minor, displayStore.currency_code, displayStore.locale)}
             </dd>
           </div>
           {storeSettings.show_tax_on_invoice ? (
             <div>
               <dt>الضريبة</dt>
               <dd className="tabular-nums">
-                {formatCurrency(taxMinor, liveStore.currency_code, liveStore.locale)}
+                {formatCurrency(taxMinor, displayStore.currency_code, displayStore.locale)}
               </dd>
             </div>
           ) : null}
           <div className="font-bold">
             <dt>الإجمالي</dt>
             <dd className="tabular-nums">
-              {formatCurrency(receipt.total_minor, liveStore.currency_code, liveStore.locale)}
+              {formatCurrency(receipt.total_minor, displayStore.currency_code, displayStore.locale)}
             </dd>
           </div>
           <div>
             <dt>المدفوع</dt>
             <dd className="tabular-nums">
-              {formatCurrency(receipt.paid_minor, liveStore.currency_code, liveStore.locale)}
+              {formatCurrency(receipt.paid_minor, displayStore.currency_code, displayStore.locale)}
             </dd>
           </div>
           <div>
             <dt>المتبقي</dt>
             <dd className="tabular-nums">
-              {formatCurrency(receipt.remaining_minor, liveStore.currency_code, liveStore.locale)}
+              {formatCurrency(receipt.remaining_minor, displayStore.currency_code, displayStore.locale)}
             </dd>
           </div>
         </dl>
@@ -201,21 +214,23 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
   return (
     <article className={articleClass}>
       <header className="text-center">
-        {liveStore.logo_url ? (
+        {displayStore.logo_url ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={liveStore.logo_url}
-            alt={liveStore.store_name}
+            src={displayStore.logo_url}
+            alt={displayStore.store_name}
             width={48}
             height={48}
             className="mx-auto mb-2 size-12 object-contain"
           />
         ) : null}
         <h2 className="text-lg font-bold">
-          {liveStore.receipt_header || liveStore.store_name}
+          {snapshot
+            ? displayStore.store_name
+            : displayStore.receipt_header || displayStore.store_name}
         </h2>
-        {liveStore.phone ? <p className="text-sm">{liveStore.phone}</p> : null}
-        {liveStore.address ? <p className="text-sm">{liveStore.address}</p> : null}
+        {displayStore.phone ? <p className="text-sm">{displayStore.phone}</p> : null}
+        {displayStore.address ? <p className="text-sm">{displayStore.address}</p> : null}
       </header>
 
       <dl className="mt-3 space-y-1 text-sm">
@@ -225,7 +240,7 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
         </div>
         <div className="flex justify-between gap-2">
           <dt>التاريخ</dt>
-          <dd>{formatDateTime(receipt.created_at, { locale: liveStore.locale, timeZone: liveStore.timezone })}</dd>
+          <dd>{formatDateTime(receipt.created_at, { locale: displayStore.locale, timeZone: displayStore.timezone })}</dd>
         </div>
         <div className="flex justify-between gap-2">
           <dt>الكاشير</dt>
@@ -259,8 +274,8 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
               <td className="py-1 text-end tabular-nums">
                 {formatCurrency(
                   receiptItemLineMinor(item),
-                  liveStore.currency_code,
-                  liveStore.locale,
+                  displayStore.currency_code,
+                  displayStore.locale,
                 )}
               </td>
             </tr>
@@ -272,14 +287,14 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
         <div className="flex justify-between gap-2">
           <dt>المجموع الفرعي</dt>
           <dd className="tabular-nums">
-            {formatCurrency(receipt.subtotal_minor, liveStore.currency_code, liveStore.locale)}
+            {formatCurrency(receipt.subtotal_minor, displayStore.currency_code, displayStore.locale)}
           </dd>
         </div>
         {storeSettings.show_discount_on_invoice ? (
           <div className="flex justify-between gap-2">
             <dt>الخصم</dt>
             <dd className="tabular-nums">
-              {formatCurrency(receipt.discount_minor, liveStore.currency_code, liveStore.locale)}
+              {formatCurrency(receipt.discount_minor, displayStore.currency_code, displayStore.locale)}
             </dd>
           </div>
         ) : null}
@@ -287,38 +302,40 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
           <div className="flex justify-between gap-2">
             <dt>الضريبة</dt>
             <dd className="tabular-nums">
-              {formatCurrency(taxMinor, liveStore.currency_code, liveStore.locale)}
+              {formatCurrency(taxMinor, displayStore.currency_code, displayStore.locale)}
             </dd>
           </div>
         ) : null}
         <div className="flex justify-between gap-2 font-bold">
           <dt>الإجمالي</dt>
           <dd className="tabular-nums">
-            {formatCurrency(receipt.total_minor, liveStore.currency_code, liveStore.locale)}
+            {formatCurrency(receipt.total_minor, displayStore.currency_code, displayStore.locale)}
           </dd>
         </div>
         <div className="flex justify-between gap-2">
           <dt>المدفوع</dt>
           <dd className="tabular-nums">
-            {formatCurrency(receipt.paid_minor, liveStore.currency_code, liveStore.locale)}
+            {formatCurrency(receipt.paid_minor, displayStore.currency_code, displayStore.locale)}
           </dd>
         </div>
         <div className="flex justify-between gap-2">
           <dt>الباقي</dt>
           <dd className="tabular-nums">
-            {formatCurrency(receipt.change_minor, liveStore.currency_code, liveStore.locale)}
+            {formatCurrency(receipt.change_minor, displayStore.currency_code, displayStore.locale)}
           </dd>
         </div>
         <div className="flex justify-between gap-2">
           <dt>الدين المتبقي</dt>
           <dd className="tabular-nums">
-            {formatCurrency(receipt.remaining_minor, liveStore.currency_code, liveStore.locale)}
+            {formatCurrency(receipt.remaining_minor, displayStore.currency_code, displayStore.locale)}
           </dd>
         </div>
       </dl>
 
-      {liveStore.receipt_footer ? (
-        <p className="mt-6 text-center text-sm">{liveStore.receipt_footer}</p>
+      {(snapshot ? snapshot.invoice_footer : liveStore.receipt_footer) ? (
+        <p className="mt-6 text-center text-sm">
+          {snapshot ? snapshot.invoice_footer : liveStore.receipt_footer}
+        </p>
       ) : null}
     </article>
   );

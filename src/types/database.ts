@@ -240,6 +240,28 @@ export type CompleteSaleInstantArgs = {
   p_customer_id?: string | null;
 };
 
+export type CompleteSaleInstantKeyedArgs = CompleteSaleInstantArgs & {
+  p_idempotency_key: string;
+};
+
+export type InvoiceIdentitySnapshotRow = {
+  sale_id: string;
+  invoice_number: string;
+  store_name: string;
+  logo_url: string | null;
+  phone: string | null;
+  address: string | null;
+  invoice_footer: string | null;
+  created_at: string;
+};
+
+export type SaleIdempotencyKeyRow = {
+  idempotency_key: string;
+  sale_id: string;
+  cashier_id: string;
+  created_at: string;
+};
+
 export type AdjustStockArgs = {
   p_product_id: string;
   p_qty_delta: number | string;
@@ -517,6 +539,18 @@ export type Database = {
           Partial<SaleRefundItem>,
         Partial<Omit<SaleRefundItem, "id">>
       >;
+      invoice_identity_snapshots: TableDefinition<
+        InvoiceIdentitySnapshotRow,
+        Pick<InvoiceIdentitySnapshotRow, "sale_id" | "invoice_number" | "store_name"> &
+          Partial<InvoiceIdentitySnapshotRow>,
+        Partial<Omit<InvoiceIdentitySnapshotRow, "sale_id">>
+      >;
+      sale_idempotency_keys: TableDefinition<
+        SaleIdempotencyKeyRow,
+        Pick<SaleIdempotencyKeyRow, "idempotency_key" | "sale_id" | "cashier_id"> &
+          Partial<SaleIdempotencyKeyRow>,
+        Partial<Omit<SaleIdempotencyKeyRow, "idempotency_key">>
+      >;
       stock_movements: TableDefinition<
         StockMovement,
         Pick<StockMovement, "product_id" | "movement_type"> &
@@ -539,6 +573,14 @@ export type Database = {
       complete_sale_instant: {
         Args: CompleteSaleInstantArgs;
         Returns: CompleteSaleResult;
+      };
+      complete_sale_instant_keyed: {
+        Args: CompleteSaleInstantKeyedArgs;
+        Returns: CompleteSaleResult;
+      };
+      freeze_invoice_identity: {
+        Args: { p_sale_id: string };
+        Returns: undefined;
       };
       adjust_stock: {
         Args: AdjustStockArgs;

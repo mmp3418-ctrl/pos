@@ -7,6 +7,8 @@ export type PosProduct = {
   barcode: string | null;
   sku: string | null;
   sale_price_minor: number;
+  wholesale_price_minor: number;
+  cost_price_minor: number;
   stock_qty: number;
   is_active: boolean;
 };
@@ -54,6 +56,14 @@ export type HeldCart = {
   paid_input: string;
 };
 
+export type InvoiceIdentitySnapshot = {
+  store_name: string;
+  logo_url: string | null;
+  phone: string | null;
+  address: string | null;
+  invoice_footer: string | null;
+};
+
 export type CompletedReceipt = {
   invoice_number: string;
   created_at: string;
@@ -68,4 +78,6 @@ export type CompletedReceipt = {
   change_minor: number;
   remaining_minor: number;
   payment_method: PaymentMethod;
+  store_snapshot?: InvoiceIdentitySnapshot | null;
+  pending_sync?: boolean;
 };

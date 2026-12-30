@@ -12,6 +12,7 @@ type BarcodeLabelsModalProps = {
   open: boolean;
   store: CatalogStore;
   products: CatalogProduct[];
+  initialSelectedIds?: string[];
   onClose: () => void;
 };
 
@@ -51,10 +52,11 @@ export function BarcodeLabelsModal({
   open,
   store,
   products,
+  initialSelectedIds = [],
   onClose,
 }: BarcodeLabelsModalProps) {
   const printable = products.filter((product) => product.barcode);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
   const [copies, setCopies] = useState("1");
   const [error, setError] = useState<string | null>(null);
   const [printItems, setPrintItems] = useState<CatalogProduct[] | null>(null);
@@ -110,16 +112,34 @@ export function BarcodeLabelsModal({
             </p>
           ) : (
             <div className="space-y-4">
-              <label className="block space-y-2 text-sm">
+              <div className="space-y-2 text-sm">
                 <span className="font-medium">عدد النسخ لكل صنف</span>
+                <div className="flex flex-wrap gap-2">
+                  {[1, 2, 5, 10].map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      aria-pressed={copies === String(count)}
+                      onClick={() => setCopies(String(count))}
+                      className={`min-h-11 rounded-md border px-3 text-sm font-medium ${
+                        copies === String(count)
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-surface text-foreground"
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
                 <input
                   dir="ltr"
                   inputMode="numeric"
                   value={copies}
                   onChange={(event) => setCopies(event.target.value)}
                   className="app-field"
+                  aria-label="عدد النسخ"
                 />
-              </label>
+              </div>
 
               <div className="max-h-72 space-y-2 overflow-y-auto">
                 {printable.map((product) => (

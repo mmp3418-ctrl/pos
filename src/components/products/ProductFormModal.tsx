@@ -125,10 +125,12 @@ export function ProductFormModal({
   const [form, setForm] = useState<FormState>(initial);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [labelCopies, setLabelCopies] = useState(1);
   const [printLabel, setPrintLabel] = useState<{
     name: string;
     barcode: string;
     salePriceMinor: number;
+    copies: number;
   } | null>(null);
 
   if (!open) {
@@ -197,15 +199,26 @@ export function ProductFormModal({
     onSaved();
 
     if (printAfterSave) {
-      setPrintLabel({ name, barcode, salePriceMinor: saleMinor });
+      const copies = [1, 2, 5, 10].includes(labelCopies) ? labelCopies : 1;
+      setPrintLabel({ name, barcode, salePriceMinor: saleMinor, copies });
       window.setTimeout(() => {
-        void printBarcodeLabel({
-          name,
-          barcode,
-          priceLabel: formatCurrency(saleMinor, store.currency_code, store.locale),
-        }).then(() => {
+        void (async () => {
+          const first = await printBarcodeLabel({
+            name,
+            barcode,
+            priceLabel: formatCurrency(saleMinor, store.currency_code, store.locale),
+          });
+          if (!first.usedFallback) {
+            for (let index = 1; index < copies; index += 1) {
+              await printBarcodeLabel({
+                name,
+                barcode,
+                priceLabel: formatCurrency(saleMinor, store.currency_code, store.locale),
+              });
+            }
+          }
           onClose();
-        });
+        })();
       }, 50);
       return;
     }
@@ -368,6 +381,27 @@ export function ProductFormModal({
               </p>
             ) : null}
 
+            <div className="space-y-2 text-sm">
+              <span className="font-medium">نسخ الملصق</span>
+              <div className="flex flex-wrap gap-2">
+                {[1, 2, 5, 10].map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    aria-pressed={labelCopies === count}
+                    onClick={() => setLabelCopies(count)}
+                    className={`min-h-11 rounded-md border px-3 text-sm font-medium ${
+                      labelCopies === count
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-surface text-foreground"
+                    }`}
+                  >
+                    {count}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {error ? (
               <p role="alert" className="text-sm font-medium text-foreground">
                 {error}
@@ -399,17 +433,19 @@ export function ProductFormModal({
 
       {printLabel ? (
         <div className="barcode-labels-layer hidden print:block">
-          <article className="barcode-label">
-            <p className="text-center text-sm font-semibold">{store.store_name}</p>
-            <p className="mt-1 text-center text-sm font-bold">{printLabel.name}</p>
-            <p className="mt-1 text-center text-sm tabular-nums">
-              {formatCurrency(printLabel.salePriceMinor, store.currency_code, store.locale)}
-            </p>
-            <BarcodeSvg value={printLabel.barcode} />
-            <p dir="ltr" className="mt-1 text-center text-sm">
-              {printLabel.barcode}
-            </p>
-          </article>
+          {Array.from({ length: printLabel.copies }, (_, index) => (
+            <article key={`${printLabel.barcode}-${index}`} className="barcode-label">
+              <p className="text-center text-sm font-semibold">{store.store_name}</p>
+              <p className="mt-1 text-center text-sm font-bold">{printLabel.name}</p>
+              <p className="mt-1 text-center text-sm tabular-nums">
+                {formatCurrency(printLabel.salePriceMinor, store.currency_code, store.locale)}
+              </p>
+              <BarcodeSvg value={printLabel.barcode} />
+              <p dir="ltr" className="mt-1 text-center text-sm">
+                {printLabel.barcode}
+              </p>
+            </article>
+          ))}
         </div>
       ) : null}
     </>

@@ -27,6 +27,19 @@ export async function saveProduct(
   },
 ): Promise<{ error: string | null; productId?: string }> {
   const writePayload = { ...input.payload };
+  const barcode = writePayload.barcode?.trim() || null;
+
+  if (barcode) {
+    let duplicateQuery = db.from("products").select("id").eq("barcode", barcode);
+    if (input.productId) {
+      duplicateQuery = duplicateQuery.neq("id", input.productId);
+    }
+
+    const duplicate = await duplicateQuery.maybeSingle();
+    if (duplicate.data?.id) {
+      return { error: "هذا الباركود مستخدم لصنف آخر." };
+    }
+  }
 
   async function persistUpdate() {
     const first = await db.from("products").update(writePayload).eq("id", input.productId as string);

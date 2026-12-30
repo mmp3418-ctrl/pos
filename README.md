@@ -55,6 +55,7 @@ supabase/migrations/009_ops_sync.sql                 دوال الشراء وس�
 supabase/migrations/010_hardware_settings.sql        تفضيلات الأجهزة الاختيارية في إعدادات المتجر
 supabase/migrations/011_pos_products_settings.sql    البيع الفوري وسعر الجملة وتفضيلات النظام
 supabase/migrations/012_invoice_settings_storage.sql إعدادات الفاتورة ودالة الهوية العامة وحاوية الشعار
+supabase/migrations/013_pos_resilience_invoice_snapshot.sql  مفاتيح منع تكرار البيع ولقطة هوية الفاتورة
 ```
 
 ## الإعداد
@@ -89,6 +90,7 @@ supabase/migrations/009_ops_sync.sql
 supabase/migrations/010_hardware_settings.sql
 supabase/migrations/011_pos_products_settings.sql
 supabase/migrations/012_invoice_settings_storage.sql
+supabase/migrations/013_pos_resilience_invoice_snapshot.sql
 ```
 
 ثم نفّذ الاستعلام. الملف قابل لإعادة التشغيل.
@@ -118,11 +120,11 @@ npm run dev
 | `npm run build` | بناء نسخة الإنتاج |
 | `npm run start` | تشغيل نسخة الإنتاج |
 | `npm run lint` | فحص ESLint |
-| `npm test` | اختبار حسابات العملة والدقة المالية والسلة والخصم والكميات والمرتجعات والتحصيل والباركود |
+| `npm test` | اختبار حسابات العملة والدقة المالية والسلة والخصم والكميات والمرتجعات والتحصيل والباركود وحدود السعر وطابور البيع دون اتصال |
 
 ## قاعدة البيانات
 
-الجداول: `store_settings`, `profiles`, `categories`, `products`, `stock_movements`, `customers`, `suppliers`, `shifts`, `sales`, `sale_items`, `sale_refunds`, `sale_refund_items`, `purchases`, `purchase_items`, `expenses`, `payments`.
+الجداول: `store_settings`, `profiles`, `categories`, `products`, `stock_movements`, `customers`, `suppliers`, `shifts`, `sales`, `sale_items`, `sale_refunds`, `sale_refund_items`, `purchases`, `purchase_items`, `expenses`, `payments`, `invoice_identity_snapshots`, `sale_idempotency_keys`.
 
 - المبالغ والكميات مخزّنة كـ `NUMERIC(14, 3)` لأن الدينار الليبي يستخدم ثلاث خانات عشرية.
 - المخزون لا ينزل تحت الصفر على مستوى القاعدة.
@@ -155,7 +157,8 @@ npm run dev
 ## العملة والتاريخ
 
 - إعداد المتجر الافتراضي: `LYD` و`ar-LY` والمنطقة `Africa/Tripoli`.
-- نقطة البيع تحسب الخصم والمدفوع والباقي والدين بوحدات صغرى صحيحة حسب عملة المتجر، وتتحقق من تطابق الإجمالي قبل إرسال `complete_sale_instant` أو `complete_sale`.
+- نقطة البيع تحسب الخصم والمدفوع والباقي والدين بوحدات صغرى صحيحة حسب عملة المتجر، وتتحقق من تطابق الإجمالي قبل إرسال `complete_sale_instant` أو `complete_sale`. عند انقطاع الشبكة تُحفظ الفاتورة محليًا بمفتاح منع تكرار ثم تُزامن عند عودة الاتصال.
+- اختصارات نقطة البيع: `F2` لمسح الباركود، `F3` للبحث، `F4` لإلغاء السلة، `F6` لتبديل الخصم بين النسبة والمبلغ.
 - الدينار الليبي يستخدم ثلاث خانات عشرية، لذلك التقريب يتم إلى أصغر وحدة صحيحة وليس إلى منزلتين.
 - `complete_sale` ترفض مبلغًا مدفوعًا أكبر من إجمالي الفاتورة، لذلك الباقي للعميل يُحسب في الواجهة ويُرسل للقاعدة المبلغ المحتسب فقط.
 - `normalizeBarcodeInput` يوحّد إدخال الماسح قبل البحث.

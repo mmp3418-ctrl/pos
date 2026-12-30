@@ -22,17 +22,43 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
   customers: PosCustomer[];
 }> {
 
-  const [storeSettings, categoriesResult, productsResult, customersResult] =
+  const [storeSettings, categoriesResult, productsPrimary, customersResult] =
     await Promise.all([
       loadStoreSettings(supabase),
       supabase.from("categories").select("id, name").order("name"),
       supabase
         .from("products")
-        .select("id, category_id, name, barcode, sale_price, stock_qty, is_active")
+        .select(
+          "id, category_id, name, barcode, sale_price, wholesale_price, cost_price, stock_qty, is_active",
+        )
         .eq("is_active", true)
         .order("name"),
       supabase.from("customers").select("id, name, phone, balance").order("name"),
     ]);
+
+  const productsFallback =
+    productsPrimary.error &&
+    (productsPrimary.error.message.includes("wholesale_price") ||
+      productsPrimary.error.message.includes("cost_price"))
+      ? await supabase
+          .from("products")
+          .select("id, category_id, name, barcode, sale_price, stock_qty, is_active")
+          .eq("is_active", true)
+          .order("name")
+      : null;
+
+  const productsResult = productsFallback ?? productsPrimary;
+  const productRows = (productsResult.data ?? []) as Array<{
+    id: string;
+    category_id: string | null;
+    name: string;
+    barcode: string | null;
+    sale_price: number | string;
+    wholesale_price?: number | string | null;
+    cost_price?: number | string | null;
+    stock_qty: number | string;
+    is_active: boolean;
+  }>;
 
   const currency = storeSettings.currency_code;
   const locale = storeSettings.locale;
@@ -88,13 +114,15 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
   return {
     store,
     categories,
-    products: (productsResult.data ?? []).map((product) => ({
+    products: productRows.map((product) => ({
       id: product.id,
       category_id: product.category_id,
       name: product.name,
       barcode: product.barcode,
       sku: null,
       sale_price_minor: majorToMinor(asNumber(product.sale_price), scale),
+      wholesale_price_minor: majorToMinor(asNumber(product.wholesale_price), scale),
+      cost_price_minor: majorToMinor(asNumber(product.cost_price), scale),
       stock_qty: asNumber(product.stock_qty),
       is_active: product.is_active,
     })),
