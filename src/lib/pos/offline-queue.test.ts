@@ -5,6 +5,7 @@ import { pendingOfflineSales, type QueuedOfflineSale } from "./offline-queue";
 
 const queued: QueuedOfflineSale = {
   id: "11111111-1111-4111-8111-111111111111",
+  idempotency_key: "11111111-1111-4111-8111-111111111111",
   queued_at: "2026-12-30T00:00:00.000Z",
   status: "pending",
   error: null,

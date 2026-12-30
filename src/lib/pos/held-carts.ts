@@ -1,4 +1,5 @@
 import { idbGet, idbSet, IDB_KEYS } from "@/lib/cache/idb";
+import { readOfflineHeldCarts } from "@/lib/offline-db";
 import type { CartItem, HeldCart } from "@/lib/pos/types";
 import type { PaymentMethod } from "@/types/database";
 
@@ -95,7 +96,8 @@ export async function hydrateHeldCarts(): Promise<HeldCart[]> {
     return local;
   }
 
-  const stored = await idbGet<unknown>(IDB_KEYS.heldCarts);
+  const stored =
+    (await idbGet<unknown>(IDB_KEYS.heldCarts)) ?? (await readOfflineHeldCarts<unknown>());
   if (!Array.isArray(stored)) {
     return [];
   }

@@ -21,6 +21,7 @@ import {
 import { validateCheckoutTotals } from "@/lib/math";
 import { computeCartTotals, sumCartSubtotal } from "@/lib/pos/cart-math";
 import { completeSaleInstant, loadPosCatalog } from "@/lib/data/pos";
+import { drainOfflineSalesQueue } from "@/lib/offline/reconnect-sync";
 import { snapshotFromStore } from "@/lib/data/invoice-snapshot";
 import { playBarcodeBeep, unlockBarcodeAudio } from "@/lib/pos/barcode-beep";
 import { isNetworkCheckoutFailure } from "@/lib/pos/checkout-network";
@@ -30,8 +31,6 @@ import {
   hydrateOfflineSales,
   OFFLINE_QUEUE_EVENT,
   pendingOfflineSales,
-  removeOfflineSale,
-  updateOfflineSale,
 } from "@/lib/pos/offline-queue";
 import {
   collectPriceFloorWarnings,
@@ -477,57 +476,7 @@ export function PosWorkspace({
 
     syncingQueueRef.current = true;
     setOfflineMessage("جارٍ مزامنة الفواتير المحفوظة محليًا.");
-
-    for (const sale of queued) {
-      updateOfflineSale(sale.id, { status: "syncing", error: null });
-      try {
-        const { data, error } = await completeSaleInstant(
-          createClient(),
-          {
-            p_shift_id: sale.shift_id,
-            p_discount: sale.discount,
-            p_payment_method: sale.payment_method,
-            p_items: sale.items,
-            p_customer_id: null,
-          },
-          {
-            p_customer_id: null,
-            p_shift_id: sale.shift_id,
-            p_discount: sale.discount,
-            p_paid_amount: sale.paid_amount,
-            p_payment_method: sale.payment_method,
-            p_items: sale.items,
-          },
-          { idempotencyKey: sale.id, snapshot: sale.snapshot },
-        );
-
-        if (error || !data) {
-          if (isNetworkCheckoutFailure(error)) {
-            updateOfflineSale(sale.id, { status: "pending", error: error ?? null });
-            break;
-          }
-
-          updateOfflineSale(sale.id, {
-            status: "failed",
-            error: error ?? "تعذر مزامنة الفاتورة.",
-          });
-          continue;
-        }
-
-        removeOfflineSale(sale.id);
-      } catch (syncError: unknown) {
-        const message =
-          syncError instanceof Error ? syncError.message : "تعذر مزامنة الفاتورة.";
-        updateOfflineSale(sale.id, {
-          status: isNetworkCheckoutFailure(message) ? "pending" : "failed",
-          error: message,
-        });
-        if (isNetworkCheckoutFailure(message)) {
-          break;
-        }
-      }
-    }
-
+    await drainOfflineSalesQueue();
     syncingQueueRef.current = false;
     const remaining = pendingOfflineSales();
     setOfflineMessage(
@@ -683,6 +632,7 @@ export function PosWorkspace({
     function queueLocalSale(message: string | null) {
       const queued = enqueueOfflineSale({
         id: idempotencyKey,
+        idempotency_key: idempotencyKey,
         queued_at: new Date().toISOString(),
         status: "pending",
         error: message,
@@ -938,7 +888,7 @@ export function PosWorkspace({
                 }}
                 className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-sm font-medium"
               >
-                إعادة المزامنة
+                مزامنة الآن
               </button>
             ) : null}
           </div>

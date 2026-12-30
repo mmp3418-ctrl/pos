@@ -6,6 +6,17 @@ import type { Database } from "@/types/database";
 
 const LOGIN_PATH = "/login";
 
+function hasOfflineSessionHint(request: NextRequest): boolean {
+  if (request.cookies.get("manzuma_shell")?.value) {
+    return true;
+  }
+
+  return request.cookies.getAll().some((cookie) => {
+    const name = cookie.name.toLowerCase();
+    return name.includes("auth-token") || name.startsWith("sb-");
+  });
+}
+
 function isPublicPath(pathname: string): boolean {
   return (
     pathname === LOGIN_PATH ||
@@ -87,12 +98,22 @@ export async function updateSession(request: NextRequest) {
   });
 
   // Do not run other logic between createServerClient and getClaims().
-  const { data } = await supabase.auth.getClaims();
-  const isAuthenticated = Boolean(data?.claims?.sub);
+  let isAuthenticated = false;
+  try {
+    const { data } = await supabase.auth.getClaims();
+    isAuthenticated = Boolean(data?.claims?.sub);
+  } catch {
+    if (hasOfflineSessionHint(request) && !isPublicPath(pathname)) {
+      return supabaseResponse;
+    }
+  }
 
   const isApiPath = pathname.startsWith("/api/");
 
   if (!isAuthenticated && !isPublicPath(pathname) && !isApiPath) {
+    if (hasOfflineSessionHint(request)) {
+      return supabaseResponse;
+    }
     return redirectWithSession(request, supabaseResponse, LOGIN_PATH);
   }
 

@@ -89,9 +89,11 @@ export function AppSyncProvider({
       profile.email ?? `${profile.username}@store.local`,
     );
 
-    if (next.profile) {
-      setProfile(next.profile);
+    if (!next.profile) {
+      return;
     }
+
+    setProfile(next.profile);
     setStoreSettings(next.storeSettings);
     setActiveShift(next.activeShift);
   }, [profile.email, profile.id, profile.username]);
@@ -121,7 +123,7 @@ export function AppSyncProvider({
 
   useEffect(() => {
     const supabase = createClient();
-    const channel = supabase.channel("app-sync");
+    let channel = supabase.channel("app-sync");
     const pendingDomains = new Set<SyncDomain>();
     let realtimeTimer: number | null = null;
 
@@ -142,20 +144,30 @@ export function AppSyncProvider({
       }, 250);
     }
 
-    for (const table of REALTIME_TABLES) {
-      channel.on(
-        "postgres_changes",
-        { event: "*", schema: "public", table },
-        () => {
-          queueRealtime(table);
-        },
-      );
+    function attachChannel() {
+      channel = supabase.channel(`app-sync-${Date.now()}`);
+      for (const table of REALTIME_TABLES) {
+        channel.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table },
+          () => {
+            queueRealtime(table);
+          },
+        );
+      }
+      void channel.subscribe();
     }
 
-    void channel.subscribe();
+    attachChannel();
 
     function resync() {
       emitSyncEvent("all");
+    }
+
+    function reattach() {
+      void supabase.removeChannel(channel);
+      attachChannel();
+      resync();
     }
 
     function onVisibility() {
@@ -165,11 +177,13 @@ export function AppSyncProvider({
     }
 
     window.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("online", resync);
+    window.addEventListener("online", reattach);
+    window.addEventListener("focus", onVisibility);
 
     return () => {
       window.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("online", resync);
+      window.removeEventListener("online", reattach);
+      window.removeEventListener("focus", onVisibility);
       if (refreshTimer.current) {
         window.clearTimeout(refreshTimer.current);
       }

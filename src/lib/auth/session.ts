@@ -1,6 +1,8 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { getHomePathForRole } from "@/lib/auth/login-identifier";
+import { parseShellCookie, SHELL_COOKIE } from "@/lib/cache/session-cache";
 import { loadStoreSettings } from "@/lib/data/settings";
 import { loadOpenShift } from "@/lib/pos/shifts";
 import { createClient } from "@/lib/supabase/server";
@@ -50,8 +52,46 @@ export async function getAuthenticatedProfile(): Promise<SessionProfile | null> 
   return profile;
 }
 
+async function readCachedSessionProfile(): Promise<SessionProfile | null> {
+  const cookieStore = await cookies();
+  const parsed = parseShellCookie(cookieStore.get(SHELL_COOKIE)?.value);
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+
+  const shell = parsed as {
+    profile?: {
+      id?: string;
+      full_name?: string | null;
+      role?: UserRole;
+      is_active?: boolean;
+    };
+  };
+
+  if (!shell.profile?.id || !shell.profile.role) {
+    return null;
+  }
+
+  return {
+    id: shell.profile.id,
+    full_name: shell.profile.full_name ?? null,
+    role: shell.profile.role,
+    is_active: shell.profile.is_active !== false,
+  };
+}
+
 export async function requireAuthenticatedProfile(): Promise<SessionProfile> {
-  const profile = await getAuthenticatedProfile();
+  let profile: SessionProfile | null = null;
+
+  try {
+    profile = await getAuthenticatedProfile();
+  } catch {
+    profile = null;
+  }
+
+  if (!profile) {
+    profile = await readCachedSessionProfile();
+  }
 
   if (!profile) {
     redirect("/login");

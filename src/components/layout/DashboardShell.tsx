@@ -22,6 +22,7 @@ import type { LiveShift } from "@/lib/data/shifts";
 import { createClient } from "@/lib/supabase/client";
 import { AppSyncProvider } from "@/providers/AppSyncProvider";
 import { HardwareProvider } from "@/providers/HardwareProvider";
+import { OfflineSyncProvider } from "@/providers/OfflineSyncProvider";
 
 type ShellState = {
   storeSettings: LiveStoreSettings;
@@ -124,9 +125,13 @@ export function DashboardShell({
           typeof data?.claims?.email === "string" ? data.claims.email : null;
 
         if (!userId || typeof userId !== "string") {
-          if (!getCachedShell()) {
+          if (!getCachedShell() && !(await idbGet(IDB_KEYS.shell))) {
             router.replace("/login");
           }
+          return;
+        }
+
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
           return;
         }
 
@@ -135,7 +140,11 @@ export function DashboardShell({
           return;
         }
 
-        if (!nextLive.profile || !nextLive.profile.is_active) {
+        if (!nextLive.profile) {
+          return;
+        }
+
+        if (!nextLive.profile.is_active) {
           await supabase.auth.signOut();
           router.replace("/login");
           return;
@@ -170,7 +179,9 @@ export function DashboardShell({
       initialShift={shell.activeShift}
     >
       <HardwareProvider>
-        <DashboardChrome session={session}>{children}</DashboardChrome>
+        <OfflineSyncProvider>
+          <DashboardChrome session={session}>{children}</DashboardChrome>
+        </OfflineSyncProvider>
       </HardwareProvider>
     </AppSyncProvider>
   );

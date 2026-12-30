@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Menu, Search } from "lucide-react";
 
 import { SignOutButton } from "@/components/layout/sign-out-button";
+import { SyncStatusBar } from "@/components/offline/SyncStatusBar";
 import type { DashboardSession } from "@/lib/auth/session";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
@@ -70,6 +71,7 @@ export function Topbar({ session, onOpenMenu }: TopbarProps) {
           <p className="truncate text-sm text-muted">{storeSettings.store_name}</p>
         </div>
         <p className="max-w-36 truncate text-sm font-medium text-foreground">{displayName}</p>
+        <SyncStatusBar compact />
         <SignOutButton />
       </div>
     </header>

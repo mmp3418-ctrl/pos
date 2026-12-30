@@ -132,6 +132,11 @@ export function writeModuleCache(moduleKey: string, value: unknown): void {
   void import("@/lib/cache/idb").then(({ idbSet }) => {
     void idbSet(`module.${moduleKey}`, value);
   });
+  if (moduleKey === "settings" && value && typeof value === "object") {
+    void import("@/lib/offline-db").then(({ persistOfflineStoreSettings }) => {
+      void persistOfflineStoreSettings(value as Record<string, unknown>);
+    });
+  }
 }
 
 export function clearSessionCache(): void {

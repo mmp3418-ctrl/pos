@@ -1,4 +1,5 @@
 import { idbGet, idbSet, IDB_KEYS } from "@/lib/cache/idb";
+import { readOfflineSalesQueue } from "@/lib/offline-db";
 import type { CartItem, CompletedReceipt, InvoiceIdentitySnapshot } from "@/lib/pos/types";
 import type { CompleteSaleInstantArgs, PaymentMethod } from "@/types/database";
 
@@ -9,6 +10,7 @@ export type OfflineSaleStatus = "pending" | "syncing" | "failed" | "synced";
 
 export type QueuedOfflineSale = {
   id: string;
+  idempotency_key: string;
   queued_at: string;
   status: OfflineSaleStatus;
   error: string | null;
@@ -52,6 +54,13 @@ function isQueuedSale(value: unknown): value is QueuedOfflineSale {
   );
 }
 
+function normalizeQueuedSale(sale: QueuedOfflineSale): QueuedOfflineSale {
+  return {
+    ...sale,
+    idempotency_key: sale.idempotency_key || sale.id,
+  };
+}
+
 function notifyQueueChange(): void {
   if (typeof window === "undefined") {
     return;
@@ -76,7 +85,7 @@ export function loadOfflineSales(): QueuedOfflineSale[] {
       return [];
     }
 
-    return parsed.filter(isQueuedSale);
+    return parsed.filter(isQueuedSale).map(normalizeQueuedSale);
   } catch {
     return [];
   }
@@ -98,8 +107,13 @@ export function saveOfflineSales(sales: QueuedOfflineSale[]): boolean {
 }
 
 export function enqueueOfflineSale(sale: QueuedOfflineSale): boolean {
-  const current = loadOfflineSales().filter((entry) => entry.id !== sale.id);
-  return saveOfflineSales([...current, sale]);
+  const normalized = normalizeQueuedSale(sale);
+  const current = loadOfflineSales().filter(
+    (entry) =>
+      entry.id !== normalized.id &&
+      entry.idempotency_key !== normalized.idempotency_key,
+  );
+  return saveOfflineSales([...current, normalized]);
 }
 
 export function updateOfflineSale(
@@ -130,12 +144,14 @@ export async function hydrateOfflineSales(): Promise<QueuedOfflineSale[]> {
     return local;
   }
 
-  const stored = await idbGet<unknown>(IDB_KEYS.offlineSales);
+  const stored =
+    (await idbGet<unknown>(IDB_KEYS.offlineSales)) ??
+    (await readOfflineSalesQueue<unknown>());
   if (!Array.isArray(stored)) {
     return [];
   }
 
-  const sales = stored.filter(isQueuedSale);
+  const sales = stored.filter(isQueuedSale).map(normalizeQueuedSale);
   if (sales.length > 0) {
     saveOfflineSales(sales);
   }

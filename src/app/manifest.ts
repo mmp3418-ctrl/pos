@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "نظام نقاط البيع وإدارة المتجر",
     lang: "ar",
     dir: "rtl",
-    start_url: "/",
+    start_url: "/pos",
     scope: "/",
     display: "standalone",
     background_color: "#f3f4f6",
