@@ -91,7 +91,7 @@ export function StockAdjustmentModal({
         </span>
       </p>
 
-      <form className="grid gap-3" onSubmit={handleSubmit} noValidate>
+      <form className="grid gap-4" onSubmit={handleSubmit} noValidate>
         <label className="space-y-2 text-sm">
           <span className="font-medium">نوع الحركة</span>
           <select
@@ -136,7 +136,7 @@ export function StockAdjustmentModal({
           <textarea
             value={note}
             onChange={(event) => setNote(event.target.value)}
-            className="min-h-24 w-full rounded-md border border-border bg-background px-3 py-2"
+            className="app-field min-h-24 py-2.5"
           />
         </label>
 
@@ -149,7 +149,7 @@ export function StockAdjustmentModal({
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+          className="btn-primary mt-1"
         >
           {pending ? "جارٍ حفظ الحركة..." : "حفظ الحركة"}
         </button>

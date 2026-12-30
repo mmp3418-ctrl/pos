@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { InvoiceDocument } from "@/components/print/InvoiceDocument";
-import { LargeInvoicePrint } from "@/components/print/LargeInvoicePrint";
-import { printThermalReceipt } from "@/lib/hardware/printerManager";
-import { formatCurrency } from "@/lib/format";
-import { loadInvoiceSnapshot } from "@/lib/data/invoice-snapshot";
+import { PrintPreview, withSnapshotTimeout } from "@/components/print/PrintPreview";
+import { resolveInvoiceSnapshot } from "@/lib/data/invoice-snapshot";
+import { loadProductCodes } from "@/lib/data/print-documents";
 import type { CompletedReceipt, PosStore } from "@/lib/pos/types";
+import { buildSaleDocument, printContextOf } from "@/lib/print/documents";
+import { captureStoreSnapshot, type StoreSnapshot } from "@/lib/print/store-snapshot";
 import { createClient } from "@/lib/supabase/client";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
@@ -21,6 +21,12 @@ type ThermalReceiptProps = {
   autoPrint?: boolean;
 };
 
+type Loaded = {
+  invoiceNumber: string;
+  snapshot: StoreSnapshot;
+  codes: Record<string, string>;
+};
+
 export function ThermalReceipt({
   store,
   receipt,
@@ -31,123 +37,67 @@ export function ThermalReceipt({
   autoPrint = false,
 }: ThermalReceiptProps) {
   const { storeSettings } = useAppSync();
-  const secondaryAction = onNewSale ?? onClose;
-  const [preview, setPreview] = useState<"thermal" | "a4">("thermal");
-  const [loadedSnapshot, setLoadedSnapshot] = useState<{
-    invoiceNumber: string;
-    snapshot: NonNullable<CompletedReceipt["store_snapshot"]>;
-  } | null>(null);
-  const printedRef = useRef(false);
-  const hydratedReceipt =
-    !receipt.store_snapshot && loadedSnapshot?.invoiceNumber === receipt.invoice_number
-      ? { ...receipt, store_snapshot: loadedSnapshot.snapshot }
-      : receipt;
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const invoiceNumber = receipt.invoice_number;
+  const frozen = receipt.store_snapshot ?? null;
+  const missingCodes = storeSettings.show_sku_on_receipt
+    ? receipt.items
+        .filter((item) => !item.barcode)
+        .map((item) => item.product_id)
+        .join(",")
+    : "";
+  const [fallback] = useState(() =>
+    captureStoreSnapshot(storeSettings.store_name ? storeSettings : { ...storeSettings, ...store }),
+  );
 
   useEffect(() => {
-    if (receipt.store_snapshot) {
+    if (frozen && !missingCodes) {
       return;
     }
 
     let cancelled = false;
-    void loadInvoiceSnapshot(createClient(), receipt.invoice_number).then((snapshot) => {
-      if (!cancelled && snapshot) {
-        setLoadedSnapshot({ invoiceNumber: receipt.invoice_number, snapshot });
+    const db = createClient();
+    void Promise.all([
+      frozen ?? withSnapshotTimeout(resolveInvoiceSnapshot(db, invoiceNumber, fallback), fallback),
+      missingCodes ? withSnapshotTimeout(loadProductCodes(db, missingCodes.split(",")), {}) : {},
+    ]).then(([snapshot, codes]) => {
+      if (!cancelled) {
+        setLoaded({ invoiceNumber, snapshot, codes });
       }
     });
-
     return () => {
       cancelled = true;
     };
-  }, [receipt]);
+  }, [fallback, frozen, invoiceNumber, missingCodes]);
 
-  async function handleThermalPrint() {
-    if (onPrint) {
-      onPrint();
-      return;
-    }
-
-    await printThermalReceipt([
-      storeSettings.store_name,
-      receipt.invoice_number,
-      formatCurrency(receipt.total_minor, storeSettings.currency_code, storeSettings.locale),
-    ]);
-  }
-
-  useEffect(() => {
-    if (!autoPrint || printedRef.current) {
-      return;
-    }
-
-    printedRef.current = true;
-    if (onPrint) {
-      onPrint();
-      return;
-    }
-
-    void printThermalReceipt([
-      storeSettings.store_name,
-      receipt.invoice_number,
-      formatCurrency(receipt.total_minor, storeSettings.currency_code, storeSettings.locale),
-    ]);
-  }, [
-    autoPrint,
-    onPrint,
-    receipt.invoice_number,
-    receipt.total_minor,
-    storeSettings.currency_code,
-    storeSettings.locale,
-    storeSettings.store_name,
-  ]);
-
-  if (preview === "a4") {
-    return (
-      <LargeInvoicePrint
-        store={store}
-        receipt={hydratedReceipt}
-        onClose={() => setPreview("thermal")}
-      />
-    );
-  }
+  const current = loaded?.invoiceNumber === invoiceNumber ? loaded : null;
+  const snapshot = current?.snapshot ?? (missingCodes ? null : frozen);
 
   return (
-    <div className="pos-receipt-layer fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <div className="w-full max-w-md space-y-4">
-        <InvoiceDocument store={store} receipt={hydratedReceipt} variant="thermal" />
-        <div className="hidden print:block">
-          <InvoiceDocument store={store} receipt={hydratedReceipt} variant="a4" />
-        </div>
-        {hydratedReceipt.pending_sync ? (
-          <p className="no-print text-sm text-foreground">الفاتورة محفوظة محليًا وبانتظار المزامنة.</p>
-        ) : null}
-
-        <div className="no-print flex flex-col gap-2 sm:flex-row">
-          <button
-            type="button"
-            onClick={() => {
-              void handleThermalPrint();
-            }}
-            className="inline-flex min-h-11 flex-1 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground"
-          >
-            طباعة الإيصال
-          </button>
-          <button
-            type="button"
-            onClick={() => setPreview("a4")}
-            className="inline-flex min-h-11 flex-1 items-center justify-center rounded-md border border-border bg-surface px-4 text-sm font-semibold text-foreground"
-          >
-            معاينة فاتورة A4
-          </button>
-          {secondaryAction ? (
-            <button
-              type="button"
-              onClick={secondaryAction}
-              className="inline-flex min-h-11 flex-1 items-center justify-center rounded-md border border-border bg-surface px-4 text-sm font-semibold text-foreground"
-            >
-              {secondaryLabel}
-            </button>
-          ) : null}
-        </div>
-      </div>
-    </div>
+    <PrintPreview
+      doc={
+        snapshot
+          ? buildSaleDocument(
+              receipt,
+              printContextOf(
+                {
+                  ...storeSettings,
+                  currency_code: storeSettings.currency_code || store.currency_code,
+                },
+                snapshot.tax_rate,
+              ),
+              current?.codes,
+            )
+          : null
+      }
+      snapshot={snapshot ?? fallback}
+      initialFormat="thermal"
+      notice={receipt.pending_sync ? "الفاتورة محفوظة على هذا الجهاز وبانتظار المزامنة." : null}
+      autoPrint={autoPrint}
+      onPrint={onPrint}
+      onClose={onNewSale ?? onClose}
+      closeLabel={secondaryLabel}
+      closeIcon={onNewSale ? "new" : "close"}
+    />
   );
 }

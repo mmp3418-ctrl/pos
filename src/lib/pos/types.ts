@@ -62,6 +62,11 @@ export type InvoiceIdentitySnapshot = {
   phone: string | null;
   address: string | null;
   invoice_footer: string | null;
+  activity?: string | null;
+  receipt_header?: string | null;
+  invoice_header?: string | null;
+  receipt_footer?: string | null;
+  tax_rate?: number;
 };
 
 export type CompletedReceipt = {

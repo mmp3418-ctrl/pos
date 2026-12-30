@@ -1,8 +1,10 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
+import { Barcode, Check, Printer } from "lucide-react";
 
 import { Dialog } from "@/components/ui/Dialog";
+import { Icon } from "@/components/ui/Icon";
 import { buildCode39Bars } from "@/lib/barcode/code39";
 import { formatCurrency } from "@/lib/format";
 import { printBarcodeLabel } from "@/lib/hardware/printerManager";
@@ -91,7 +93,7 @@ function BarcodeSvg({ value }: { value: string }) {
       role="img"
       aria-label={value}
       viewBox={`0 0 ${encoded.width} 40`}
-      className="h-12 w-full"
+      className="barcode-graphic h-12 w-full"
     >
       {encoded.bars.map((bar, index) => (
         <rect
@@ -242,7 +244,7 @@ export function ProductFormModal({
           open={open}
           onClose={onClose}
         >
-          <form className="grid gap-3" onSubmit={handleSubmit} noValidate>
+          <form className="grid gap-4" onSubmit={handleSubmit} noValidate>
             <label className="space-y-2 text-sm">
               <span className="font-medium">اسم المنتج</span>
               <input
@@ -292,14 +294,15 @@ export function ProductFormModal({
                       barcode: generateBarcode(barcodePrefix),
                     }))
                   }
-                  className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-border px-3 text-sm font-medium"
+                  className="btn-secondary shrink-0"
                 >
+                  <Icon icon={Barcode} />
                   إعادة التوليد
                 </button>
               </div>
             </label>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-2 text-sm">
                 <span className="font-medium">سعر البيع / التجزئة</span>
                 <input
@@ -339,7 +342,7 @@ export function ProductFormModal({
               />
             </label>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-2 text-sm">
                 <span className="font-medium">المخزون الافتتاحي (اختياري)</span>
                 <input
@@ -381,24 +384,20 @@ export function ProductFormModal({
 
             {product ? (
               <p className="text-sm text-muted">
-                تعديل الكمية يتم من شاشة تسوية المخزون حتى تبقى حركة المخزون موثّقة.
+                لتغيير الكمية استخدم «تسوية المخزون» من قائمة الأصناف.
               </p>
             ) : null}
 
-            <div className="space-y-2 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span className="font-medium">نسخ الملصق</span>
-              <div className="flex flex-wrap gap-2">
+              <div className="segmented" role="group" aria-label="نسخ الملصق">
                 {[1, 2, 5, 10].map((count) => (
                   <button
                     key={count}
                     type="button"
                     aria-pressed={labelCopies === count}
                     onClick={() => setLabelCopies(count)}
-                    className={`min-h-11 rounded-md border px-3 text-sm font-medium ${
-                      labelCopies === count
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-border bg-surface text-foreground"
-                    }`}
+                    className="tabular-nums font-medium"
                   >
                     {count}
                   </button>
@@ -416,8 +415,9 @@ export function ProductFormModal({
               <button
                 type="submit"
                 disabled={pending}
-                className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+                className="btn-primary"
               >
+                <Icon icon={Check} />
                 {pending ? "جارٍ الحفظ..." : "حفظ المنتج"}
               </button>
               <button
@@ -426,8 +426,9 @@ export function ProductFormModal({
                 onClick={() => {
                   void persist(true);
                 }}
-                className="inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 text-sm font-semibold disabled:opacity-60"
+                className="btn-secondary"
               >
+                <Icon icon={Printer} />
                 حفظ وطباعة الباركود
               </button>
             </div>

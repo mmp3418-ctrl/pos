@@ -100,7 +100,7 @@ export async function kvGet<T>(key: string): Promise<T | null> {
 }
 
 export async function kvSet(key: string, value: unknown): Promise<boolean> {
-  if (!canUseIdb()) {
+  if (!canUseIdb() || writesFrozen) {
     return false;
   }
 
@@ -118,11 +118,65 @@ export async function kvSet(key: string, value: unknown): Promise<boolean> {
   }
 }
 
+let writesFrozen = false;
+
+/** Drops cached shell and page data while keeping queued sales and frozen snapshots. */
+export async function clearCachedShells(): Promise<void> {
+  if (!canUseIdb()) {
+    return;
+  }
+
+  try {
+    const db = await openOfflineDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([OFFLINE_STORES.kv, OFFLINE_STORES.storeSettings], "readwrite");
+      const kv = tx.objectStore(OFFLINE_STORES.kv);
+      kv.delete("shell");
+      kv.delete("store_settings.current");
+      kv.delete(IDBKeyRange.bound("module.", "module.\uffff"));
+      tx.objectStore(OFFLINE_STORES.storeSettings).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+  } catch (error) {
+    console.warn("clearing cached shell failed", error);
+  }
+}
+
+/** Clears every store and blocks later writes until the page reloads. */
+export async function clearOfflineDb(): Promise<boolean> {
+  if (!canUseIdb()) {
+    return true;
+  }
+
+  writesFrozen = true;
+  try {
+    const db = await openOfflineDb();
+    const names = Array.from(db.objectStoreNames);
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(names, "readwrite");
+      for (const name of names) {
+        tx.objectStore(name).clear();
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+    return true;
+  } catch (error) {
+    console.error("clearing offline storage failed", error);
+    return false;
+  }
+}
+
 async function replaceAll(
   storeName: string,
   rows: Array<Record<string, unknown>>,
 ): Promise<boolean> {
-  if (!canUseIdb()) {
+  if (!canUseIdb() || writesFrozen) {
     return false;
   }
 
@@ -203,7 +257,7 @@ export async function readOfflineStoreSettings<T>(): Promise<T | null> {
 export async function persistOfflineProfile(
   profile: Record<string, unknown> & { id: string },
 ): Promise<boolean> {
-  if (!canUseIdb() || !profile.id) {
+  if (!canUseIdb() || writesFrozen || !profile.id) {
     return false;
   }
 

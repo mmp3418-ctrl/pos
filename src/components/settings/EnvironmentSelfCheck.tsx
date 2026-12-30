@@ -1,18 +1,28 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { RefreshCw } from "lucide-react";
 
-import {
-  HARDWARE_CHANGE_EVENT,
-  loadHardwareRegistry,
-} from "@/lib/hardware/storage";
+import { defaultPrintFormat } from "@/components/print/PrintPreview";
+import { SettingsFeedback, SettingsSection } from "@/components/settings/SettingsSection";
+import { Icon } from "@/components/ui/Icon";
+import { HARDWARE_CHANGE_EVENT } from "@/lib/hardware/storage";
+import { kvGet, kvSet } from "@/lib/offline-db";
+import { pendingOfflineSales } from "@/lib/pos/offline-queue";
 
 type HealthState = {
   supabaseReady: boolean;
-  serviceRoleConfigured: boolean;
+  dataAccessReady: boolean;
   bucketReady: boolean;
   bucketMessage: string;
+  databaseReachable: boolean;
+  latencyMs: number | null;
+  setupReady: boolean;
+  snapshotsReady: boolean;
+  environment: "production" | "development";
 };
+
+type DeviceState = { online: boolean; storage: boolean; secure: boolean; unsynced: number };
 
 function subscribePrintMode(onStoreChange: () => void) {
   window.addEventListener(HARDWARE_CHANGE_EVENT, onStoreChange);
@@ -23,79 +33,100 @@ function subscribePrintMode(onStoreChange: () => void) {
   };
 }
 
-function getPrintMode() {
-  const registry = loadHardwareRegistry();
-  return registry.large_a4.device && !registry.thermal_80mm.device ? "A4" : "80مم";
+async function checkDevice(): Promise<DeviceState> {
+  const probe = Date.now();
+  const storage = (await kvSet("health.probe", probe)) && (await kvGet<number>("health.probe")) === probe;
+  return {
+    online: navigator.onLine,
+    storage,
+    secure: window.isSecureContext,
+    unsynced: pendingOfflineSales().length,
+  };
 }
 
-function getPrintModeServer() {
-  return "80مم";
+async function checkServer(): Promise<HealthState> {
+  const response = await fetch("/api/settings/health", {
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
+  const body = (await response.json()) as HealthState & { error?: string };
+  if (!response.ok) {
+    throw new Error(body.error ?? "تعذر فحص حالة النظام.");
+  }
+  return body;
 }
 
 export function EnvironmentSelfCheck() {
   const [health, setHealth] = useState<HealthState | null>(null);
+  const [device, setDevice] = useState<DeviceState | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const printMode = useSyncExternalStore(
-    subscribePrintMode,
-    getPrintMode,
-    getPrintModeServer,
-  );
+  const [pending, setPending] = useState(true);
+  const printMode = useSyncExternalStore(subscribePrintMode, defaultPrintFormat, () => "thermal");
 
-  useEffect(() => {
-    let cancelled = false;
-
-    void fetch("/api/settings/health")
-      .then(async (response) => {
-        const body = (await response.json()) as HealthState & { error?: string };
-        if (!response.ok) {
-          throw new Error(body.error ?? "تعذر فحص البيئة.");
-        }
-        if (!cancelled) {
-          setHealth(body);
-          setError(null);
-        }
-      })
-      .catch((loadError: unknown) => {
-        if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : "تعذر فحص البيئة.");
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
+  const run = useCallback(async () => {
+    setPending(true);
+    setError(null);
+    const [server, local] = await Promise.allSettled([checkServer(), checkDevice()]);
+    setDevice(local.status === "fulfilled" ? local.value : null);
+    if (server.status === "fulfilled") {
+      setHealth(server.value);
+    } else {
+      setHealth(null);
+      const cause: unknown = server.reason;
+      setError(cause instanceof Error && cause.name === "Error" ? cause.message : "تعذر فحص حالة النظام.");
+    }
+    setPending(false);
   }, []);
 
+  useEffect(() => {
+    void run();
+  }, [run]);
+
+  const describe = (ready: boolean | undefined, fallback = "غير متاح", ok = "جاهز") =>
+    pending ? "جارٍ الفحص..." : ready === undefined ? "—" : ready ? ok : fallback;
+  const latency = health?.latencyMs ? `متصل (${health.latencyMs} مللي ثانية)` : "متصل";
+
+  const rows: Array<[string, string]> = [
+    ["بيئة التشغيل", describe(health ? health.environment === "production" : undefined, "تطوير", "إنتاج")],
+    ["متغيرات Supabase العامة", describe(health?.supabaseReady, "ناقصة", "مضبوطة")],
+    ["الاتصال بقاعدة البيانات", describe(health?.databaseReachable, "غير متصل", latency)],
+    ["وصول الحساب إلى بيانات المتجر", describe(health?.dataAccessReady, "محجوب، يلزم الترحيل 019", "متاح")],
+    ["تخزين الشعار", describe(health?.bucketReady)],
+    ["الإعداد الأول والتصفير", describe(health?.setupReady, "محلي فقط، يلزم الترحيل 018")],
+    ["حفظ هوية المستندات", describe(health?.snapshotsReady, "محلي فقط، يلزم الترحيل 018")],
+    ["اتصال الجهاز", describe(device?.online, "غير متصل", "متصل")],
+    ["التخزين المحلي", describe(device?.storage)],
+    ["اتصال آمن (HTTPS)", describe(device?.secure, "غير آمن")],
+    ["فواتير بانتظار المزامنة", device ? String(device.unsynced) : "—"],
+    ["الطباعة الافتراضية", printMode === "a4" ? "فاتورة A4" : "إيصال حراري"],
+  ];
+
   return (
-    <section className="app-card space-y-2 text-sm">
-      <h2 className="text-base font-semibold">فحص البيئة</h2>
+    <SettingsSection
+      title="الفحص الذاتي للبيئة"
+      flush
+      action={
+        <button type="button" disabled={pending} onClick={() => void run()} className="btn-secondary">
+          <Icon icon={RefreshCw} />
+          {pending ? "جارٍ الفحص..." : "إعادة الفحص"}
+        </button>
+      }
+    >
+      <table className="w-full text-sm">
+        <tbody className="divide-y divide-zinc-100">
+          {rows.map(([label, value]) => (
+            <tr key={label}>
+              <td className="py-3 text-zinc-500">{label}</td>
+              <td className="py-3 text-end font-medium whitespace-normal! text-zinc-900">{value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {error ? (
-        <p role="alert" className="font-medium text-foreground">
-          {error}
-        </p>
+        <div className="border-t border-zinc-200/80 px-6 py-4">
+          <SettingsFeedback error={error} />
+        </div>
       ) : null}
-      <dl className="grid gap-2 sm:grid-cols-3">
-        <div>
-          <dt className="text-muted">اتصال القاعدة</dt>
-          <dd>{health ? (health.supabaseReady ? "جاهز" : "ناقص") : "جارٍ الفحص"}</dd>
-        </div>
-        <div>
-          <dt className="text-muted">حاوية الشعار</dt>
-          <dd>{health ? (health.bucketReady ? "متاحة" : "غير متاحة") : "جارٍ الفحص"}</dd>
-        </div>
-        <div>
-          <dt className="text-muted">وضع الطباعة</dt>
-          <dd>{printMode}</dd>
-        </div>
-      </dl>
-      {health ? (
-        <p className="text-muted">
-          {health.bucketMessage}
-          {health.serviceRoleConfigured
-            ? " مفتاح الخدمة مضبوط على الخادم."
-            : " مفتاح الخدمة غير مضبوط؛ إنشاء المستخدمين يستخدم المسار الاحتياطي."}
-        </p>
-      ) : null}
-    </section>
+    </SettingsSection>
   );
 }

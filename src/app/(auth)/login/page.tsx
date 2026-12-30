@@ -1,5 +1,7 @@
 import { Suspense } from "react";
+import { Store } from "lucide-react";
 
+import { Icon } from "@/components/ui/Icon";
 import { LoginForm } from "@/app/(auth)/login/login-form";
 import {
   loadPublicStoreBranding,
@@ -23,10 +25,14 @@ function LoginBrandMark({ branding }: { branding: PublicStoreBranding }) {
           alt={branding.store_name}
           width={40}
           height={40}
-          className="size-10 object-contain"
+          className="size-10 rounded-xl object-contain"
         />
-      ) : null}
-      <p className="text-sm font-medium text-foreground">{branding.store_name}</p>
+      ) : (
+        <span className="inline-flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+          <Icon icon={Store} />
+        </span>
+      )}
+      <p className="text-sm font-semibold text-zinc-900">{branding.store_name}</p>
     </div>
   );
 }
@@ -42,21 +48,17 @@ async function LoginBrand() {
 
 export default function LoginPage() {
   const isConfigured = Boolean(getSupabasePublicConfig());
-  const showDevCredentials = process.env.NODE_ENV !== "production";
 
   return (
     <main className="flex min-h-dvh items-center justify-center px-4 py-10 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))]">
-      <section className="app-card w-full max-w-md sm:p-8">
+      <section className="app-card w-full max-w-md p-6 sm:p-10">
         <Suspense fallback={<LoginBrandMark branding={FALLBACK_BRANDING} />}>
           <LoginBrand />
         </Suspense>
-        <h1 className="mt-2 text-2xl font-semibold text-foreground">تسجيل الدخول</h1>
-        <p className="mt-2 text-sm text-muted">أدخل بيانات الحساب للمتابعة.</p>
-        <div className="mt-6">
-          <LoginForm
-            isConfigured={isConfigured}
-            showDevCredentials={showDevCredentials}
-          />
+        <h1 className="mt-8 text-2xl font-semibold tracking-tight text-zinc-900">تسجيل الدخول</h1>
+        <p className="mt-1.5 text-sm text-zinc-500">أدخل اسم المستخدم وكلمة المرور للمتابعة.</p>
+        <div className="mt-8">
+          <LoginForm isConfigured={isConfigured} />
         </div>
       </section>
     </main>

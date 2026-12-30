@@ -11,7 +11,9 @@ const SHELL_ROUTES = [
   "/purchases",
   "/reports",
   "/settings",
+  "/settings?tab=devices",
   "/hardware",
+  "/devices",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -57,7 +59,7 @@ async function networkFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   try {
     const response = await fetch(request);
-    if (response.ok) {
+    if (response.ok && !response.redirected) {
       await cache.put(request, response.clone());
     }
     return response;
@@ -90,7 +92,7 @@ async function warmShell(urls) {
     urls.map(async (path) => {
       try {
         const response = await fetch(path, { credentials: "include" });
-        if (response.ok) {
+        if (response.ok && !response.redirected) {
           await cache.put(path, response.clone());
         }
       } catch {
@@ -153,7 +155,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/api/")) {
+  if (url.pathname.startsWith("/api/") || url.pathname === "/setup") {
     return;
   }
 

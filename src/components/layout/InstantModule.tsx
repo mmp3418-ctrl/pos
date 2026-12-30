@@ -16,6 +16,7 @@ type InstantModuleProps<T> = {
   title: string;
   load: () => Promise<T>;
   children: (data: T) => React.ReactNode;
+  hideHeader?: boolean;
 };
 
 export function InstantModule<T>({
@@ -23,6 +24,7 @@ export function InstantModule<T>({
   title,
   load,
   children,
+  hideHeader = false,
 }: InstantModuleProps<T>) {
   const loadRef = useRef(load);
   const getCached = useCallback(() => readModuleCache<T>(cacheKey), [cacheKey]);
@@ -49,6 +51,17 @@ export function InstantModule<T>({
           writeModuleCache(cacheKey, stored);
           setFresh(stored);
           return;
+        }
+
+        if (cacheKey === "settings") {
+          const offlineSettings = await import("@/lib/offline-db").then(({ readOfflineStoreSettings }) =>
+            readOfflineStoreSettings<T>(),
+          );
+          if (cancelled || offlineSettings == null) {
+            return;
+          }
+          writeModuleCache(cacheKey, offlineSettings);
+          setFresh(offlineSettings);
         }
 
         if (cacheKey === "pos" || cacheKey === "products") {
@@ -78,6 +91,7 @@ export function InstantModule<T>({
               stock_qty_milli: Math.round(product.stock_qty * 1000),
               min_stock_alert_milli: 0,
               is_active: product.is_active !== false,
+              allow_backorder: false,
             })),
             customers: [],
           } as T;
@@ -135,6 +149,7 @@ export function InstantModule<T>({
                 stock_qty_milli: Math.round(product.stock_qty * 1000),
                 min_stock_alert_milli: 0,
                 is_active: product.is_active !== false,
+                allow_backorder: false,
               })),
               customers: [],
             } as T;
@@ -161,7 +176,7 @@ export function InstantModule<T>({
 
   return (
     <section className="space-y-4">
-      <PageHeader title={title} />
+      {hideHeader ? null : <PageHeader title={title} />}
       {error ? (
         <p role="alert" className="text-sm font-medium text-foreground">
           {error}

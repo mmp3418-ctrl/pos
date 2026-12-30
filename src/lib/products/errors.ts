@@ -22,7 +22,7 @@ export function getProductErrorMessage(
   }
 
   if (message.includes("adjust_stock") && message.includes("Could not find the function")) {
-    return "دالة تعديل المخزون غير موجودة. نفّذ ترحيل 004_adjust_stock ثم أعد المحاولة.";
+    return "تسوية المخزون غير متاحة حاليًا. يلزم تحديث قاعدة البيانات (004).";
   }
 
   if (message) {

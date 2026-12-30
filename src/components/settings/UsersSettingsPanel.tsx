@@ -1,273 +1,430 @@
 "use client";
 
-import { FormEvent, useCallback, useState } from "react";
+import { FormEvent, useCallback, useRef, useState } from "react";
+import { Check, ChevronUp, KeyRound, Pencil, RotateCw, UserPlus } from "lucide-react";
 
 import {
-  inviteStoreUser,
-  loadStoreUsers,
-  updateStoreUser,
-  type ProfilePermissions,
-  type StoreUserRow,
-} from "@/lib/data/profiles";
+  SettingsFeedback,
+  SettingsField,
+  SettingsSection,
+  SettingsToggle,
+} from "@/components/settings/SettingsSection";
+import { SetupField } from "@/components/setup/SetupField";
+import { Icon } from "@/components/ui/Icon";
+import {
+  DEFAULT_CASHIER_PERMISSIONS,
+  PASSWORD_HINT,
+  PERMISSION_KEYS,
+  PERMISSION_LABELS,
+  validateFullName,
+  validatePassword,
+  validateUsername,
+  type PosPermissions,
+} from "@/lib/auth/pos-user";
+import { afterSuccessfulMutation } from "@/lib/data/mutate";
+import { createPosUser, listPosUsers, updatePosUser, type StoreUserRow } from "@/lib/data/pos-users";
+import { hasErrors, type FieldErrors } from "@/lib/setup/validation";
 import { createClient } from "@/lib/supabase/client";
 import { useDomainSync } from "@/providers/AppSyncProvider";
 import type { UserRole } from "@/types/database";
 
-const PERMISSION_LABELS: Array<{ key: keyof ProfilePermissions; label: string }> = [
-  { key: "pos", label: "نقطة البيع" },
-  { key: "products", label: "المنتجات" },
-  { key: "sales", label: "المبيعات" },
-  { key: "customers", label: "العملاء" },
-  { key: "expenses", label: "المصروفات" },
-  { key: "purchases", label: "المشتريات" },
-  { key: "reports", label: "التقارير" },
-  { key: "settings", label: "الإعدادات" },
-];
+type Feedback = { error?: string; success?: string };
+type NewUser = { fullName: string; username: string; password: string };
 
-export function UsersSettingsPanel({ actorId }: { actorId: string }) {
-  const [users, setUsers] = useState<StoreUserRow[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  const [invitePending, setInvitePending] = useState(false);
-  const [username, setUsername] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [password, setPassword] = useState("");
-  const [role, setRole] = useState<UserRole>("cashier");
-  const [drafts, setDrafts] = useState<Record<string, StoreUserRow>>({});
+const EMPTY_USER: NewUser = { fullName: "", username: "", password: "" };
 
-  const refresh = useCallback(async () => {
+function RoleSelect({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: UserRole;
+  disabled?: boolean;
+  onChange: (role: UserRole) => void;
+}) {
+  return (
+    <SettingsField label="الدور" hint={disabled ? "لا يمكن تغيير دور حسابك الحالي." : undefined}>
+      <select
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value as UserRole)}
+        className="app-field"
+      >
+        <option value="cashier">كاشير</option>
+        <option value="admin">مدير</option>
+      </select>
+    </SettingsField>
+  );
+}
+
+function PermissionsField({
+  role,
+  value,
+  onChange,
+}: {
+  role: UserRole;
+  value: PosPermissions;
+  onChange: (value: PosPermissions) => void;
+}) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-2 font-medium">الصلاحيات</legend>
+      {role === "admin" ? (
+        <p className="text-muted">المدير يملك صلاحية الوصول إلى جميع الأقسام.</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-x-4 md:grid-cols-3">
+            {PERMISSION_KEYS.map((key) => (
+              <label key={key} className="flex min-h-11 cursor-pointer items-center gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={value[key]}
+                  onChange={(event) => onChange({ ...value, [key]: event.target.checked })}
+                />
+                {PERMISSION_LABELS[key]}
+              </label>
+            ))}
+          </div>
+          <p className="mt-2 text-muted">المشتريات والتقارير وإدارة المستخدمين متاحة للمدير فقط.</p>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+function useMutationLock() {
+  const locked = useRef(false);
+  const [pending, setPending] = useState<string | null>(null);
+
+  async function run(name: string, task: () => Promise<void>) {
+    if (locked.current) {
+      return;
+    }
+    locked.current = true;
+    setPending(name);
     try {
-      const next = await loadStoreUsers(createClient());
-      setUsers(next);
-      setDrafts(Object.fromEntries(next.map((user) => [user.id, user])));
-      setError(null);
-    } catch {
-      setError("تعذر تحميل المستخدمين.");
+      await task();
     } finally {
-      setLoaded(true);
+      locked.current = false;
+      setPending(null);
     }
-  }, []);
-
-  useDomainSync(["profiles", "settings"], refresh);
-
-  function draftFor(user: StoreUserRow): StoreUserRow {
-    return drafts[user.id] ?? user;
   }
 
-  async function saveUser(user: StoreUserRow) {
-    const draft = draftFor(user);
-    setPendingId(user.id);
-    const result = await updateStoreUser({
-      actorId,
-      userId: user.id,
-      fullName: draft.full_name ?? "",
-      username: draft.username ?? "",
-      role: draft.role,
-      isActive: draft.is_active,
-      permissions: draft.permissions,
-    });
-    setPendingId(null);
-    if (result.error) {
-      setError(result.error);
-      return;
+  return { pending, run };
+}
+
+function UserEditor({
+  user,
+  actorId,
+  onSaved,
+}: {
+  user: StoreUserRow;
+  actorId: string;
+  onSaved: () => Promise<void>;
+}) {
+  const isSelf = user.id === actorId;
+  const [fullName, setFullName] = useState(user.full_name ?? "");
+  const [role, setRole] = useState<UserRole>(user.role);
+  const [permissions, setPermissions] = useState<PosPermissions>(
+    user.role === "admin" ? DEFAULT_CASHIER_PERMISSIONS : user.permissions,
+  );
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<Feedback>({});
+  const [password, setPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordFeedback, setPasswordFeedback] = useState<Feedback>({});
+  const { pending, run } = useMutationLock();
+
+  async function apply(
+    changes: Omit<Parameters<typeof updatePosUser>[1], "actorId" | "userId">,
+    success: string,
+    report: (feedback: Feedback) => void,
+  ): Promise<boolean> {
+    report({});
+    const result = await updatePosUser(createClient(), { actorId, userId: user.id, ...changes });
+    if (!result.ok) {
+      report({ error: result.error });
+      return false;
     }
-    await refresh();
+    report({ success });
+    await onSaved();
+    return true;
   }
 
-  async function handleInvite(event: FormEvent<HTMLFormElement>) {
+  function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (invitePending) {
-      return;
+    const invalid = validateFullName(fullName);
+    setNameError(invalid);
+    if (!invalid) {
+      void run("save", async () => {
+        await apply({ fullName, role, permissions }, "تم حفظ بيانات المستخدم.", setFeedback);
+      });
     }
+  }
 
-    setInvitePending(true);
-    setError(null);
-    const result = await inviteStoreUser({
-      username,
-      password,
-      fullName,
-      role,
+  function toggle(isActive: boolean) {
+    void run("toggle", async () => {
+      await apply({ isActive }, isActive ? "تم تفعيل الحساب." : "تم تعطيل الحساب.", setFeedback);
     });
-    setInvitePending(false);
+  }
 
-    if (result.error) {
-      setError(result.error);
-      return;
+  function resetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const invalid = validatePassword(password);
+    setPasswordError(invalid);
+    setPasswordFeedback({});
+    if (!invalid) {
+      void run("password", async () => {
+        if (await apply({ newPassword: password }, "تم تغيير كلمة المرور.", setPasswordFeedback)) {
+          setPassword("");
+        }
+      });
     }
-
-    setUsername("");
-    setFullName("");
-    setPassword("");
-    setRole("cashier");
-    await refresh();
   }
 
   return (
-    <section className="space-y-4">
-      <form className="grid gap-3 app-card md:grid-cols-2" onSubmit={handleInvite} noValidate>
-        <h2 className="text-lg font-semibold md:col-span-2">إضافة مستخدم</h2>
-        <label className="space-y-2 text-sm">
-          <span className="font-medium">اسم المستخدم</span>
-          <input
-            dir="ltr"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            className="app-field"
-          />
-        </label>
-        <label className="space-y-2 text-sm">
-          <span className="font-medium">الاسم الظاهر</span>
-          <input
+    <div className="space-y-6 border-t border-border bg-surface-raised/50 px-5 py-6 sm:px-6">
+      <form className="space-y-6" onSubmit={save} noValidate>
+        <div className="grid gap-5 md:grid-cols-2">
+          <SetupField
+            label="الاسم الكامل"
+            autoComplete="off"
             value={fullName}
+            error={nameError ?? undefined}
             onChange={(event) => setFullName(event.target.value)}
-            className="app-field"
           />
-        </label>
-        <label className="space-y-2 text-sm">
-          <span className="font-medium">كلمة المرور</span>
-          <input
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            className="app-field"
-          />
-        </label>
-        <label className="space-y-2 text-sm">
-          <span className="font-medium">الدور</span>
-          <select
-            value={role}
-            onChange={(event) => setRole(event.target.value as UserRole)}
-            className="app-field"
-          >
-            <option value="cashier">كاشير</option>
-            <option value="admin">مدير</option>
-          </select>
-        </label>
-        <button
-          type="submit"
-          disabled={invitePending}
-          className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60 md:col-span-2"
-        >
-          {invitePending ? "جارٍ الإضافة..." : "إضافة المستخدم"}
-        </button>
+          <RoleSelect value={role} disabled={isSelf} onChange={setRole} />
+        </div>
+        <PermissionsField role={role} value={permissions} onChange={setPermissions} />
+        <div className="flex flex-wrap items-center gap-4">
+          <button type="submit" disabled={pending !== null} className="btn-primary">
+            <Icon icon={Check} />
+            {pending === "save" ? "جارٍ الحفظ..." : "حفظ المستخدم"}
+          </button>
+          <SettingsFeedback {...feedback} />
+        </div>
       </form>
 
-      <div className="app-card space-y-3">
-        <h2 className="text-lg font-semibold">المستخدمون والصلاحيات</h2>
-        {!loaded ? (
-          <p className="text-sm text-muted">جارٍ تحميل المستخدمين...</p>
+      <div className="border-t border-border pt-4">
+        <SettingsToggle
+          label={
+            isSelf
+              ? "الحساب نشط (لا يمكن تعطيل حسابك الحالي)"
+              : pending === "toggle"
+                ? "جارٍ تحديث حالة الحساب..."
+                : "الحساب نشط"
+          }
+          checked={user.is_active}
+          disabled={isSelf || pending !== null}
+          onChange={toggle}
+        />
+      </div>
+
+      <form className="space-y-4 border-t border-border pt-5" onSubmit={resetPassword} noValidate>
+        <div className="flex flex-col gap-4 md:flex-row md:items-start">
+          <div className="min-w-0 flex-1 md:max-w-sm">
+            <SetupField
+              label="كلمة مرور جديدة"
+              type="password"
+              dir="ltr"
+              autoComplete="new-password"
+              hint={PASSWORD_HINT}
+              value={password}
+              error={passwordError ?? undefined}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </div>
+          <button type="submit" disabled={pending !== null} className="btn-secondary md:mt-7">
+            <Icon icon={KeyRound} />
+            {pending === "password" ? "جارٍ التغيير..." : "إعادة تعيين كلمة المرور"}
+          </button>
+        </div>
+        <SettingsFeedback {...passwordFeedback} />
+      </form>
+    </div>
+  );
+}
+
+function AddUserForm({ onAdded }: { onAdded: () => Promise<void> }) {
+  const [values, setValues] = useState<NewUser>(EMPTY_USER);
+  const [role, setRole] = useState<UserRole>("cashier");
+  const [permissions, setPermissions] = useState<PosPermissions>(DEFAULT_CASHIER_PERMISSIONS);
+  const [errors, setErrors] = useState<FieldErrors<keyof NewUser>>({});
+  const [feedback, setFeedback] = useState<Feedback>({});
+  const { pending, run } = useMutationLock();
+
+  function field(key: keyof NewUser) {
+    return {
+      value: values[key],
+      error: errors[key],
+      onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+        setValues((current) => ({ ...current, [key]: event.target.value }));
+        setErrors((current) => ({ ...current, [key]: undefined }));
+      },
+    };
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const checks = {
+      fullName: validateFullName(values.fullName),
+      username: validateUsername(values.username),
+      password: validatePassword(values.password),
+    };
+    const found = Object.fromEntries(Object.entries(checks).filter(([, message]) => message));
+    setErrors(found);
+    setFeedback({});
+    if (hasErrors(found)) {
+      return;
+    }
+
+    void run("add", async () => {
+      const result = await createPosUser(createClient(), { ...values, role, permissions });
+      if (!result.ok) {
+        setFeedback({ error: result.error });
+        return;
+      }
+      setValues(EMPTY_USER);
+      setRole("cashier");
+      setPermissions(DEFAULT_CASHIER_PERMISSIONS);
+      setFeedback({ success: "تمت إضافة المستخدم." });
+      await onAdded();
+    });
+  }
+
+  return (
+    <SettingsSection title="إضافة مستخدم">
+      <form className="space-y-6" onSubmit={submit} noValidate>
+        <div className="grid gap-5 md:grid-cols-2">
+          <SetupField label="الاسم الكامل" autoComplete="off" {...field("fullName")} />
+          <SetupField
+            label="اسم المستخدم"
+            dir="ltr"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            {...field("username")}
+          />
+          <SetupField
+            label="كلمة المرور"
+            type="password"
+            dir="ltr"
+            autoComplete="new-password"
+            hint={PASSWORD_HINT}
+            {...field("password")}
+          />
+          <RoleSelect value={role} onChange={setRole} />
+        </div>
+        <PermissionsField role={role} value={permissions} onChange={setPermissions} />
+        <div className="flex flex-wrap items-center gap-4">
+          <button type="submit" disabled={pending !== null} className="btn-primary">
+            <Icon icon={UserPlus} />
+            {pending ? "جارٍ الإضافة..." : "إضافة المستخدم"}
+          </button>
+          <SettingsFeedback {...feedback} />
+        </div>
+      </form>
+    </SettingsSection>
+  );
+}
+
+function formatLastLogin(value: string | null): string {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) {
+    return "لم يسجّل الدخول بعد";
+  }
+  return `آخر دخول ${date.toLocaleDateString("ar-LY-u-nu-latn", { dateStyle: "medium" })}`;
+}
+
+export function UsersSettingsPanel({ actorId }: { actorId: string }) {
+  const [users, setUsers] = useState<StoreUserRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const result = await listPosUsers(createClient());
+    if (result.ok) {
+      setUsers(result.users);
+      setError(null);
+    } else {
+      setError(result.error);
+    }
+  }, []);
+
+  const afterChange = useCallback(async () => {
+    await refresh();
+    await afterSuccessfulMutation("update_settings");
+  }, [refresh]);
+
+  useDomainSync(["profiles"], refresh);
+
+  return (
+    <div className="space-y-6">
+      <SettingsSection title="المستخدمون والصلاحيات" flush>
+        {error ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-6 sm:px-6">
+            <SettingsFeedback error={error} />
+            <button type="button" onClick={() => void refresh()} className="btn-secondary">
+              <Icon icon={RotateCw} />
+              إعادة المحاولة
+            </button>
+          </div>
+        ) : null}
+        {users === null ? (
+          error ? null : (
+            <p role="status" className="px-6 py-12 text-center text-muted">
+              جارٍ تحميل المستخدمين...
+            </p>
+          )
         ) : users.length === 0 ? (
-          <p className="text-sm text-muted">لا يوجد مستخدمون بعد.</p>
+          <p className="px-6 py-12 text-center text-muted">لا يوجد مستخدمون بعد.</p>
         ) : (
-          <ul className="space-y-3">
+          <ul className="divide-y divide-border">
             {users.map((user) => {
-              const draft = draftFor(user);
-              const isSelf = user.id === actorId;
+              const isEditing = editingId === user.id;
+              const granted = PERMISSION_KEYS.filter((key) => user.permissions[key]).length;
               return (
-                <li key={user.id} className="space-y-3 rounded-md border border-border p-3">
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <label className="space-y-2 text-sm">
-                      <span className="font-medium">الاسم الظاهر</span>
-                      <input
-                        value={draft.full_name ?? ""}
-                        onChange={(event) =>
-                          setDrafts((current) => ({
-                            ...current,
-                            [user.id]: { ...draft, full_name: event.target.value },
-                          }))
-                        }
-                        className="app-field"
-                      />
-                    </label>
-                    <label className="space-y-2 text-sm">
-                      <span className="font-medium">اسم المستخدم</span>
-                      <input
-                        dir="ltr"
-                        value={draft.username ?? ""}
-                        onChange={(event) =>
-                          setDrafts((current) => ({
-                            ...current,
-                            [user.id]: { ...draft, username: event.target.value },
-                          }))
-                        }
-                        className="app-field"
-                      />
-                    </label>
-                    <label className="space-y-2 text-sm">
-                      <span className="font-medium">الدور</span>
-                      <select
-                        value={draft.role}
-                        onChange={(event) =>
-                          setDrafts((current) => ({
-                            ...current,
-                            [user.id]: { ...draft, role: event.target.value as UserRole },
-                          }))
-                        }
-                        className="app-field"
-                      >
-                        <option value="cashier">كاشير</option>
-                        <option value="admin">مدير</option>
-                      </select>
-                    </label>
-                    <label className="flex min-h-11 items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={draft.is_active}
-                        disabled={isSelf}
-                        onChange={(event) =>
-                          setDrafts((current) => ({
-                            ...current,
-                            [user.id]: { ...draft, is_active: event.target.checked },
-                          }))
-                        }
-                      />
-                      الحساب نشط
-                      {isSelf ? " · لا يمكن تعطيل حسابك" : ""}
-                    </label>
+                <li key={user.id}>
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-4 sm:px-6">
+                    <div className="min-w-0 flex-1 basis-56">
+                      <p className="font-medium break-words">
+                        {user.full_name || user.username}
+                        {user.id === actorId ? <span className="ms-2 font-normal text-muted">(أنت)</span> : null}
+                      </p>
+                      <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-muted">
+                        <bdi>{user.username}</bdi>
+                        <span>{user.role === "admin" ? "مدير" : "كاشير"}</span>
+                        <span className={user.is_active ? undefined : "font-medium text-foreground"}>
+                          {user.is_active ? "نشط" : "معطّل"}
+                        </span>
+                        {user.role === "cashier" ? (
+                          <span className="tabular-nums">
+                            الصلاحيات {granted} من {PERMISSION_KEYS.length}
+                          </span>
+                        ) : null}
+                        <span>{formatLastLogin(user.last_login_at)}</span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-expanded={isEditing}
+                      aria-label={`${isEditing ? "إخفاء" : "تعديل"} ${user.username}`}
+                      onClick={() => setEditingId(isEditing ? null : user.id)}
+                      className="btn-ghost"
+                    >
+                      <Icon icon={isEditing ? ChevronUp : Pencil} size="sm" />
+                      {isEditing ? "إخفاء" : "تعديل"}
+                    </button>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    {PERMISSION_LABELS.map((item) => (
-                      <label key={item.key} className="flex min-h-11 items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          checked={draft.permissions[item.key]}
-                          onChange={(event) =>
-                            setDrafts((current) => ({
-                              ...current,
-                              [user.id]: {
-                                ...draft,
-                                permissions: {
-                                  ...draft.permissions,
-                                  [item.key]: event.target.checked,
-                                },
-                              },
-                            }))
-                          }
-                        />
-                        {item.label}
-                      </label>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={pendingId === user.id}
-                    onClick={() => void saveUser(user)}
-                    className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-                  >
-                    {pendingId === user.id ? "جارٍ الحفظ..." : "حفظ المستخدم"}
-                  </button>
+                  {isEditing ? <UserEditor user={user} actorId={actorId} onSaved={afterChange} /> : null}
                 </li>
               );
             })}
           </ul>
         )}
-        {error ? (
-          <p role="alert" className="text-sm font-medium text-foreground">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    </section>
+      </SettingsSection>
+
+      <AddUserForm onAdded={afterChange} />
+    </div>
   );
 }

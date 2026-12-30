@@ -5,6 +5,8 @@ import { useCallback, useMemo, useState } from "react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { CustomerFormModal } from "@/components/customers/CustomerFormModal";
 import { CustomerLedgerModal } from "@/components/customers/CustomerLedgerModal";
+import { balancesPrint } from "@/components/print/customer-print";
+import { DocumentPrintPreview, PrintButton, type PrintRequest } from "@/components/print/PrintPreview";
 import { loadCustomersModule } from "@/lib/data/customers";
 import { formatCurrency } from "@/lib/format";
 import type { CustomerRow, CustomersStore } from "@/lib/customers/types";
@@ -44,6 +46,7 @@ export function CustomersWorkspace({
     undefined,
   );
   const [ledgerCustomerId, setLedgerCustomerId] = useState<string | null>(null);
+  const [printRequest, setPrintRequest] = useState<PrintRequest | null>(null);
   const ledgerCustomer =
     liveCustomers.find((customer) => customer.id === ledgerCustomerId) ?? null;
 
@@ -103,13 +106,20 @@ export function CustomersWorkspace({
         title="العملاء والديون"
         description="إدارة بيانات العملاء والأرصدة الآجلة وتحصيل الدفعات."
         action={
-          <button
-            type="button"
-            onClick={() => setFormCustomer(null)}
-            className="min-h-11 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"
-          >
-            عميل جديد
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <PrintButton
+              label="طباعة الأرصدة"
+              disabled={filtered.length === 0}
+              onClick={() => setPrintRequest(balancesPrint(filtered))}
+            />
+            <button
+              type="button"
+              onClick={() => setFormCustomer(null)}
+              className="min-h-11 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"
+            >
+              عميل جديد
+            </button>
+          </div>
         }
       />
 
@@ -259,6 +269,9 @@ export function CustomersWorkspace({
         onClose={() => setLedgerCustomerId(null)}
         onPaid={refresh}
       />
+      {printRequest ? (
+        <DocumentPrintPreview request={printRequest} onClose={() => setPrintRequest(null)} />
+      ) : null}
     </div>
   );
 }

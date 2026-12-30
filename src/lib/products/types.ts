@@ -15,6 +15,7 @@ export type CatalogProduct = {
   stock_qty_milli: number;
   min_stock_alert_milli: number;
   is_active: boolean;
+  allow_backorder: boolean;
 };
 
 export type CatalogStore = {

@@ -1,11 +1,10 @@
 import {
-  BarChart3,
-  LayoutDashboard,
+  ChartNoAxesColumn,
+  LayoutGrid,
   Package,
-  Receipt,
-  Printer,
-  Settings,
-  ShoppingCart,
+  ReceiptText,
+  ScanBarcode,
+  Settings2,
   Truck,
   Users,
   Wallet,
@@ -22,16 +21,15 @@ export type NavItem = {
 };
 
 export const NAV_ITEMS: NavItem[] = [
-  { href: "/", label: "لوحة التحكم", icon: LayoutDashboard },
-  { href: "/pos", label: "نقطة البيع", icon: ShoppingCart },
+  { href: "/", label: "لوحة التحكم", icon: LayoutGrid },
+  { href: "/pos", label: "نقطة البيع", icon: ScanBarcode },
   { href: "/products", label: "المنتجات والمخزون", icon: Package },
-  { href: "/sales", label: "المبيعات والمرتجعات", icon: Receipt },
+  { href: "/sales", label: "المبيعات والمرتجعات", icon: ReceiptText },
   { href: "/customers", label: "العملاء والديون", icon: Users },
   { href: "/expenses", label: "المصروفات والورديات", icon: Wallet },
   { href: "/purchases", label: "المشتريات", icon: Truck, adminOnly: true },
-  { href: "/reports", label: "التقارير", icon: BarChart3, adminOnly: true },
-  { href: "/hardware", label: "الأجهزة", icon: Printer },
-  { href: "/settings", label: "الإعدادات", icon: Settings, adminOnly: true },
+  { href: "/reports", label: "التقارير", icon: ChartNoAxesColumn, adminOnly: true },
+  { href: "/settings", label: "الإعدادات", icon: Settings2 },
 ];
 
 export function getNavItemsForRole(role: UserRole): NavItem[] {

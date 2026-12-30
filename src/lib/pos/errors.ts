@@ -11,7 +11,7 @@ export function getSaleErrorMessage(error: { message?: string } | null): string 
     cleaned.includes("invalid input value for enum") ||
     cleaned.includes("payment_method")
   ) {
-    return "طريقة الدفع غير مدعومة في قاعدة البيانات. نفّذ ترحيل الدفع المختلط ثم أعد المحاولة.";
+    return "طريقة الدفع هذه غير متاحة حاليًا. يلزم تحديث قاعدة البيانات.";
   }
 
   return cleaned;

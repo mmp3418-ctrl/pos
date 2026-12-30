@@ -1,8 +1,10 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Dialog } from "@/components/ui/Dialog";
+import { Icon } from "@/components/ui/Icon";
 import {
   createCategory,
   deleteCategory,
@@ -124,7 +126,7 @@ export function CategoriesModal({
 
   return (
     <Dialog title="إدارة التصنيفات" open={open} onClose={onClose}>
-      <form className="space-y-3" onSubmit={handleCreate} noValidate>
+      <form className="space-y-2" onSubmit={handleCreate} noValidate>
         <label htmlFor="category-name" className="block text-sm font-medium">
           تصنيف جديد
         </label>
@@ -133,13 +135,11 @@ export function CategoriesModal({
             id="category-name"
             value={name}
             onChange={(event) => setName(event.target.value)}
+            placeholder="اسم التصنيف"
             className="app-field flex-1"
           />
-          <button
-            type="submit"
-            disabled={pending}
-            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-          >
+          <button type="submit" disabled={pending} className="btn-primary">
+            <Icon icon={Plus} />
             إضافة
           </button>
         </div>
@@ -152,36 +152,28 @@ export function CategoriesModal({
       ) : null}
 
       {categories.length === 0 ? (
-        <p className="mt-4 rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted">
-          لا توجد تصنيفات بعد.
-        </p>
+        <p className="mt-4 py-8 text-center text-sm text-zinc-500">لا توجد تصنيفات بعد.</p>
       ) : (
-        <ul className="mt-4 space-y-2">
+        <ul className="mt-5 divide-y divide-zinc-100 border-t border-zinc-200/80">
           {categories.map((category) => (
-            <li
-              key={category.id}
-              className="rounded-md border border-border bg-surface-raised p-3"
-            >
+            <li key={category.id} className="py-2">
               {editingId === category.id ? (
-                <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="flex flex-col gap-2 py-1 sm:flex-row">
                   <input
                     value={editingName}
                     onChange={(event) => setEditingName(event.target.value)}
+                    aria-label="اسم التصنيف"
                     className="app-field flex-1"
                   />
                   <button
                     type="button"
                     disabled={pending}
                     onClick={() => void handleRename(category.id)}
-                    className="min-h-11 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+                    className="btn-primary"
                   >
                     حفظ
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingId(null)}
-                    className="min-h-11 rounded-md border border-border px-3 text-sm"
-                  >
+                  <button type="button" onClick={() => setEditingId(null)} className="btn-ghost">
                     إلغاء
                   </button>
                 </div>
@@ -190,47 +182,53 @@ export function CategoriesModal({
                   <p className="font-medium">
                     {category.name}
                     {category.is_active ? null : (
-                      <span className="ms-2 text-sm text-muted">غير نشط</span>
+                      <span className="ms-2 text-sm font-normal text-zinc-500">غير نشط</span>
                     )}
                   </p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(category.id);
-                        setEditingName(category.name);
-                        setError(null);
-                      }}
-                      className="min-h-11 rounded-md border border-border px-3 text-sm"
-                    >
-                      إعادة تسمية
-                    </button>
+                  <div className="-me-2.5 flex items-center gap-1">
                     {confirmDeleteId === category.id ? (
                       <>
                         <button
                           type="button"
                           disabled={pending}
                           onClick={() => void handleDelete(category.id)}
-                          className="min-h-11 rounded-md bg-danger px-3 text-sm font-semibold text-background disabled:opacity-60"
+                          className="btn-primary btn-row"
                         >
                           تأكيد الحذف
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="min-h-11 rounded-md border border-border px-3 text-sm"
+                          className="btn-ghost btn-row"
                         >
                           تراجع
                         </button>
                       </>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(category.id)}
-                        className="min-h-11 rounded-md border border-border px-3 text-sm text-foreground font-medium"
-                      >
-                        حذف
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(category.id);
+                            setEditingName(category.name);
+                            setError(null);
+                          }}
+                          aria-label={`إعادة تسمية ${category.name}`}
+                          title="إعادة تسمية"
+                          className="btn-icon"
+                        >
+                          <Icon icon={Pencil} size="sm" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(category.id)}
+                          aria-label={`حذف ${category.name}`}
+                          title="حذف"
+                          className="btn-icon"
+                        >
+                          <Icon icon={Trash2} size="sm" />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>

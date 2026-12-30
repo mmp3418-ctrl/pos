@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 
+import { RefundPrintActions } from "@/components/print/RefundPrintActions";
 import { Dialog } from "@/components/ui/Dialog";
 import { fetchSaleDetails } from "@/lib/data/sales";
 import { formatCurrency, getSaleStatusLabel } from "@/lib/format";
@@ -133,13 +134,15 @@ function SaleDetailsDialog({
             </table>
           </div>
 
+          <RefundPrintActions details={details} store={store} />
+
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => onReprint(details)}
               className="min-h-11 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground"
             >
-              إعادة طباعة الإيصال
+              طباعة الفاتورة
             </button>
             {canRefund ? (
               <button

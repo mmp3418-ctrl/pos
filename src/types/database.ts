@@ -43,6 +43,18 @@ export type StoreSettings = {
   show_discount_on_invoice?: boolean;
   show_tax_on_invoice?: boolean;
   hardware_config?: Json;
+  enabled_routes?: Json;
+  theme_palette?: string;
+  theme_accent?: string;
+  setup_completed?: boolean;
+  setup_recreate_admin?: boolean;
+  business_activity?: string | null;
+  color_mode?: string;
+  tax_enabled?: boolean;
+  rounding_rule?: string;
+  low_stock_alert_enabled?: boolean;
+  receipt_copies?: number;
+  show_sku_on_receipt?: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -75,6 +87,7 @@ export type Product = {
   cost_price: number;
   sale_price: number;
   wholesale_price?: number | string;
+  allow_backorder?: boolean;
   stock_qty: number;
   min_stock_alert: number;
   is_active: boolean;
@@ -124,6 +137,7 @@ export type Shift = {
 export type Sale = {
   id: string;
   invoice_number: string;
+  store_snapshot?: Json | null;
   customer_id: string | null;
   shift_id: string;
   cashier_id: string;
@@ -252,7 +266,24 @@ export type InvoiceIdentitySnapshotRow = {
   phone: string | null;
   address: string | null;
   invoice_footer: string | null;
+  store_snapshot?: Json | null;
   created_at: string;
+};
+
+export type DocumentSnapshotType = "sale" | "refund" | "payment" | "statement";
+
+export type DocumentStoreSnapshotRow = {
+  document_type: DocumentSnapshotType;
+  document_key: string;
+  store_snapshot: Json;
+  created_by: string | null;
+  created_at: string;
+};
+
+export type SetupStatusResult = {
+  setup_completed: boolean;
+  recreate_admin: boolean;
+  has_admin: boolean;
 };
 
 export type SaleIdempotencyKeyRow = {
@@ -431,6 +462,7 @@ export type Database = {
             cost_price?: number | string;
             sale_price?: number | string;
             wholesale_price?: number | string;
+            allow_backorder?: boolean;
             stock_qty?: number | string;
             min_stock_alert?: number | string;
           },
@@ -443,6 +475,7 @@ export type Database = {
           cost_price?: number | string;
           sale_price?: number | string;
           wholesale_price?: number | string;
+          allow_backorder?: boolean;
           stock_qty?: number | string;
           min_stock_alert?: number | string;
         }
@@ -545,6 +578,11 @@ export type Database = {
           Partial<InvoiceIdentitySnapshotRow>,
         Partial<Omit<InvoiceIdentitySnapshotRow, "sale_id">>
       >;
+      document_store_snapshots: TableDefinition<
+        DocumentStoreSnapshotRow,
+        DocumentStoreSnapshotRow,
+        Partial<DocumentStoreSnapshotRow>
+      >;
       sale_idempotency_keys: TableDefinition<
         SaleIdempotencyKeyRow,
         Pick<SaleIdempotencyKeyRow, "idempotency_key" | "sale_id" | "cashier_id"> &
@@ -566,6 +604,60 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      authenticate_pos_user: {
+        Args: { p_username: string; p_password: string };
+        Returns: Json;
+      };
+      create_pos_user: {
+        Args: {
+          p_username: string;
+          p_password: string;
+          p_full_name: string;
+          p_role: UserRole;
+          p_permissions: Json | null;
+        };
+        Returns: Json;
+      };
+      list_pos_users: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      update_pos_user: {
+        Args: {
+          p_target_id: string;
+          p_actor_id: string;
+          p_full_name?: string;
+          p_permissions?: Json;
+          p_new_password?: string;
+          p_is_active?: boolean;
+          p_role?: UserRole;
+        };
+        Returns: Json;
+      };
+      end_pos_session: {
+        Args: Record<PropertyKey, never>;
+        Returns: undefined;
+      };
+      create_pos_logo_ticket: {
+        Args: { p_extension: string };
+        Returns: string;
+      };
+      get_setup_status: {
+        Args: Record<PropertyKey, never>;
+        Returns: SetupStatusResult;
+      };
+      complete_store_setup: {
+        Args: { p_admin_id: string; p_values: Json };
+        Returns: undefined;
+      };
+      reset_system: {
+        Args: { p_confirmation: string; p_keep_profiles: boolean };
+        Returns: Json;
+      };
+      freeze_document_snapshot: {
+        Args: { p_document_type: DocumentSnapshotType; p_document_key: string };
+        Returns: Json;
+      };
       complete_sale: {
         Args: CompleteSaleArgs;
         Returns: CompleteSaleResult;

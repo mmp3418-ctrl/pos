@@ -1,56 +1,57 @@
 import type { AppDb } from "@/lib/data/db";
-import { isMissingRelation } from "@/lib/sales/schema";
+import { kvGet, kvSet } from "@/lib/offline-db";
 import type { InvoiceIdentitySnapshot } from "@/lib/pos/types";
+import {
+  captureStoreSnapshot,
+  parseStoreSnapshot,
+  type SnapshotSource,
+  type StoreSnapshot,
+} from "@/lib/print/store-snapshot";
+import { isMissingRelation } from "@/lib/sales/schema";
+import type { DocumentSnapshotType } from "@/types/database";
 
-function asNullableString(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value : null;
+export function snapshotFromStore(store: SnapshotSource): InvoiceIdentitySnapshot {
+  return { ...captureStoreSnapshot(store) };
 }
 
-export function snapshotFromStore(store: {
-  store_name: string;
-  logo_url: string | null;
-  phone: string | null;
-  address: string | null;
-  invoice_footer?: string | null;
-  receipt_footer?: string | null;
-}): InvoiceIdentitySnapshot {
-  return {
-    store_name: store.store_name,
-    logo_url: store.logo_url,
-    phone: store.phone,
-    address: store.address,
-    invoice_footer: store.invoice_footer ?? store.receipt_footer ?? null,
-  };
-}
-
-export async function loadInvoiceSnapshot(
+/** Identity frozen by migration 013, where that table exists. */
+async function loadLegacyInvoiceSnapshot(
   db: AppDb,
   invoiceNumber: string,
-): Promise<InvoiceIdentitySnapshot | null> {
+): Promise<StoreSnapshot | null> {
   const result = await db
     .from("invoice_identity_snapshots")
-    .select("store_name, logo_url, phone, address, invoice_footer")
+    .select("*")
     .eq("invoice_number", invoiceNumber)
     .maybeSingle();
 
-  if (result.error) {
-    if (isMissingRelation(result.error, "invoice_identity_snapshots")) {
-      return null;
-    }
+  if (result.error || !result.data) {
     return null;
   }
 
-  if (!result.data?.store_name) {
-    return null;
-  }
+  return parseStoreSnapshot(result.data.store_snapshot) ?? parseStoreSnapshot(result.data);
+}
 
-  return {
-    store_name: result.data.store_name,
-    logo_url: asNullableString(result.data.logo_url),
-    phone: asNullableString(result.data.phone),
-    address: asNullableString(result.data.address),
-    invoice_footer: asNullableString(result.data.invoice_footer),
-  };
+async function freezeLocally(key: string, fallback: StoreSnapshot): Promise<StoreSnapshot> {
+  const storageKey = `snapshot.${key}`;
+  const stored = parseStoreSnapshot(await kvGet<unknown>(storageKey));
+  if (stored) {
+    return stored;
+  }
+  await kvSet(storageKey, { ...fallback });
+  return fallback;
+}
+
+async function freezeInDatabase(
+  db: AppDb,
+  type: DocumentSnapshotType,
+  key: string,
+): Promise<StoreSnapshot | null> {
+  const result = await db.rpc("freeze_document_snapshot", {
+    p_document_type: type,
+    p_document_key: key,
+  });
+  return result.error ? null : parseStoreSnapshot(result.data);
 }
 
 export async function persistInvoiceSnapshot(
@@ -61,6 +62,8 @@ export async function persistInvoiceSnapshot(
     snapshot: InvoiceIdentitySnapshot;
   },
 ): Promise<void> {
+  await freezeLocally(`sale.${input.invoiceNumber}`, input.snapshot);
+
   const inserted = await db.from("invoice_identity_snapshots").insert({
     sale_id: input.saleId,
     invoice_number: input.invoiceNumber,
@@ -71,7 +74,54 @@ export async function persistInvoiceSnapshot(
     invoice_footer: input.snapshot.invoice_footer,
   });
 
-  if (inserted.error && !isMissingRelation(inserted.error, "invoice_identity_snapshots")) {
-    // Duplicate snapshot from the keyed RPC is acceptable.
+  // A duplicate means the checkout RPC already froze this invoice.
+  if (
+    inserted.error &&
+    inserted.error.code !== "23505" &&
+    !isMissingRelation(inserted.error, "invoice_identity_snapshots")
+  ) {
+    console.warn("invoice snapshot not stored", inserted.error.code);
   }
+}
+
+/** Returns the identity frozen for a sale, freezing it on first print for older sales. */
+export async function resolveInvoiceSnapshot(
+  db: AppDb,
+  invoiceNumber: string,
+  fallback: StoreSnapshot,
+): Promise<StoreSnapshot> {
+  const sale = await db.from("sales").select("*").eq("invoice_number", invoiceNumber).maybeSingle();
+  if (sale.data?.id) {
+    const stored =
+      parseStoreSnapshot(sale.data.store_snapshot) ??
+      (await freezeInDatabase(db, "sale", sale.data.id));
+    if (stored) {
+      return stored;
+    }
+  }
+
+  const legacy = await loadLegacyInvoiceSnapshot(db, invoiceNumber);
+  if (legacy) {
+    return legacy;
+  }
+
+  if (sale.data?.id) {
+    const frozen = await db.rpc("freeze_invoice_identity", { p_sale_id: sale.data.id });
+    const created = frozen.error ? null : await loadLegacyInvoiceSnapshot(db, invoiceNumber);
+    if (created) {
+      return created;
+    }
+  }
+
+  return freezeLocally(`sale.${invoiceNumber}`, fallback);
+}
+
+/** Returns the identity frozen for a document; the first call fixes it for good. */
+export async function resolveDocumentSnapshot(
+  db: AppDb,
+  type: DocumentSnapshotType,
+  key: string,
+  fallback: StoreSnapshot,
+): Promise<StoreSnapshot> {
+  return (await freezeInDatabase(db, type, key)) ?? freezeLocally(`${type}.${key}`, fallback);
 }

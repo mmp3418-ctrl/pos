@@ -1,5 +1,8 @@
 "use client";
 
+import { PackageOpen, Search } from "lucide-react";
+
+import { Icon } from "@/components/ui/Icon";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { PosCategory, PosProduct } from "@/lib/pos/types";
@@ -12,6 +15,7 @@ type ProductCatalogProps = {
   currency: string;
   locale: string;
   disabled?: boolean;
+  barcodeField?: React.ReactNode;
   onCategoryChange: (categoryId: string | "all") => void;
   onSearchChange: (value: string) => void;
   onAddProduct: (product: PosProduct) => void;
@@ -25,62 +29,65 @@ export function ProductCatalog({
   currency,
   locale,
   disabled,
+  barcodeField,
   onCategoryChange,
   onSearchChange,
   onAddProduct,
 }: ProductCatalogProps) {
+  const filters = [{ id: "all", name: "الكل" }, ...categories];
+
   return (
-    <section className="flex min-h-0 flex-col gap-4 app-card">
-      <div className="space-y-2">
-        <label htmlFor="pos-search" className="block text-sm font-medium">
-          بحث بالاسم أو الباركود
-        </label>
-        <input
-          id="pos-search"
-          value={search}
-          disabled={disabled}
-          onChange={(event) => onSearchChange(event.target.value)}
-          className="app-field"
-          placeholder="اسم الصنف أو الباركود"
-        />
+    <section aria-label="الأصناف" className="@container flex min-h-0 min-w-0 flex-col gap-4">
+      <div className="grid items-start gap-3 @lg:grid-cols-2">
+        {barcodeField}
+        <div className="relative">
+          <label htmlFor="pos-search" className="sr-only">
+            بحث بالاسم أو الباركود
+          </label>
+          <Icon icon={Search} size="sm" className="field-icon" />
+          <input
+            id="pos-search"
+            value={search}
+            disabled={disabled}
+            onChange={(event) => onSearchChange(event.target.value)}
+            className="app-field min-h-12 ps-10 sm:pe-12"
+            placeholder="ابحث بالاسم أو الباركود"
+          />
+          <kbd className="pointer-events-none absolute end-3.5 top-1/2 hidden -translate-y-1/2 text-xs text-zinc-500 sm:block">
+            F3
+          </kbd>
+        </div>
       </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        <button
-          type="button"
-          onClick={() => onCategoryChange("all")}
-          className={cn(
-            "min-h-11 shrink-0 rounded-md px-3 text-sm font-medium",
-            selectedCategoryId === "all"
-              ? "bg-primary text-primary-foreground"
-              : "border border-border bg-surface-raised text-foreground",
-          )}
-        >
-          الكل
-        </button>
-        {categories.map((category) => (
-          <button
-            key={category.id}
-            type="button"
-            onClick={() => onCategoryChange(category.id)}
-            className={cn(
-              "min-h-11 shrink-0 rounded-md px-3 text-sm font-medium",
-              selectedCategoryId === category.id
-                ? "bg-primary text-primary-foreground"
-                : "border border-border bg-surface-raised text-foreground",
-            )}
-          >
-            {category.name}
-          </button>
-        ))}
+      <div className="-m-1 flex shrink-0 gap-1.5 overflow-x-auto p-1">
+        {filters.map((category) => {
+          const selected = selectedCategoryId === category.id;
+          return (
+            <button
+              key={category.id}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => onCategoryChange(category.id)}
+              className={cn(
+                "min-h-10 shrink-0 rounded-xl px-4 text-sm font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-zinc-900/15",
+                selected
+                  ? "bg-primary text-primary-foreground"
+                  : "text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900",
+              )}
+            >
+              {category.name}
+            </button>
+          );
+        })}
       </div>
 
       {products.length === 0 ? (
-        <div className="rounded-md border border-dashed border-border px-4 py-10 text-center text-sm text-muted">
-          لا توجد أصناف مطابقة.
+        <div className="app-empty flex flex-1 flex-col items-center justify-center gap-3">
+          <Icon icon={PackageOpen} className="text-zinc-400" />
+          <p>لا توجد أصناف مطابقة.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="-m-1 grid min-h-0 flex-1 auto-rows-min grid-cols-2 content-start gap-3 overflow-y-auto p-1 @lg:grid-cols-3 @3xl:grid-cols-4">
           {products.map((product) => {
             const outOfStock = product.stock_qty <= 0;
 
@@ -90,22 +97,32 @@ export function ProductCatalog({
                 type="button"
                 disabled={disabled || outOfStock}
                 onClick={() => onAddProduct(product)}
-                className="rounded-lg border border-border bg-surface-raised p-3 text-start transition-colors hover:border-primary disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex min-h-32 min-w-0 flex-col justify-between gap-4 rounded-2xl border border-zinc-200/80 bg-white p-4 text-start shadow-xs transition-[border-color,scale] duration-150 hover:border-zinc-400 focus-visible:ring-2 focus-visible:ring-zinc-900/15 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <p className="font-medium text-foreground">{product.name}</p>
-                  <span className="text-sm tabular-nums text-muted">
-                    {product.stock_qty}
+                <span className="block min-w-0">
+                  <span className="line-clamp-2 font-medium text-zinc-900">{product.name}</span>
+                  {product.barcode ? (
+                    <span className="mt-1 block truncate text-xs text-zinc-500">
+                      <bdi dir="ltr" className="tabular-nums font-medium">
+                        {product.barcode}
+                      </bdi>
+                    </span>
+                  ) : null}
+                </span>
+                <span className="flex w-full flex-wrap items-baseline justify-between gap-x-2">
+                  <span className="tabular-nums font-medium text-zinc-900">
+                    {formatCurrency(product.sale_price_minor, currency, locale)}
                   </span>
-                </div>
-                <p className="mt-2 text-sm tabular-nums text-foreground">
-                  {formatCurrency(product.sale_price_minor, currency, locale)}
-                </p>
-                {product.barcode ? (
-                  <p dir="ltr" className="mt-1 text-sm text-muted">
-                    {product.barcode}
-                  </p>
-                ) : null}
+                  <span className="text-xs text-zinc-500">
+                    {outOfStock ? (
+                      "نفد"
+                    ) : (
+                      <>
+                        متوفر <span className="tabular-nums font-medium">{product.stock_qty}</span>
+                      </>
+                    )}
+                  </span>
+                </span>
               </button>
             );
           })}

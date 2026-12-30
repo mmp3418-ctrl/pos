@@ -1,14 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 
 import { SessionLockOverlay } from "@/components/auth/SessionLockOverlay";
-import { HardwareTestPanel } from "@/components/hardware/HardwareTestPanel";
+import {
+  HardwareTestPanel,
+  HardwareTestTrigger,
+} from "@/components/hardware/HardwareTestPanel";
+import { DisabledModuleView, ForbiddenModuleView } from "@/components/layout/DisabledModuleView";
+import { LowStockBanner } from "@/components/layout/LowStockBanner";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
+import { canAccessPath, homePathFor } from "@/lib/auth/pos-user";
 import type { DashboardSession } from "@/lib/auth/session";
 import { DASHBOARD_ROUTES } from "@/lib/navigation/routes";
+import { enabledRoutesOf, isPathEnabled } from "@/lib/settings/enabled-routes";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
 export function DashboardChrome({
@@ -19,8 +26,13 @@ export function DashboardChrome({
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const { profile } = useAppSync();
+  const pathname = usePathname();
+  const { profile, storeSettings } = useAppSync();
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [isHardwareTestOpen, setIsHardwareTestOpen] = useState(false);
+  const routes = enabledRoutesOf(storeSettings.enabled_routes);
+  const routeEnabled = isPathEnabled(pathname, routes);
+  const routeAllowed = !profile.id || canAccessPath(profile, pathname);
 
   useEffect(() => {
     for (const href of DASHBOARD_ROUTES) {
@@ -29,20 +41,38 @@ export function DashboardChrome({
   }, [router]);
 
   return (
-    <div className="flex min-h-dvh overflow-x-hidden bg-background text-foreground">
+    <div className="flex min-h-dvh overflow-x-clip bg-background text-sm text-zinc-900">
       <Sidebar
         role={session.profile.role}
         store={session.store}
         isMobileOpen={isMobileNavOpen}
         onClose={() => setIsMobileNavOpen(false)}
+        footer={
+          <HardwareTestTrigger
+            onOpen={() => {
+              setIsMobileNavOpen(false);
+              setIsHardwareTestOpen(true);
+            }}
+          />
+        }
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar session={session} onOpenMenu={() => setIsMobileNavOpen(true)} />
-        <main className="min-w-0 flex-1 overflow-x-hidden p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
-          {children}
+        <main className="app-main min-w-0 flex-1 p-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:p-6 lg:px-8">
+          <LowStockBanner />
+          {!routeAllowed ? (
+            <ForbiddenModuleView homePath={homePathFor(profile, routes)} />
+          ) : routeEnabled ? (
+            children
+          ) : (
+            <DisabledModuleView canOpenSettings={canAccessPath(profile, "/settings")} />
+          )}
         </main>
       </div>
-      <HardwareTestPanel />
+      <HardwareTestPanel
+        open={isHardwareTestOpen}
+        onClose={() => setIsHardwareTestOpen(false)}
+      />
       <SessionLockOverlay username={profile.username} />
     </div>
   );

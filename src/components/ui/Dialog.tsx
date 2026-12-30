@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
+import { X } from "lucide-react";
+
+import { Icon } from "@/components/ui/Icon";
 
 type DialogProps = {
   title: string;
@@ -45,7 +48,7 @@ export function Dialog({ title, open, onClose, children, wide }: DialogProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-zinc-900/40 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center">
       <button
         type="button"
         aria-label="إغلاق"
@@ -57,23 +60,25 @@ export function Dialog({ title, open, onClose, children, wide }: DialogProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`relative z-10 my-4 max-h-[min(90dvh,48rem)] w-full overflow-y-auto rounded-lg border border-border bg-surface p-5 ${
+        className={`app-overlay relative z-10 my-4 max-h-[min(90dvh,48rem)] w-full overflow-y-auto rounded-2xl border border-zinc-200/80 bg-white text-sm text-zinc-900 ${
           wide ? "max-w-3xl" : "max-w-lg"
         }`}
       >
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <h2 id={titleId} className="text-xl font-semibold text-foreground">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-zinc-200/80 bg-white/85 px-6 py-3 backdrop-blur-md">
+          <h2 id={titleId} className="text-base font-semibold text-zinc-900">
             {title}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-sm"
+            aria-label="إغلاق"
+            title="إغلاق"
+            className="btn-icon -me-2.5"
           >
-            إغلاق
+            <Icon icon={X} />
           </button>
         </div>
-        {children}
+        <div className="p-6">{children}</div>
       </div>
     </div>
   );

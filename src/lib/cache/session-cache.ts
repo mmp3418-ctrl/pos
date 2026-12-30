@@ -3,9 +3,23 @@ const SHELL_COOKIE = "manzuma_shell";
 const MODULE_PREFIX = "manzuma.module.v1.";
 
 const snapshotMemo = new Map<string, { raw: string; value: unknown }>();
+let cacheFrozen = false;
 
 function canUseSessionStorage(): boolean {
-  return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
+  return (
+    !cacheFrozen &&
+    typeof window !== "undefined" &&
+    typeof window.sessionStorage !== "undefined"
+  );
+}
+
+/** Wipes session caches and blocks rewrites until the page reloads. */
+export function wipeSessionCache(): void {
+  clearSessionCache();
+  clearShellCookie();
+  snapshotMemo.clear();
+  cacheFrozen = true;
+  window.sessionStorage.clear();
 }
 
 function readRaw(key: string): string {
@@ -102,7 +116,7 @@ export function readShellCookieFromDocument(): unknown {
 }
 
 function writeShellCookie(value: unknown): void {
-  if (typeof document === "undefined") {
+  if (cacheFrozen || typeof document === "undefined") {
     return;
   }
 

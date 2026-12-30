@@ -18,12 +18,14 @@ export function Sparkline({ values, dark = false }: SparklineProps) {
   const hasMovement = values.some((value) => value > 0);
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="h-9 w-28" aria-hidden="true">
+    <svg viewBox={`0 0 ${width} ${height}`} className="h-8 w-20 shrink-0 rtl:-scale-x-100" aria-hidden="true">
       {hasMovement ? (
         <polyline
           fill="none"
-          stroke={dark ? "#f4f5f7" : "#1c1f26"}
+          stroke={dark ? "#f4f5f7" : "var(--chart)"}
           strokeWidth="2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
           points={points || `0,${height} ${width},${height}`}
         />
       ) : (
@@ -32,7 +34,7 @@ export function Sparkline({ values, dark = false }: SparklineProps) {
           x2={width}
           y1={height - 2}
           y2={height - 2}
-          stroke={dark ? "#8b919c" : "#d7dbe1"}
+          stroke={dark ? "#8b919c" : "var(--border-strong)"}
           strokeWidth="2"
         />
       )}

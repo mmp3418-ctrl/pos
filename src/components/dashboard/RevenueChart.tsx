@@ -30,7 +30,13 @@ export function RevenueChart({ series, currency, locale }: RevenueChartProps) {
   return (
     <div className="space-y-4">
       <div className="relative">
-        <svg viewBox={`0 0 ${width} ${height}`} className="h-56 w-full" role="img" aria-label="نظرة الإيراد">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none"
+          className="h-56 w-full rtl:-scale-x-100"
+          role="img"
+          aria-label="الإيرادات"
+        >
           {ticks.map((tick) => {
             const y = padY + plotHeight - tick * plotHeight;
             return (
@@ -40,18 +46,37 @@ export function RevenueChart({ series, currency, locale }: RevenueChartProps) {
                 x2={width - padX}
                 y1={y}
                 y2={y}
-                stroke="#e2e5ea"
+                stroke="var(--border)"
                 strokeWidth="1"
+                strokeDasharray={tick === 0 ? undefined : "4 4"}
+                vectorEffect="non-scaling-stroke"
               />
             );
           })}
-          <polygon points={area} fill="#eceef1" />
-          <polyline fill="none" stroke="#1c1f26" strokeWidth="2.5" points={line} />
+          {max > 0 ? (
+            <>
+              <polygon points={area} fill="var(--chart)" fillOpacity="0.06" />
+              <polyline
+                fill="none"
+                stroke="var(--chart)"
+                strokeWidth="1.75"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+                points={line}
+              />
+            </>
+          ) : null}
         </svg>
+        {max > 0 ? null : (
+          <p className="absolute inset-0 flex items-center justify-center text-sm">
+            <span className="bg-white px-3 py-1 text-zinc-500">لا توجد إيرادات في هذه الفترة.</span>
+          </p>
+        )}
       </div>
-      <div className="flex justify-between gap-2 text-sm text-muted">
+      <div className="flex justify-between gap-2 text-sm text-zinc-500">
         <span>{series[0]?.label ?? "—"}</span>
-        <span className="tabular-nums text-foreground">
+        <span className="tabular-nums font-medium text-zinc-900">
           {formatCurrency(series.at(-1)?.total_minor ?? 0, currency, locale)}
         </span>
         <span>{series.at(-1)?.label ?? "—"}</span>

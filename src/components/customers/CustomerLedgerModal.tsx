@@ -2,6 +2,8 @@
 
 import { FormEvent, useCallback, useState } from "react";
 
+import { debtPrint, settlementPrint, statementPrint } from "@/components/print/customer-print";
+import { DocumentPrintPreview, PrintButton, type PrintRequest } from "@/components/print/PrintPreview";
 import { Dialog } from "@/components/ui/Dialog";
 import {
   getCurrencyScale,
@@ -55,6 +57,12 @@ function CustomerLedgerDialog({
   const [method, setMethod] = useState<CollectionPaymentMethod>("cash");
   const [note, setNote] = useState("");
   const [pending, setPending] = useState(false);
+  const [printRequest, setPrintRequest] = useState<PrintRequest | null>(null);
+  const [lastCollection, setLastCollection] = useState<{
+    knownIds: string[];
+    amountMinor: number;
+    balanceAfterMinor: number;
+  } | null>(null);
 
   const loadLedger = useCallback(async () => {
     try {
@@ -103,12 +111,26 @@ function CustomerLedgerDialog({
       return;
     }
 
+    setLastCollection({
+      knownIds: ledger?.payments.map((payment) => payment.id) ?? [],
+      amountMinor,
+      balanceAfterMinor: customer.balance_minor - amountMinor,
+    });
     setAmount("");
     setNote("");
     setLoading(true);
     await loadLedger();
     onPaid();
   }
+
+  // A collection split across invoices creates several rows; those print per row.
+  const collected = lastCollection
+    ? (ledger?.payments.filter((payment) => !lastCollection.knownIds.includes(payment.id)) ?? [])
+    : [];
+  const collectedPayment =
+    collected.length === 1 && collected[0].amount_minor === lastCollection?.amountMinor
+      ? collected[0]
+      : null;
 
   return (
     <Dialog
@@ -150,6 +172,32 @@ function CustomerLedgerDialog({
 
         {ledger ? (
           <>
+            <div className="flex flex-wrap gap-2">
+              <PrintButton
+                label="طباعة كشف الحساب"
+                disabled={loading}
+                onClick={() => setPrintRequest(statementPrint(customer, ledger))}
+              />
+              {customer.balance_minor > 0 ? (
+                <PrintButton
+                  label="طباعة سند دين"
+                  disabled={loading}
+                  onClick={() => setPrintRequest(debtPrint(customer, null))}
+                />
+              ) : null}
+              {collectedPayment && lastCollection ? (
+                <PrintButton
+                  label="طباعة سند التسوية"
+                  disabled={loading}
+                  onClick={() =>
+                    setPrintRequest(
+                      settlementPrint(customer, collectedPayment, ledger, lastCollection.balanceAfterMinor),
+                    )
+                  }
+                />
+              ) : null}
+            </div>
+
             <section className="space-y-2">
               <h3 className="text-sm font-semibold">فواتير العميل</h3>
               {ledger.sales.length === 0 ? (
@@ -164,6 +212,9 @@ function CustomerLedgerDialog({
                         <th className="px-3 py-2 text-start font-medium">الحالة</th>
                         <th className="px-3 py-2 text-end font-medium">الإجمالي</th>
                         <th className="px-3 py-2 text-end font-medium">المتبقي</th>
+                        <th className="px-3 py-2">
+                          <span className="sr-only">طباعة</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -204,6 +255,15 @@ function CustomerLedgerDialog({
                                 store.locale,
                               )}
                             </td>
+                            <td className="px-2 py-1">
+                              {unpaid ? (
+                                <PrintButton
+                                  compact
+                                  label={`طباعة سند دين ${sale.invoice_number}`}
+                                  onClick={() => setPrintRequest(debtPrint(customer, sale))}
+                                />
+                              ) : null}
+                            </td>
                           </tr>
                         );
                       })}
@@ -217,8 +277,7 @@ function CustomerLedgerDialog({
               <h3 className="text-sm font-semibold">سجل المدفوعات</h3>
               {ledger.payments_unavailable ? (
                 <p className="text-sm text-muted">
-                  تعذر ربط المدفوعات بهذا العميل في قاعدة البيانات الحالية. نفّذ ترحيل
-                  008_record_customer_payment ثم أعد المحاولة.
+                  سجل المدفوعات غير متاح حاليًا. يلزم تحديث قاعدة البيانات (008).
                 </p>
               ) : ledger.payments.length === 0 ? (
                 <p className="text-sm text-muted">لا توجد مدفوعات مسجّلة لهذا العميل.</p>
@@ -231,6 +290,9 @@ function CustomerLedgerDialog({
                         <th className="px-3 py-2 text-start font-medium">الطريقة</th>
                         <th className="px-3 py-2 text-start font-medium">ملاحظة</th>
                         <th className="px-3 py-2 text-end font-medium">المبلغ</th>
+                        <th className="px-3 py-2">
+                          <span className="sr-only">طباعة</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -252,6 +314,13 @@ function CustomerLedgerDialog({
                               store.currency_code,
                               store.locale,
                             )}
+                          </td>
+                          <td className="px-2 py-1">
+                            <PrintButton
+                              compact
+                              label="طباعة سند التسوية"
+                              onClick={() => setPrintRequest(settlementPrint(customer, payment, ledger))}
+                            />
                           </td>
                         </tr>
                       ))}
@@ -314,6 +383,9 @@ function CustomerLedgerDialog({
           <p className="text-sm text-muted">لا يوجد رصيد مستحق على هذا العميل.</p>
         )}
       </div>
+      {printRequest ? (
+        <DocumentPrintPreview request={printRequest} onClose={() => setPrintRequest(null)} />
+      ) : null}
     </Dialog>
   );
 }

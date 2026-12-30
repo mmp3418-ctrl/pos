@@ -1,150 +1,125 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import { useRouter } from "next/navigation";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { CircleAlert, Lock, LogIn, User } from "lucide-react";
 
-import {
-  getHomePathForRole,
-  normalizeLoginIdentifier,
-} from "@/lib/auth/login-identifier";
+import { Icon } from "@/components/ui/Icon";
+import { signIn, signOut } from "@/lib/auth/pos-auth";
+import { restorePosSession } from "@/lib/auth/pos-session";
+import { homePathFor, normalizeUsername, type PosUser } from "@/lib/auth/pos-user";
+import { loadLiveProfile } from "@/lib/data/session";
+import { loadStoreSettings } from "@/lib/data/settings";
 import { createClient } from "@/lib/supabase/client";
 
-type LoginFormProps = {
-  isConfigured: boolean;
-  showDevCredentials: boolean;
-};
+async function enterApp(user: PosUser) {
+  const settings = await loadStoreSettings(createClient());
+  window.location.replace(homePathFor(user, settings.enabled_routes));
+}
 
-const DEV_USERNAME = "admin";
-const DEV_PASSWORD = "123456";
-
-export function LoginForm({ isConfigured, showDevCredentials }: LoginFormProps) {
-  const router = useRouter();
-  const [identifier, setIdentifier] = useState("");
+export function LoginForm({ isConfigured }: { isConfigured: boolean }) {
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
+  const submitting = useRef(false);
 
-  function fillDevCredentials() {
-    setIdentifier(DEV_USERNAME);
-    setPassword(DEV_PASSWORD);
-    setError(null);
-  }
+  useEffect(() => {
+    if (!isConfigured) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const stored = await restorePosSession();
+      if (!stored || cancelled || submitting.current) {
+        return;
+      }
+      const user = await loadLiveProfile(createClient(), stored.user.id);
+      if (cancelled || submitting.current) {
+        return;
+      }
+      if (user?.is_active) {
+        await enterApp(user);
+      } else {
+        await signOut();
+      }
+    })().catch((cause) => console.warn("restoring session failed", cause));
+    return () => {
+      cancelled = true;
+    };
+  }, [isConfigured]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (isPending) {
+    if (submitting.current) {
       return;
     }
 
     setError(null);
 
     if (!isConfigured) {
-      setError("لم يتم ضبط اتصال قاعدة البيانات بعد. راجع إعدادات البيئة ثم أعد تشغيل الخادم.");
+      setError("الاتصال بقاعدة البيانات غير مُعدّ بعد. تواصل مع مسؤول النظام.");
       return;
     }
 
-    const email = normalizeLoginIdentifier(identifier);
-    if (!email || !password) {
+    if (!normalizeUsername(username) || !password) {
       setError("أدخل اسم المستخدم وكلمة المرور.");
       return;
     }
 
+    submitting.current = true;
     setIsPending(true);
 
     try {
-      const supabase = createClient();
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-      if (signInError || !data.user) {
-        setError("بيانات الدخول غير صحيحة أو الحساب غير موجود.");
+      const result = await signIn(username, password);
+      if (result.ok) {
+        await enterApp(result.user);
         return;
       }
-
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("role, full_name, is_active")
-        .eq("id", data.user.id)
-        .maybeSingle();
-
-      if (profileError || !profile) {
-        await supabase.auth.signOut();
-        setError("تعذر قراءة صلاحيات الحساب. تواصل مع المدير.");
-        return;
-      }
-
-      if (!profile.is_active) {
-        await supabase.auth.signOut();
-        setError("هذا الحساب غير نشط. تواصل مع المدير.");
-        return;
-      }
-
-      const homePath = getHomePathForRole(profile.role);
-      router.prefetch(homePath, { kind: "full" });
-      router.replace(homePath);
-    } catch {
-      setError("تعذر الاتصال بخدمة المصادقة. حاول مرة أخرى.");
-    } finally {
-      setIsPending(false);
+      setError(result.error);
+    } catch (cause) {
+      console.warn("sign in failed", cause);
+      setError("تعذر الاتصال بالخادم. حاول مرة أخرى.");
     }
+    submitting.current = false;
+    setIsPending(false);
   }
 
   return (
-    <form className="space-y-4" onSubmit={handleSubmit} noValidate>
+    <form className="space-y-5" onSubmit={handleSubmit} noValidate>
       {!isConfigured ? (
         <p
           role="status"
-          className="rounded-lg border border-border bg-surface-raised px-3 py-2 text-sm font-medium text-foreground"
+          className="rounded-xl bg-zinc-100 px-4 py-3 text-sm font-medium text-zinc-900"
         >
-          متغيرات البيئة غير مكتملة. أضف بيانات الاتصال قبل تسجيل الدخول.
+          الاتصال بقاعدة البيانات غير مُعدّ بعد. تواصل مع مسؤول النظام.
         </p>
-      ) : null}
-
-      {showDevCredentials ? (
-        <div className="rounded-md border border-border bg-surface-raised px-3 py-3 text-sm text-foreground">
-          <p className="font-medium">بيانات التطوير الافتراضية</p>
-          <p className="mt-1 text-muted">
-            اسم المستخدم{" "}
-            <span dir="ltr" className="text-foreground">
-              admin
-            </span>{" "}
-            وكلمة المرور{" "}
-            <span dir="ltr" className="text-foreground">
-              123456
-            </span>
-          </p>
-          <button
-            type="button"
-            onClick={fillDevCredentials}
-            className="mt-2 inline-flex min-h-11 items-center rounded-md border border-border px-3 text-sm font-medium text-foreground hover:bg-surface"
-          >
-            تعبئة بيانات التطوير
-          </button>
-        </div>
       ) : null}
 
       <div className="space-y-2">
         <label
-          htmlFor="identifier"
+          htmlFor="username"
           className="block text-sm font-medium text-foreground"
         >
-          اسم المستخدم أو البريد الإلكتروني
+          اسم المستخدم
         </label>
-        <input
-          id="identifier"
-          name="identifier"
-          type="text"
-          autoComplete="username"
-          dir="ltr"
-          value={identifier}
-          onChange={(event) => setIdentifier(event.target.value)}
-          className="app-field text-start text-foreground placeholder:text-muted"
-          placeholder="admin"
-          required
-        />
+        <div className="relative">
+          <Icon icon={User} size="sm" className="field-icon" />
+          <input
+            id="username"
+            name="username"
+            type="text"
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            dir="ltr"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            className="app-field pe-10 text-end"
+            placeholder="admin"
+            required
+          />
+        </div>
       </div>
 
       <div className="space-y-2">
@@ -154,30 +129,31 @@ export function LoginForm({ isConfigured, showDevCredentials }: LoginFormProps) 
         >
           كلمة المرور
         </label>
-        <input
-          id="password"
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          dir="ltr"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          className="app-field text-start text-foreground"
-          required
-        />
+        <div className="relative">
+          <Icon icon={Lock} size="sm" className="field-icon" />
+          <input
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            dir="ltr"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            className="app-field pe-10 text-end"
+            required
+          />
+        </div>
       </div>
 
       {error ? (
-        <p role="alert" className="text-sm text-foreground font-medium">
+        <p role="alert" className="flex items-start gap-2 text-sm font-medium text-zinc-900">
+          <Icon icon={CircleAlert} size="sm" className="mt-0.5" />
           {error}
         </p>
       ) : null}
 
-      <button
-        type="submit"
-        disabled={isPending}
-        className="inline-flex min-h-11 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-      >
+      <button type="submit" disabled={isPending} className="btn-primary w-full active:scale-[0.98]">
+        <Icon icon={LogIn} className="rtl:-scale-x-100" />
         {isPending ? "جارٍ التحقق..." : "دخول"}
       </button>
     </form>

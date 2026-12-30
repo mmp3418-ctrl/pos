@@ -15,6 +15,7 @@ export type ProductWritePayload = {
   min_stock_alert: string;
   is_active: boolean;
   wholesale_price?: string;
+  allow_backorder?: boolean;
 };
 
 export async function saveProduct(
@@ -46,6 +47,14 @@ export async function saveProduct(
 
   async function persistUpdate() {
     const first = await db.from("products").update(writePayload).eq("id", input.productId as string);
+    if (first.error && writePayload.allow_backorder !== undefined) {
+      if (first.error.message.includes("allow_backorder")) {
+        const withoutBackorder = { ...writePayload };
+        delete withoutBackorder.allow_backorder;
+        return persistUpdateWithWholesaleFallback(withoutBackorder);
+      }
+    }
+
     if (
       first.error &&
       writePayload.wholesale_price &&
@@ -56,6 +65,22 @@ export async function saveProduct(
       return db.from("products").update(withoutWholesale).eq("id", input.productId as string);
     }
     return first;
+  }
+
+  async function persistUpdateWithWholesaleFallback(
+    payload: typeof writePayload,
+  ) {
+    const retry = await db.from("products").update(payload).eq("id", input.productId as string);
+    if (
+      retry.error &&
+      payload.wholesale_price &&
+      retry.error.message.includes("wholesale_price")
+    ) {
+      const withoutWholesale = { ...payload };
+      delete withoutWholesale.wholesale_price;
+      return db.from("products").update(withoutWholesale).eq("id", input.productId as string);
+    }
+    return retry;
   }
 
   if (input.productId) {
@@ -78,6 +103,19 @@ export async function saveProduct(
     .select("id")
     .single();
 
+  if (insertResult.error && insertResult.error.message.includes("allow_backorder")) {
+    const withoutBackorder = { ...writePayload };
+    delete withoutBackorder.allow_backorder;
+    insertResult = await db
+      .from("products")
+      .insert({
+        ...withoutBackorder,
+        stock_qty: input.openingStock ?? "0",
+      })
+      .select("id")
+      .single();
+  }
+
   if (
     insertResult.error &&
     writePayload.wholesale_price &&
@@ -85,6 +123,7 @@ export async function saveProduct(
   ) {
     const withoutWholesale = { ...writePayload };
     delete withoutWholesale.wholesale_price;
+    delete withoutWholesale.allow_backorder;
     insertResult = await db
       .from("products")
       .insert({

@@ -9,11 +9,11 @@ export function getCustomerErrorMessage(
       message.includes("Could not find the function")) ||
     error?.code === "PGRST202"
   ) {
-    return "دالة تحصيل دين العميل غير موجودة. نفّذ ترحيل 008_record_customer_payment ثم أعد المحاولة.";
+    return "تحصيل الديون غير متاح حاليًا. يلزم تحديث قاعدة البيانات (008).";
   }
 
   if (message.includes("is_active") && message.includes("does not exist")) {
-    return "عمود حالة العميل غير موجود. نفّذ ترحيل 008_record_customer_payment ثم أعد المحاولة.";
+    return "تغيير حالة العميل غير متاح حاليًا. يلزم تحديث قاعدة البيانات (008).";
   }
 
   if (message) {

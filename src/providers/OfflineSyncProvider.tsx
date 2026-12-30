@@ -56,11 +56,10 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
 
     await runReconnectSync({
       userId: profile.id,
-      email: profile.email,
       role: profile.role,
     });
     refreshLocalState();
-  }, [profile.email, profile.id, profile.role, refreshLocalState]);
+  }, [profile.id, profile.role, refreshLocalState]);
 
   useEffect(() => {
     void hydrateHeldCarts();

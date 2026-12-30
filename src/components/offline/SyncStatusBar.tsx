@@ -1,25 +1,41 @@
 "use client";
 
+import { RefreshCw, WifiOff } from "lucide-react";
+
+import { Icon } from "@/components/ui/Icon";
+import { cn } from "@/lib/utils";
 import { useOfflineSync } from "@/providers/OfflineSyncProvider";
 
 export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
   const { online, pending, syncing, message, syncNow } = useOfflineSync();
   const status = !online
     ? pending > 0
-      ? `غير متصل · بانتظار المزامنة: ${pending}`
-      : "غير متصل · عرض محلي"
+      ? `غير متصل · ${pending} بالانتظار`
+      : "غير متصل"
     : pending > 0
       ? `بانتظار المزامنة: ${pending}`
       : "متصل";
+  const label = syncing ? "جارٍ المزامنة..." : (message ?? status);
+  const needsAttention = !online || pending > 0 || syncing;
 
   return (
     <div
-      className={`flex flex-wrap items-center gap-2 text-sm text-foreground ${
-        compact ? "" : "app-card"
-      }`}
+      className={cn(
+        "flex min-w-0 items-center gap-1 text-sm",
+        compact ? "" : "flex-wrap",
+      )}
     >
-      <p role="status" className="font-medium">
-        {syncing ? "جارٍ المزامنة..." : (message ?? status)}
+      <p
+        role="status"
+        title={label}
+        className={cn(
+          "flex min-w-0 items-center gap-2 tabular-nums",
+          needsAttention ? "font-medium text-zinc-900" : "text-zinc-500",
+          compact && !needsAttention && "max-md:sr-only",
+        )}
+      >
+        {!online ? <Icon icon={WifiOff} size="sm" /> : null}
+        <span className={compact ? "max-w-48 truncate" : ""}>{label}</span>
       </p>
       <button
         type="button"
@@ -27,9 +43,12 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
         onClick={() => {
           void syncNow();
         }}
-        className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-sm font-medium disabled:opacity-60"
+        aria-label="مزامنة الآن"
+        title="مزامنة الآن"
+        className={compact ? "btn-icon" : "btn-ghost"}
       >
-        مزامنة الآن
+        <Icon icon={RefreshCw} className={syncing ? "animate-spin" : undefined} />
+        {compact ? null : "مزامنة الآن"}
       </button>
     </div>
   );

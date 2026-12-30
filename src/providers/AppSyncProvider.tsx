@@ -8,14 +8,39 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useRouter } from "next/navigation";
 
+import { signOutAndLeave } from "@/lib/auth/pos-auth";
+import { readPosSession } from "@/lib/auth/pos-session";
 import { writeShellCache } from "@/lib/cache/session-cache";
 import { saveSessionLockMinutes } from "@/lib/settings/session-lock";
+import {
+  DEFAULT_COLOR_MODE,
+  applyColorMode,
+  applyStoreTheme,
+  isThemePalette,
+  loadLocalColorMode,
+  resolveStoreTheme,
+  saveLocalColorMode,
+  saveLocalTheme,
+  subscribeColorMode,
+  type ColorMode,
+} from "@/lib/settings/theme";
+import {
+  SETUP_PATH,
+  hydrateLocalSetupFlag,
+  markLocalSetupFlag,
+} from "@/lib/setup/state";
 import { loadLiveShellState } from "@/lib/data/session";
 import type { LiveProfile } from "@/lib/data/session";
-import type { LiveStoreSettings } from "@/lib/data/settings";
+import {
+  loadFreshStoreSettings,
+  withSettingsDefaults,
+  writeSettingsColumns,
+  type LiveStoreSettings,
+} from "@/lib/data/settings";
 import type { LiveShift } from "@/lib/data/shifts";
 import { DASHBOARD_ROUTES } from "@/lib/navigation/routes";
 import { createClient } from "@/lib/supabase/client";
@@ -26,6 +51,8 @@ type AppSyncContextValue = {
   storeSettings: LiveStoreSettings;
   profile: LiveProfile;
   activeShift: LiveShift | null;
+  colorMode: ColorMode;
+  setColorMode: (mode: ColorMode) => void;
   emitSyncEvent: typeof emitSyncEvent;
 };
 
@@ -59,19 +86,74 @@ export function AppSyncProvider({
   children,
 }: AppSyncProviderProps) {
   const router = useRouter();
-  const [storeSettings, setStoreSettings] = useState(initialStoreSettings);
+  const [storeSettings, setStoreSettings] = useState(() =>
+    withSettingsDefaults(initialStoreSettings),
+  );
   const [profile, setProfile] = useState(initialProfile);
   const [activeShift, setActiveShift] = useState(initialShift);
   const refreshTimer = useRef<number | null>(null);
+  const localColorMode = useSyncExternalStore(subscribeColorMode, loadLocalColorMode, () => null);
+  const colorMode = localColorMode ?? storeSettings.color_mode ?? DEFAULT_COLOR_MODE;
+  const { setup_completed: setupCompleted, setup_tracked: setupTracked } = storeSettings;
 
   useEffect(() => {
-    if (!profile.id) {
+    // This device's choice wins; the store default seeds devices without one.
+    applyColorMode(loadLocalColorMode() ?? colorMode);
+  }, [colorMode]);
+
+  const setColorMode = useCallback(
+    (mode: ColorMode) => {
+      saveLocalColorMode(mode);
+      applyColorMode(mode);
+      if (profile.role === "admin") {
+        void writeSettingsColumns(createClient(), { color_mode: mode });
+      }
+    },
+    [profile.role],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const local = await hydrateLocalSetupFlag();
+      const completed = setupTracked ? setupCompleted : (local ?? setupCompleted);
+      if (cancelled || completed) {
+        return;
+      }
+
+      // Cached settings can predate a finished setup, so confirm with the database.
+      const fresh = navigator.onLine ? await loadFreshStoreSettings(createClient()) : null;
+      if (cancelled || !fresh) {
+        return;
+      }
+      if (fresh.setup_completed) {
+        setStoreSettings(fresh);
+        return;
+      }
+      markLocalSetupFlag(false);
+      window.location.replace(SETUP_PATH);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [setupCompleted, setupTracked]);
+
+  useEffect(() => {
+    if (!profile.id || !readPosSession()) {
       return;
     }
 
     writeShellCache({ storeSettings, profile, activeShift });
     if (storeSettings.session_lock_minutes > 0) {
       saveSessionLockMinutes(storeSettings.session_lock_minutes);
+    }
+    const theme = resolveStoreTheme(
+      storeSettings.theme_palette,
+      storeSettings.theme_accent,
+    );
+    applyStoreTheme(theme);
+    if (isThemePalette(storeSettings.theme_palette)) {
+      saveLocalTheme(theme);
     }
   }, [activeShift, profile, storeSettings]);
 
@@ -82,21 +164,20 @@ export function AppSyncProvider({
   }, [router]);
 
   const refreshShell = useCallback(async () => {
-    const supabase = createClient();
-    const next = await loadLiveShellState(
-      supabase,
-      profile.id,
-      profile.email ?? `${profile.username}@store.local`,
-    );
+    const next = await loadLiveShellState(createClient(), profile.id);
 
     if (!next.profile) {
+      return;
+    }
+    if (!next.profile.is_active) {
+      await signOutAndLeave();
       return;
     }
 
     setProfile(next.profile);
     setStoreSettings(next.storeSettings);
     setActiveShift(next.activeShift);
-  }, [profile.email, profile.id, profile.username]);
+  }, [profile.id]);
 
   const scheduleShellRefresh = useCallback(() => {
     if (refreshTimer.current) {
@@ -199,9 +280,11 @@ export function AppSyncProvider({
       storeSettings,
       profile,
       activeShift,
+      colorMode,
+      setColorMode,
       emitSyncEvent,
     }),
-    [activeShift, profile, storeSettings],
+    [activeShift, colorMode, profile, setColorMode, storeSettings],
   );
 
   return <AppSyncContext.Provider value={value}>{children}</AppSyncContext.Provider>;

@@ -1,15 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 
-import { clearSessionCache } from "@/lib/cache/session-cache";
-import { getSupabasePublicConfig } from "@/lib/env";
-import { createClient } from "@/lib/supabase/client";
+import { Icon } from "@/components/ui/Icon";
+import { signOutAndLeave } from "@/lib/auth/pos-auth";
 
 export function SignOutButton() {
-  const router = useRouter();
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -22,42 +19,32 @@ export function SignOutButton() {
     setIsPending(true);
 
     try {
-      if (!getSupabasePublicConfig()) {
-        clearSessionCache();
-        router.replace("/login");
-        return;
-      }
-
-      const supabase = createClient();
-      const { error: signOutError } = await supabase.auth.signOut();
-
-      if (signOutError) {
-        setError("تعذر تسجيل الخروج. حاول مرة أخرى.");
-        return;
-      }
-
-      clearSessionCache();
-      router.replace("/login");
-    } catch {
+      await signOutAndLeave();
+    } catch (cause) {
+      console.warn("sign out failed", cause);
       setError("تعذر تسجيل الخروج. حاول مرة أخرى.");
-    } finally {
       setIsPending(false);
     }
   }
 
   return (
-    <div className="flex flex-col items-stretch gap-2">
+    <div className="relative flex flex-col items-stretch">
       <button
         type="button"
         onClick={handleSignOut}
         disabled={isPending}
-        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+        aria-label={isPending ? "جارٍ الخروج..." : "تسجيل الخروج"}
+        title="تسجيل الخروج"
+        className="btn-ghost"
       >
-        <LogOut className="size-4" aria-hidden="true" />
-        {isPending ? "جارٍ الخروج..." : "تسجيل الخروج"}
+        <Icon icon={LogOut} className="rtl:-scale-x-100" />
+        <span className="hidden xl:inline">{isPending ? "جارٍ الخروج..." : "خروج"}</span>
       </button>
       {error ? (
-        <p role="alert" className="text-sm text-foreground">
+        <p
+          role="alert"
+          className="app-overlay absolute end-0 top-full mt-2 w-60 rounded-xl border border-zinc-200/80 bg-white p-3 text-sm text-zinc-900"
+        >
           {error}
         </p>
       ) : null}

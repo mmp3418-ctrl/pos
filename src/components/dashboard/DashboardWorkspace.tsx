@@ -3,8 +3,10 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useState } from "react";
+import { ChevronLeft, Printer, ReceiptText, TrendingUp, Users, Wallet } from "lucide-react";
 
 import { Sparkline } from "@/components/dashboard/Sparkline";
+import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { printLargeDocument } from "@/lib/hardware/printerManager";
 import { loadStoreKpis, type StoreKpis } from "@/lib/data/reports";
@@ -16,7 +18,7 @@ const RevenueChart = dynamic(
   () =>
     import("@/components/dashboard/RevenueChart").then((mod) => mod.RevenueChart),
   {
-    loading: () => <div className="h-[220px] rounded-lg bg-surface-raised" />,
+    loading: () => <div className="h-64 rounded-xl bg-zinc-100" />,
   },
 );
 
@@ -27,6 +29,39 @@ const CategoryDonut = dynamic(
     loading: () => <div className="mx-auto size-36 rounded-full bg-surface-raised" />,
   },
 );
+
+function Panel({
+  title,
+  href,
+  children,
+}: {
+  title: string;
+  href?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <article className="app-card min-w-0">
+      <div className="mb-5 flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold text-zinc-900">{title}</h2>
+        {href ? (
+          <Link
+            href={href}
+            prefetch={true}
+            className="no-print inline-flex items-center gap-1 rounded-md text-sm text-zinc-500 transition-colors duration-150 hover:text-zinc-900"
+          >
+            عرض الكل
+            <Icon icon={ChevronLeft} size="sm" className="ltr:-scale-x-100" />
+          </Link>
+        ) : null}
+      </div>
+      {children}
+    </article>
+  );
+}
+
+function EmptyNote({ children }: { children: React.ReactNode }) {
+  return <p className="py-8 text-center text-sm text-zinc-500">{children}</p>;
+}
 
 export function DashboardWorkspace({
   initialKpis,
@@ -59,19 +94,20 @@ export function DashboardWorkspace({
     {
       label: "إجمالي المبيعات",
       value: formatCurrency(kpis.sales_total_minor, currency, locale),
-      dark: true,
+      icon: Wallet,
+      trend: true,
     },
-    { label: "عدد الفواتير", value: String(kpis.sales_count), dark: false },
-    { label: "العملاء", value: String(kpis.customers_count), dark: false },
+    { label: "عدد الفواتير", value: String(kpis.sales_count), icon: ReceiptText },
+    { label: "العملاء", value: String(kpis.customers_count), icon: Users },
     {
       label: "الصافي التقديري",
       value: formatCurrency(kpis.net_profit_minor, currency, locale),
-      dark: false,
+      icon: TrendingUp,
     },
   ];
 
   return (
-    <div className="report-print space-y-4">
+    <div className="report-print space-y-6">
       <PageHeader
         title={title}
         description={description}
@@ -81,8 +117,9 @@ export function DashboardWorkspace({
             onClick={() => {
               void printLargeDocument();
             }}
-            className="no-print inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"
+            className="no-print btn-secondary"
           >
+            <Icon icon={Printer} />
             طباعة التقرير
           </button>
         }
@@ -95,62 +132,54 @@ export function DashboardWorkspace({
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (
-          <article
-            key={card.label}
-            className={card.dark ? "app-card-dark" : "app-card"}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <p className={card.dark ? "text-sm text-sidebar-muted" : "text-sm text-muted"}>
-                {card.label}
-              </p>
-              <Sparkline values={sparkValues} dark={card.dark} />
+          <article key={card.label} className="app-card min-w-0">
+            <div className="flex items-center gap-2.5 text-sm text-zinc-500">
+              <Icon icon={card.icon} size="sm" />
+              <p>{card.label}</p>
             </div>
-            <p className="mt-3 text-2xl font-semibold tabular-nums">{card.value}</p>
+            <div className="mt-4 flex min-h-8 flex-wrap items-end justify-between gap-3">
+              <p className="text-2xl font-semibold tracking-tight text-zinc-900 tabular-nums">
+                {card.value}
+              </p>
+              {card.trend && sparkValues.some((value) => value > 0) ? (
+                <Sparkline values={sparkValues} />
+              ) : null}
+            </div>
           </article>
         ))}
       </section>
 
-      <section className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(18rem,0.8fr)]">
-        <article className="app-card">
-          <h2 className="text-lg font-semibold">نظرة الإيراد</h2>
-          <div className="mt-4">
-            <RevenueChart series={kpis.revenue_series} currency={currency} locale={locale} />
-          </div>
-        </article>
-        <article className="app-card">
-          <h2 className="text-lg font-semibold">المبيعات حسب التصنيف</h2>
-          <div className="mt-4">
-            <CategoryDonut slices={kpis.category_sales} currency={currency} locale={locale} />
-          </div>
-        </article>
+      <section className="grid gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(20rem,1fr)]">
+        <Panel title="الإيرادات">
+          <RevenueChart series={kpis.revenue_series} currency={currency} locale={locale} />
+        </Panel>
+        <Panel title="المبيعات حسب التصنيف">
+          <CategoryDonut slices={kpis.category_sales} currency={currency} locale={locale} />
+        </Panel>
       </section>
 
       <section className="grid gap-4 xl:grid-cols-3">
-        <article className="app-card">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">الأصناف الأكثر مبيعًا</h2>
-            <Link href="/products" prefetch={true} className="text-sm text-muted">
-              عرض الكل
-            </Link>
-          </div>
+        <Panel title="الأصناف الأكثر مبيعًا" href="/products">
           {kpis.top_products.length === 0 ? (
-            <p className="text-sm text-muted">لا توجد مبيعات أصناف بعد.</p>
+            <EmptyNote>لا توجد مبيعات أصناف بعد.</EmptyNote>
           ) : (
             <div className="table-scroll">
               <table className="min-w-full text-sm">
                 <thead className="text-muted">
                   <tr>
-                    <th className="py-2 text-start font-medium">الصنف</th>
-                    <th className="py-2 text-end font-medium">الكمية</th>
-                    <th className="py-2 text-end font-medium">الإيراد</th>
+                    <th className="pb-3 text-start font-medium">الصنف</th>
+                    <th className="px-3 pb-3 text-end font-medium">الكمية</th>
+                    <th className="pb-3 text-end font-medium">الإيراد</th>
                   </tr>
                 </thead>
                 <tbody>
                   {kpis.top_products.map((product) => (
-                    <tr key={product.name} className="border-t border-border">
-                      <td className="py-2">{product.name}</td>
-                      <td className="py-2 text-end tabular-nums">{product.qty}</td>
-                      <td className="py-2 text-end tabular-nums">
+                    <tr key={product.name} className="border-t border-zinc-100">
+                      <td className="py-3">{product.name}</td>
+                      <td className="px-3 py-3 text-end text-zinc-500 tabular-nums font-medium">
+                        {product.qty}
+                      </td>
+                      <td className="py-3 text-end tabular-nums font-medium">
                         {formatCurrency(product.revenue_minor, currency, locale)}
                       </td>
                     </tr>
@@ -159,54 +188,49 @@ export function DashboardWorkspace({
               </table>
             </div>
           )}
-        </article>
+        </Panel>
 
-        <article className="app-card">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">أحدث الفواتير</h2>
-            <Link href="/sales" prefetch={true} className="text-sm text-muted">
-              عرض الكل
-            </Link>
-          </div>
+        <Panel title="أحدث الفواتير" href="/sales">
           {kpis.recent_orders.length === 0 ? (
-            <p className="text-sm text-muted">لا توجد فواتير بعد.</p>
+            <EmptyNote>لا توجد فواتير بعد.</EmptyNote>
           ) : (
-            <ul className="space-y-3">
+            <ul className="-my-3 divide-y divide-zinc-100">
               {kpis.recent_orders.map((order) => (
-                <li key={order.invoice_number} className="flex items-start justify-between gap-3">
+                <li key={order.invoice_number} className="flex items-start justify-between gap-3 py-3">
                   <div className="min-w-0">
                     <p className="truncate font-medium">{order.customer_name}</p>
-                    <p className="text-sm text-muted" dir="ltr">
-                      {order.invoice_number}
+                    <p className="text-zinc-500">
+                      <bdi dir="ltr" className="tabular-nums font-medium">
+                        {order.invoice_number}
+                      </bdi>
                     </p>
                   </div>
-                  <div className="text-end">
-                    <p className="tabular-nums">
+                  <div className="shrink-0 text-end">
+                    <p className="tabular-nums font-medium">
                       {formatCurrency(order.total_minor, currency, locale)}
                     </p>
-                    <p className="text-sm text-muted">{order.status_label}</p>
+                    <p className="text-zinc-500">{order.status_label}</p>
                   </div>
                 </li>
               ))}
             </ul>
           )}
-        </article>
+        </Panel>
 
-        <article className="app-card">
-          <h2 className="text-lg font-semibold">العملاء حسب العنوان</h2>
+        <Panel title="العملاء حسب العنوان" href="/customers">
           {kpis.customer_locations.length === 0 ? (
-            <p className="mt-4 text-sm text-muted">لا يوجد عملاء بعد.</p>
+            <EmptyNote>لا يوجد عملاء بعد.</EmptyNote>
           ) : (
-            <ul className="mt-4 space-y-3">
+            <ul className="-my-3 divide-y divide-zinc-100">
               {kpis.customer_locations.map((location) => (
-                <li key={location.name} className="flex items-center justify-between gap-3 text-sm">
+                <li key={location.name} className="flex items-center justify-between gap-3 py-3">
                   <span className="truncate">{location.name}</span>
-                  <span className="tabular-nums text-muted">{location.count}</span>
+                  <span className="text-zinc-500 tabular-nums font-medium">{location.count}</span>
                 </li>
               ))}
             </ul>
           )}
-        </article>
+        </Panel>
       </section>
     </div>
   );

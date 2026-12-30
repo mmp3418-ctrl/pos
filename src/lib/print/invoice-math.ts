@@ -1,4 +1,4 @@
-import { taxMinor } from "@/lib/math";
+import { includedTaxMinor } from "@/lib/pricing";
 import type { CartItem, CompletedReceipt } from "@/lib/pos/types";
 import { qtyToMilli } from "@/lib/qty";
 import { refundLineTotalMinor } from "@/lib/sales/refund-math";
@@ -58,8 +58,9 @@ export function buildInvoiceLines(receipt: CompletedReceipt): InvoiceLineView[] 
   }));
 }
 
+/** Prices include tax, so this is the share of the total that is tax. */
 export function invoiceTaxMinor(receipt: CompletedReceipt, taxRate: number): number {
-  return taxMinor(receipt.total_minor, taxRate);
+  return includedTaxMinor(receipt.total_minor, taxRate);
 }
 
 export function assertInvoiceParity(receipt: CompletedReceipt): {

@@ -220,7 +220,7 @@ export async function completePurchase(
   if (error) {
     if (error.code === "PGRST202" || error.message.includes("complete_purchase")) {
       return {
-        error: "دالة إتمام الشراء غير موجودة. نفّذ ترحيل 009_ops_sync ثم أعد المحاولة.",
+        error: "إتمام الشراء غير متاح حاليًا. يلزم تحديث قاعدة البيانات (009).",
       };
     }
 
@@ -258,7 +258,7 @@ export async function recordSupplierPayment(
     if (error.code === "PGRST202" || error.message.includes("record_supplier_payment")) {
       return {
         error:
-          "دالة سداد المورد غير موجودة. نفّذ ترحيل 009_ops_sync ثم أعد المحاولة.",
+          "سداد المورد غير متاح حاليًا. يلزم تحديث قاعدة البيانات (009).",
       };
     }
 

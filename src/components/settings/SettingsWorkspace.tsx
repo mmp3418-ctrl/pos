@@ -1,52 +1,133 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Check,
+  DatabaseBackup,
+  ImageIcon,
+  Printer,
+  ReceiptText,
+  SlidersHorizontal,
+  Store,
+  Upload,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 
+import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
+import {
+  SettingsFeedback,
+  SettingsField,
+  SettingsSection,
+  SettingsToggle,
+} from "@/components/settings/SettingsSection";
 import { SyncStatusBar } from "@/components/offline/SyncStatusBar";
+import { BackupPanel } from "@/components/settings/BackupPanel";
 import { EnvironmentSelfCheck } from "@/components/settings/EnvironmentSelfCheck";
 import { HardwareSettingsTab } from "@/components/settings/HardwareSettingsTab";
+import { InvoicePreviewPanel } from "@/components/settings/InvoicePreviewPanel";
+import { ModulesSettingsPanel } from "@/components/settings/ModulesSettingsPanel";
+import { OperationsSettingsPanel } from "@/components/settings/OperationsSettingsPanel";
+import { SystemResetPanel } from "@/components/settings/SystemResetPanel";
+import { ThemeSwitcher } from "@/components/settings/ThemeSwitcher";
 import { UsersSettingsPanel } from "@/components/settings/UsersSettingsPanel";
 import {
   loadStoreSettings,
+  saveStoreOptions,
+  writeSettingsColumns,
   updateStoreSettings,
+  withSettingsDefaults,
   type DiscountMode,
   type LiveStoreSettings,
 } from "@/lib/data/settings";
-import { loadProductsModule } from "@/lib/data/inventory";
-import { catalogToCsv } from "@/lib/products/csv";
-import { getCurrencyScale, minorToDecimalString } from "@/lib/money";
-import { milliToQtyString } from "@/lib/qty";
 import {
-  loadSessionLockMinutes,
-  saveSessionLockMinutes,
-} from "@/lib/settings/session-lock";
-import { validateLogoFile } from "@/lib/uploads/logo";
+  MAX_ACTIVITY_LENGTH,
+  MAX_RECEIPT_COPIES,
+  loadLocalOverrides,
+  saveLocalOverrides,
+  type LocalIdentity,
+} from "@/lib/settings/options";
+import { afterSuccessfulMutation } from "@/lib/data/mutate";
+import { uploadStoreLogo } from "@/lib/uploads/upload-logo";
 import { createClient } from "@/lib/supabase/client";
+import { writeModuleCache } from "@/lib/cache/session-cache";
+import {
+  resolveSettingsTab,
+  settingsTabHref,
+  type SettingsTab,
+} from "@/lib/settings/tabs";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
 
-type SettingsTab = "entity" | "invoices" | "hardware" | "users";
+const TABS: Array<{ id: SettingsTab; label: string; icon: LucideIcon }> = [
+  { id: "entity", label: "المنشأة", icon: Store },
+  { id: "invoices", label: "إعدادات الفواتير", icon: ReceiptText },
+  { id: "operations", label: "التشغيل", icon: SlidersHorizontal },
+  { id: "hardware", label: "الأجهزة والطابعات", icon: Printer },
+  { id: "users", label: "المستخدمون والصلاحيات", icon: Users },
+  { id: "system", label: "النظام", icon: DatabaseBackup },
+];
 
-export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
+type TextKey =
+  | "business_activity"
+  | "phone"
+  | "address"
+  | "receipt_header"
+  | "receipt_footer"
+  | "invoice_header"
+  | "invoice_footer";
+
+type ToggleKey =
+  | "show_discount_on_invoice"
+  | "show_tax_on_invoice"
+  | "show_sku_on_receipt"
+  | "auto_print_receipt";
+
+const INVOICE_TEXT_FIELDS: Array<[TextKey, string]> = [
+  ["receipt_header", "ترويسة الإيصال"],
+  ["receipt_footer", "تذييل الإيصال"],
+  ["invoice_header", "ترويسة فاتورة A4"],
+  ["invoice_footer", "تذييل فاتورة A4"],
+];
+
+const INVOICE_TOGGLES: Array<[ToggleKey, string]> = [
+  ["show_discount_on_invoice", "إظهار سطر الخصم"],
+  ["show_tax_on_invoice", "إظهار سطر الضريبة"],
+  ["show_sku_on_receipt", "إظهار رمز الصنف أو الباركود"],
+  ["auto_print_receipt", "طباعة الإيصال تلقائيًا بعد البيع"],
+];
+
+const COPY_CHOICES = Array.from({ length: MAX_RECEIPT_COPIES }, (_, index) => index + 1);
+
+function syncLocalIdentity(patch: LocalIdentity) {
+  const { identity } = loadLocalOverrides();
+  if (identity) {
+    saveLocalOverrides({ identity: { ...identity, ...patch } });
+  }
+}
+
+export function SettingsWorkspace({
+  initial,
+  initialTab,
+}: {
+  initial: LiveStoreSettings;
+  initialTab?: string;
+}) {
+  const router = useRouter();
   const { profile } = useAppSync();
-  const [tab, setTab] = useState<SettingsTab>("entity");
-  const [form, setForm] = useState(initial);
+  const [tab, setTab] = useState<SettingsTab>(() => resolveSettingsTab(initialTab));
+  const [form, setForm] = useState(() => withSettingsDefaults(initial));
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [logoPending, setLogoPending] = useState(false);
-  const [backupPending, setBackupPending] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       const next = await loadStoreSettings(createClient());
-      setForm({
-        ...next,
-        session_lock_minutes:
-          next.session_lock_minutes > 0
-            ? next.session_lock_minutes
-            : loadSessionLockMinutes(),
-      });
+      writeModuleCache("settings", next);
+      setForm(next);
       setError(null);
     } catch {
       setError("تعذر تحديث إعدادات المتجر.");
@@ -54,8 +135,8 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
   }, []);
 
   useEffect(() => {
-    saveSessionLockMinutes(form.session_lock_minutes);
-  }, [form.session_lock_minutes]);
+    setTab(resolveSettingsTab(initialTab));
+  }, [initialTab]);
 
   useDomainSync(["settings"], refresh);
 
@@ -69,22 +150,31 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
     setError(null);
     setSuccess(null);
 
-    const result = await updateStoreSettings(createClient(), {
-      store_name: form.store_name,
-      logo_url: form.logo_url,
+    const db = createClient();
+    const identity = {
+      store_name: form.store_name.trim(),
       phone: form.phone,
       address: form.address,
       currency_code: form.currency_code.toUpperCase(),
+    };
+    const result = await updateStoreSettings(db, {
+      ...identity,
+      logo_url: form.logo_url,
       low_stock_threshold: form.low_stock_threshold,
       barcode_prefix: form.barcode_prefix.toUpperCase(),
-      session_lock_minutes: form.session_lock_minutes,
     });
 
-    saveSessionLockMinutes(form.session_lock_minutes);
-
-    setPending(false);
     if (result.error) {
+      setPending(false);
       setError(result.error);
+      return;
+    }
+
+    syncLocalIdentity(identity);
+    const options = await saveStoreOptions(db, { business_activity: form.business_activity });
+    setPending(false);
+    if (options.error) {
+      setError(options.error);
       return;
     }
 
@@ -102,7 +192,8 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
     setError(null);
     setSuccess(null);
 
-    const result = await updateStoreSettings(createClient(), {
+    const db = createClient();
+    const result = await updateStoreSettings(db, {
       receipt_header: form.receipt_header,
       receipt_footer: form.receipt_footer,
       invoice_header: form.invoice_header,
@@ -112,12 +203,17 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
       default_discount_type: form.default_discount_type,
       auto_print_receipt: form.auto_print_receipt,
       invoice_prefix: form.invoice_prefix.toUpperCase(),
-      tax_rate: form.tax_rate,
+    });
+    const options = await saveStoreOptions(db, {
+      receipt_copies: form.receipt_copies,
+      show_sku_on_receipt: form.show_sku_on_receipt,
+      show_tax_on_invoice: form.show_tax_on_invoice,
     });
 
     setPending(false);
-    if (result.error) {
-      setError(result.error);
+    const failure = result.error ?? options.error;
+    if (failure) {
+      setError(failure);
       return;
     }
 
@@ -130,110 +226,71 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
       return;
     }
 
-    const check = await validateLogoFile(file);
-    if (!check.ok) {
-      setError(check.error);
-      return;
-    }
-
     setLogoPending(true);
     setError(null);
     setSuccess(null);
 
-    const supabase = createClient();
-    const path = `logo/${Date.now()}.${check.extension}`;
-    const uploaded = await supabase.storage.from("store-assets").upload(path, file, {
-      cacheControl: "3600",
-      upsert: true,
-      contentType: check.mime,
-    });
-
-    if (uploaded.error) {
-      setLogoPending(false);
-      setError("تعذر رفع الشعار. تحقق من صلاحيات التخزين ثم أعد المحاولة.");
-      return;
-    }
-
-    const publicUrl = supabase.storage.from("store-assets").getPublicUrl(path).data.publicUrl;
-    const saved = await updateStoreSettings(supabase, { logo_url: publicUrl });
-    setLogoPending(false);
-
-    if (saved.error) {
-      setError(saved.error);
-      return;
-    }
-
-    setForm((current) => ({ ...current, logo_url: publicUrl }));
-    setSuccess("تم تحديث الشعار.");
-    await refresh();
-  }
-
-  function downloadFile(filename: string, content: string, type: string) {
-    const blob = new Blob([content], { type });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  async function exportBackup() {
-    if (backupPending) {
-      return;
-    }
-
-    setBackupPending(true);
-    setError(null);
-    setSuccess(null);
-
     try {
-      const catalog = await loadProductsModule(createClient(), profile.role);
-      const scale = getCurrencyScale(form.currency_code, form.locale);
-      const products = catalog.products.map((product) => ({
-        name: product.name,
-        price: minorToDecimalString(product.sale_price_minor, scale),
-        wholesale_price: minorToDecimalString(product.wholesale_price_minor, scale),
-        barcode: product.barcode ?? "",
-        stock_qty: milliToQtyString(product.stock_qty_milli),
-      }));
-      downloadFile(
-        "manzuma-backup.json",
-        JSON.stringify(
-          {
-            exported_at: new Date().toISOString(),
-            settings: form,
-            products,
-          },
-          null,
-          2,
-        ),
-        "application/json",
-      );
-      downloadFile("manzuma-products.csv", catalogToCsv(products), "text/csv;charset=utf-8");
-      setSuccess("تم تنزيل النسخة الاحتياطية.");
-    } catch {
-      setError("تعذر إنشاء النسخة الاحتياطية.");
+      const supabase = createClient();
+      const uploaded = await uploadStoreLogo(supabase, file);
+      if (!uploaded.ok) {
+        setError(uploaded.error);
+        return;
+      }
+
+      const written = await writeSettingsColumns(supabase, { logo_url: uploaded.url });
+      if (!written.includes("logo_url")) {
+        setError("رُفع الشعار لكن تعذر حفظ رابطه في إعدادات المتجر.");
+        return;
+      }
+
+      syncLocalIdentity({ logo_url: uploaded.url });
+      setForm((current) => ({ ...current, logo_url: uploaded.url }));
+      setSuccess("تم تحديث الشعار.");
+      await afterSuccessfulMutation("update_settings");
+    } catch (cause) {
+      console.warn("logo change failed", cause);
+      setError("تعذر رفع الشعار. تحقق من الشبكة ثم أعد المحاولة.");
     } finally {
-      setBackupPending(false);
+      setLogoPending(false);
     }
   }
 
-  const tabs: Array<{ id: SettingsTab; label: string }> = [
-    { id: "entity", label: "إعدادات المنشأة" },
-    { id: "invoices", label: "إعدادات الفواتير" },
-    { id: "hardware", label: "إعدادات الأجهزة والطابعات" },
-    { id: "users", label: "المستخدمون والصلاحيات" },
-  ];
+  function textField(key: TextKey, label: string, className?: string) {
+    return (
+      <SettingsField key={key} label={label} className={className}>
+        <input
+          value={form[key] ?? ""}
+          maxLength={key === "business_activity" ? MAX_ACTIVITY_LENGTH : undefined}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, [key]: event.target.value }))
+          }
+          className="app-field"
+        />
+      </SettingsField>
+    );
+  }
+
+  const saveBar = (
+    <div className="flex flex-wrap items-center gap-4">
+      <button type="submit" disabled={pending} className="btn-primary active:scale-[0.98]">
+        <Icon icon={Check} />
+        {pending ? "جارٍ الحفظ..." : "حفظ التغييرات"}
+      </button>
+      <SettingsFeedback error={error} success={success} />
+    </div>
+  );
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="الإعدادات" />
-      <SyncStatusBar />
-      <EnvironmentSelfCheck />
+    <div className="settings-workspace mx-auto max-w-5xl space-y-6">
+      <PageHeader title="الإعدادات" action={<SyncStatusBar />} />
 
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="أقسام الإعدادات">
-        {tabs.map((item) => (
+      <div
+        className="flex gap-6 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--border)] [scrollbar-width:none]"
+        role="tablist"
+        aria-label="أقسام الإعدادات"
+      >
+        {TABS.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -243,110 +300,25 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
               setTab(item.id);
               setError(null);
               setSuccess(null);
+              router.replace(settingsTabHref(item.id));
             }}
-            className={`min-h-11 rounded-md border px-3 text-sm font-medium ${
+            className={`inline-flex min-h-12 shrink-0 items-center gap-2.5 border-b-2 text-sm font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-900/15 ${
               tab === item.id
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-surface text-foreground"
+                ? "border-primary text-zinc-900"
+                : "border-transparent text-zinc-500 hover:text-zinc-900"
             }`}
           >
+            <Icon icon={item.icon} />
             {item.label}
           </button>
         ))}
       </div>
 
       {tab === "entity" ? (
-        <form className="space-y-4" onSubmit={saveEntity} noValidate>
-          <section className="grid gap-3 app-card md:grid-cols-2">
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">اسم المنشأة</span>
-              <input
-                value={form.store_name}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, store_name: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">الهاتف</span>
-              <input
-                value={form.phone ?? ""}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, phone: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm md:col-span-2">
-              <span className="font-medium">العنوان</span>
-              <input
-                value={form.address ?? ""}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, address: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">العملة</span>
-              <input
-                dir="ltr"
-                value={form.currency_code}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, currency_code: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">حد المخزون المنخفض</span>
-              <input
-                dir="ltr"
-                inputMode="decimal"
-                value={String(form.low_stock_threshold)}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    low_stock_threshold: Number.parseFloat(event.target.value),
-                  }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">قفل الشاشة بعد الخمول</span>
-              <select
-                value={String(form.session_lock_minutes)}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    session_lock_minutes: Number.parseInt(event.target.value, 10) || 0,
-                  }))
-                }
-                className="app-field"
-              >
-                <option value="0">بدون قفل</option>
-                <option value="5">5 دقائق</option>
-                <option value="10">10 دقائق</option>
-                <option value="15">15 دقيقة</option>
-                <option value="30">30 دقيقة</option>
-              </select>
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">بادئة الباركود</span>
-              <input
-                dir="ltr"
-                value={form.barcode_prefix}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, barcode_prefix: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <div className="space-y-2 text-sm">
-              <span className="font-medium">الشعار</span>
-              <div className="flex flex-wrap items-center gap-3">
+        <>
+          <form className="space-y-6" onSubmit={saveEntity} noValidate>
+            <SettingsSection title="بيانات المنشأة" description="تظهر في الفواتير والإيصالات الجديدة.">
+              <div className="mb-6 flex flex-wrap items-center gap-4">
                 {form.logo_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
@@ -354,200 +326,186 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
                     alt={form.store_name}
                     width={64}
                     height={64}
-                    className="size-16 rounded-md border border-border object-contain"
+                    className="print-paper size-16 rounded-xl border border-zinc-200/80 bg-white object-contain"
                   />
                 ) : (
-                  <div className="flex size-16 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted">
-                    بلا شعار
+                  <div
+                    role="img"
+                    aria-label="بلا شعار"
+                    className="flex size-16 items-center justify-center rounded-xl bg-zinc-100 text-zinc-500"
+                  >
+                    <Icon icon={ImageIcon} />
                   </div>
                 )}
-                <label className="inline-flex min-h-11 cursor-pointer items-center rounded-md border border-border px-3 text-sm font-medium">
-                  {logoPending ? "جارٍ الرفع..." : "رفع أو استبدال الشعار"}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="sr-only"
-                    disabled={logoPending}
-                    onChange={(event) => {
-                      void handleLogoChange(event.target.files?.[0]);
-                      event.target.value = "";
-                    }}
-                  />
-                </label>
+                <div className="space-y-2">
+                  <label className="btn-secondary cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-zinc-900/15">
+                    <Icon icon={Upload} />
+                    {logoPending ? "جارٍ الرفع..." : form.logo_url ? "تغيير الشعار" : "رفع الشعار"}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="sr-only"
+                      disabled={logoPending}
+                      onChange={(event) => {
+                        void handleLogoChange(event.target.files?.[0]);
+                        event.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <p className="text-zinc-500">صورة JPG أو PNG أو WebP</p>
+                </div>
               </div>
-            </div>
-          </section>
-          {error ? (
-            <p role="alert" className="text-sm font-medium text-foreground">
-              {error}
-            </p>
-          ) : null}
-          {success ? <p className="text-sm font-medium text-foreground">{success}</p> : null}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="submit"
-              disabled={pending}
-              className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-            >
-              {pending ? "جارٍ الحفظ..." : "حفظ إعدادات المنشأة"}
-            </button>
-            <button
-              type="button"
-              disabled={backupPending}
-              onClick={() => {
-                void exportBackup();
-              }}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-border px-4 text-sm font-semibold disabled:opacity-60"
-            >
-              {backupPending ? "جارٍ التصدير..." : "نسخة احتياطية"}
-            </button>
-          </div>
-        </form>
+              <div className="grid gap-5 md:grid-cols-2">
+                <SettingsField label="اسم المنشأة">
+                  <input
+                    value={form.store_name}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, store_name: event.target.value }))
+                    }
+                    className="app-field"
+                  />
+                </SettingsField>
+                {textField("business_activity", "نشاط المحل")}
+                {textField("phone", "الهاتف")}
+                {textField("address", "العنوان")}
+              </div>
+            </SettingsSection>
+
+            <SettingsSection title="العملة والمخزون">
+              <div className="grid gap-5 md:grid-cols-3">
+                <SettingsField label="العملة">
+                  <input
+                    dir="ltr"
+                    value={form.currency_code}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, currency_code: event.target.value }))
+                    }
+                    className="app-field tabular-nums font-medium"
+                  />
+                </SettingsField>
+                <SettingsField label="حد المخزون المنخفض">
+                  <input
+                    dir="ltr"
+                    inputMode="decimal"
+                    value={String(form.low_stock_threshold)}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        low_stock_threshold: Number.parseFloat(event.target.value),
+                      }))
+                    }
+                    className="app-field tabular-nums font-medium"
+                  />
+                </SettingsField>
+                <SettingsField label="بادئة الباركود">
+                  <input
+                    dir="ltr"
+                    value={form.barcode_prefix}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, barcode_prefix: event.target.value }))
+                    }
+                    className="app-field tabular-nums font-medium"
+                  />
+                </SettingsField>
+              </div>
+            </SettingsSection>
+            {saveBar}
+          </form>
+
+          <ThemeSwitcher />
+          <ModulesSettingsPanel />
+        </>
       ) : null}
 
       {tab === "invoices" ? (
-        <form className="space-y-4" onSubmit={saveInvoices} noValidate>
-          <section className="grid gap-3 app-card md:grid-cols-2">
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">ترويسة إيصال 80مم</span>
-              <input
-                value={form.receipt_header ?? ""}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, receipt_header: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">تذييل إيصال 80مم</span>
-              <input
-                value={form.receipt_footer ?? ""}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, receipt_footer: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">ترويسة فاتورة A4</span>
-              <input
-                value={form.invoice_header ?? ""}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, invoice_header: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">تذييل فاتورة A4</span>
-              <input
-                value={form.invoice_footer ?? ""}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, invoice_footer: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">الخصم الافتراضي</span>
-              <select
-                value={form.default_discount_type}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    default_discount_type: event.target.value as DiscountMode,
-                  }))
-                }
-                className="app-field"
-              >
-                <option value="amount">مبلغ ثابت</option>
-                <option value="percent">نسبة مئوية</option>
-              </select>
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">بادئة رقم الفاتورة</span>
-              <input
-                dir="ltr"
-                value={form.invoice_prefix}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, invoice_prefix: event.target.value }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="space-y-2 text-sm">
-              <span className="font-medium">نسبة الضريبة (0 إلى 1)</span>
-              <input
-                dir="ltr"
-                inputMode="decimal"
-                value={String(form.tax_rate)}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    tax_rate: Number.parseFloat(event.target.value),
-                  }))
-                }
-                className="app-field"
-              />
-            </label>
-            <label className="flex min-h-11 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.show_discount_on_invoice}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    show_discount_on_invoice: event.target.checked,
-                  }))
-                }
-              />
-              إظهار سطر الخصم
-            </label>
-            <label className="flex min-h-11 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.show_tax_on_invoice}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    show_tax_on_invoice: event.target.checked,
-                  }))
-                }
-              />
-              إظهار سطر الضريبة
-            </label>
-            <label className="flex min-h-11 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.auto_print_receipt}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    auto_print_receipt: event.target.checked,
-                  }))
-                }
-              />
-              طباعة الإيصال تلقائيًا بعد البيع
-            </label>
-          </section>
-          {error ? (
-            <p role="alert" className="text-sm font-medium text-foreground">
-              {error}
-            </p>
-          ) : null}
-          {success ? <p className="text-sm font-medium text-foreground">{success}</p> : null}
-          <button
-            type="submit"
-            disabled={pending}
-            className="inline-flex min-h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-          >
-            {pending ? "جارٍ الحفظ..." : "حفظ إعدادات الفواتير"}
-          </button>
-        </form>
+        <>
+          <form className="settings-invoices-form space-y-6" onSubmit={saveInvoices} noValidate>
+            <SettingsSection title="نصوص الفاتورة">
+              <div className="grid gap-5 md:grid-cols-2">
+                {INVOICE_TEXT_FIELDS.map(([key, label]) => textField(key, label))}
+              </div>
+            </SettingsSection>
+            <SettingsSection title="الترقيم والطباعة">
+              <div className="grid items-start gap-5 md:grid-cols-3">
+                <SettingsField label="بادئة رقم الفاتورة">
+                  <input
+                    dir="ltr"
+                    value={form.invoice_prefix}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, invoice_prefix: event.target.value }))
+                    }
+                    className="app-field tabular-nums font-medium"
+                  />
+                </SettingsField>
+                <SettingsField label="الخصم الافتراضي">
+                  <select
+                    value={form.default_discount_type}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        default_discount_type: event.target.value as DiscountMode,
+                      }))
+                    }
+                    className="app-field"
+                  >
+                    <option value="amount">مبلغ ثابت</option>
+                    <option value="percent">نسبة مئوية</option>
+                  </select>
+                </SettingsField>
+                <SettingsField label="عدد نسخ الإيصال">
+                  <select
+                    value={String(form.receipt_copies)}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, receipt_copies: Number(event.target.value) }))
+                    }
+                    className="app-field tabular-nums"
+                  >
+                    {COPY_CHOICES.map((count) => (
+                      <option key={count} value={count}>
+                        {count}
+                      </option>
+                    ))}
+                  </select>
+                </SettingsField>
+              </div>
+              <div className="mt-5 divide-y divide-zinc-100 border-t border-zinc-200/80 pt-2">
+                {INVOICE_TOGGLES.map(([key, label]) => (
+                  <SettingsToggle
+                    key={key}
+                    label={label}
+                    checked={form[key]}
+                    onChange={(checked) => setForm((current) => ({ ...current, [key]: checked }))}
+                  />
+                ))}
+              </div>
+              {form.show_tax_on_invoice && !form.tax_enabled ? (
+                <p className="mt-2 text-muted">يظهر سطر الضريبة بعد تفعيل الضريبة من قسم التشغيل.</p>
+              ) : null}
+            </SettingsSection>
+            {saveBar}
+          </form>
+          <InvoicePreviewPanel settings={form} />
+        </>
       ) : null}
 
+      {tab === "operations" ? <OperationsSettingsPanel /> : null}
       {tab === "hardware" ? <HardwareSettingsTab /> : null}
-      {tab === "users" ? <UsersSettingsPanel actorId={profile.id} /> : null}
+      {tab === "users" ? (
+        profile.role === "admin" ? (
+          <UsersSettingsPanel actorId={profile.id} />
+        ) : (
+          <SettingsSection title="المستخدمون والصلاحيات">
+            <p className="text-muted">إدارة المستخدمين متاحة لحساب المدير فقط.</p>
+          </SettingsSection>
+        )
+      ) : null}
+      {tab === "system" ? (
+        <>
+          <BackupPanel />
+          <EnvironmentSelfCheck />
+          <SystemResetPanel />
+        </>
+      ) : null}
     </div>
   );
 }

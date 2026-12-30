@@ -1,17 +1,13 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { getHomePathForRole } from "@/lib/auth/login-identifier";
-import { parseShellCookie, SHELL_COOKIE } from "@/lib/cache/session-cache";
+import { POS_SESSION_COOKIE, decodePosSession, homePathFor, type PosUser } from "@/lib/auth/pos-user";
+import { listPosUsers } from "@/lib/data/pos-users";
 import { loadStoreSettings } from "@/lib/data/settings";
-import { loadOpenShift } from "@/lib/pos/shifts";
 import { createClient } from "@/lib/supabase/server";
-import type { Profile, Shift, StoreSettings, UserRole } from "@/types/database";
+import type { Shift, StoreSettings, UserRole } from "@/types/database";
 
-export type SessionProfile = Pick<
-  Profile,
-  "id" | "full_name" | "role" | "is_active"
->;
+export type SessionProfile = Pick<PosUser, "id" | "full_name" | "role" | "is_active">;
 
 export type StoreBranding = Pick<
   StoreSettings,
@@ -24,121 +20,32 @@ export type DashboardSession = {
   activeShift: Pick<Shift, "id" | "opened_at" | "status"> | null;
 };
 
-const DEFAULT_STORE: StoreBranding = {
-  store_name: "متجر المنظومة",
-  logo_url: null,
-  currency_code: "LYD",
-};
-
-export async function getAuthenticatedProfile(): Promise<SessionProfile | null> {
-  const supabase = await createClient();
-  const { data: claimsData } = await supabase.auth.getClaims();
-  const userId = claimsData?.claims?.sub;
-
-  if (!userId || typeof userId !== "string") {
-    return null;
-  }
-
-  const { data: profile, error } = await supabase
-    .from("profiles")
-    .select("id, full_name, role, is_active")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (error || !profile) {
-    return null;
-  }
-
-  return profile;
-}
-
-async function readCachedSessionProfile(): Promise<SessionProfile | null> {
+/** Confirms the session against the database, falling back to it when unreachable. */
+export async function getAuthenticatedProfile(): Promise<PosUser | null> {
   const cookieStore = await cookies();
-  const parsed = parseShellCookie(cookieStore.get(SHELL_COOKIE)?.value);
-  if (!parsed || typeof parsed !== "object") {
+  const session = decodePosSession(cookieStore.get(POS_SESSION_COOKIE)?.value);
+  if (!session) {
     return null;
   }
 
-  const shell = parsed as {
-    profile?: {
-      id?: string;
-      full_name?: string | null;
-      role?: UserRole;
-      is_active?: boolean;
-    };
-  };
-
-  if (!shell.profile?.id || !shell.profile.role) {
-    return null;
+  const result = await listPosUsers(await createClient());
+  if (!result.ok) {
+    return session.user;
   }
-
-  return {
-    id: shell.profile.id,
-    full_name: shell.profile.full_name ?? null,
-    role: shell.profile.role,
-    is_active: shell.profile.is_active !== false,
-  };
+  return result.users.find((user) => user.id === session.user.id) ?? null;
 }
 
-export async function requireAuthenticatedProfile(): Promise<SessionProfile> {
-  let profile: SessionProfile | null = null;
+export async function requireRole(allowed: UserRole[]): Promise<PosUser> {
+  const profile = await getAuthenticatedProfile();
 
-  try {
-    profile = await getAuthenticatedProfile();
-  } catch {
-    profile = null;
-  }
-
-  if (!profile) {
-    profile = await readCachedSessionProfile();
-  }
-
-  if (!profile) {
+  if (!profile?.is_active) {
     redirect("/login");
   }
-
-  if (!profile.is_active) {
-    const supabase = await createClient();
-    await supabase.auth.signOut();
-    redirect("/login");
-  }
-
-  return profile;
-}
-
-export async function requireRole(allowed: UserRole[]): Promise<SessionProfile> {
-  const profile = await requireAuthenticatedProfile();
 
   if (!allowed.includes(profile.role)) {
-    redirect(getHomePathForRole(profile.role));
+    const settings = await loadStoreSettings(await createClient());
+    redirect(homePathFor(profile, settings.enabled_routes));
   }
 
   return profile;
-}
-
-async function getStoreBranding(): Promise<StoreBranding> {
-  const settings = await loadStoreSettings(await createClient());
-  return {
-    store_name: settings.store_name || DEFAULT_STORE.store_name,
-    logo_url: settings.logo_url,
-    currency_code: settings.currency_code || DEFAULT_STORE.currency_code,
-  };
-}
-
-async function getActiveShift(
-  userId: string,
-): Promise<DashboardSession["activeShift"]> {
-  const supabase = await createClient();
-  const { shift } = await loadOpenShift(supabase, userId);
-  return shift;
-}
-
-export async function getDashboardSession(): Promise<DashboardSession> {
-  const profile = await requireAuthenticatedProfile();
-  const [store, activeShift] = await Promise.all([
-    getStoreBranding(),
-    getActiveShift(profile.id),
-  ]);
-
-  return { profile, store, activeShift };
 }

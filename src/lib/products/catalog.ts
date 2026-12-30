@@ -68,7 +68,7 @@ export async function loadProductsModule(
   let productsQuery = supabase
     .from("products")
     .select(
-      "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, stock_qty, min_stock_alert, is_active",
+      "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, allow_backorder, stock_qty, min_stock_alert, is_active",
     )
     .order("name")
     .limit(1000);
@@ -86,13 +86,32 @@ export async function loadProductsModule(
     cost_price: number | string;
     sale_price: number | string;
     wholesale_price?: number | string | null;
+    allow_backorder?: boolean | null;
     stock_qty: number | string;
     min_stock_alert: number | string;
     is_active: boolean;
   }> = productsResult.data ?? [];
   let productsError = productsResult.error;
 
-  if (isMissingColumn(productsResult.error?.message, "wholesale_price")) {
+  if (isMissingColumn(productsResult.error?.message, "allow_backorder")) {
+    let withoutBackorder = supabase
+      .from("products")
+      .select(
+        "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, stock_qty, min_stock_alert, is_active",
+      )
+      .order("name")
+      .limit(1000);
+
+    if (!isAdmin) {
+      withoutBackorder = withoutBackorder.eq("is_active", true);
+    }
+
+    const withoutBackorderResult = await withoutBackorder;
+    productRows = withoutBackorderResult.data ?? [];
+    productsError = withoutBackorderResult.error;
+  }
+
+  if (isMissingColumn(productsError?.message, "wholesale_price")) {
     let fallbackQuery = supabase
       .from("products")
       .select(
@@ -146,6 +165,7 @@ export async function loadProductsModule(
       stock_qty_milli: qtyToMilli(asNumber(product.stock_qty)),
       min_stock_alert_milli: qtyToMilli(asNumber(product.min_stock_alert)),
       is_active: product.is_active,
+      allow_backorder: product.allow_backorder === true,
     })),
   };
 }

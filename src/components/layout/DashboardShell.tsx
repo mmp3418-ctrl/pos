@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
 
 import { DashboardChrome } from "@/components/layout/dashboard-chrome";
+import { signOutAndLeave } from "@/lib/auth/pos-auth";
+import { restorePosSession } from "@/lib/auth/pos-session";
+import { DEFAULT_CASHIER_PERMISSIONS } from "@/lib/auth/pos-user";
 import type { DashboardSession } from "@/lib/auth/session";
 import {
   readShellCache,
@@ -39,9 +41,9 @@ const FALLBACK_SHELL: ShellState = {
     id: "",
     full_name: null,
     username: "",
-    email: null,
     role: "cashier",
     is_active: true,
+    permissions: DEFAULT_CASHIER_PERMISSIONS,
   },
   activeShift: null,
 };
@@ -96,7 +98,6 @@ export function DashboardShell({
   children: React.ReactNode;
   initialShell?: ShellState | null;
 }) {
-  const router = useRouter();
   const cached = useSyncExternalStore(
     subscribeSessionCache,
     getCachedShell,
@@ -109,33 +110,36 @@ export function DashboardShell({
     let cancelled = false;
 
     async function hydrate() {
-      const cachedShell = asShellState(await idbGet(IDB_KEYS.shell));
-      if (!cancelled && cachedShell) {
-        if (!getCachedShell()) {
-          writeShellCache(cachedShell);
-        }
-        setLive((current) => current ?? cachedShell);
+      const stored = await restorePosSession();
+      if (cancelled) {
+        return;
+      }
+      if (!stored) {
+        await signOutAndLeave();
+        return;
       }
 
+      const cachedShell = getCachedShell() ?? asShellState(await idbGet(IDB_KEYS.shell));
+      if (cancelled) {
+        return;
+      }
+      const restored: ShellState =
+        cachedShell?.profile.id === stored.user.id
+          ? { ...cachedShell, profile: stored.user }
+          : {
+              ...FALLBACK_SHELL,
+              storeSettings: cachedShell?.storeSettings ?? FALLBACK_SHELL.storeSettings,
+              profile: stored.user,
+            };
+      writeShellCache(restored);
+      setLive((current) => current ?? restored);
+
       try {
-        const supabase = createClient();
-        const { data } = await supabase.auth.getClaims();
-        const userId = data?.claims?.sub;
-        const email =
-          typeof data?.claims?.email === "string" ? data.claims.email : null;
-
-        if (!userId || typeof userId !== "string") {
-          if (!getCachedShell() && !(await idbGet(IDB_KEYS.shell))) {
-            router.replace("/login");
-          }
-          return;
-        }
-
         if (typeof navigator !== "undefined" && navigator.onLine === false) {
           return;
         }
 
-        const nextLive = await loadLiveShellState(supabase, userId, email);
+        const nextLive = await loadLiveShellState(createClient(), stored.user.id);
         if (cancelled) {
           return;
         }
@@ -145,8 +149,7 @@ export function DashboardShell({
         }
 
         if (!nextLive.profile.is_active) {
-          await supabase.auth.signOut();
-          router.replace("/login");
+          await signOutAndLeave();
           return;
         }
 
@@ -167,7 +170,7 @@ export function DashboardShell({
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, []);
 
   const session = useMemo(() => toSession(shell), [shell]);
 

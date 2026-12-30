@@ -119,7 +119,7 @@ export async function closeShift(
   if (error) {
     if (error.code === "PGRST202" || error.message.includes("close_shift")) {
       return {
-        error: "دالة إغلاق الوردية غير موجودة. نفّذ ترحيل 009_ops_sync ثم أعد المحاولة.",
+        error: "إغلاق الوردية غير متاح حاليًا. يلزم تحديث قاعدة البيانات (009).",
       };
     }
 

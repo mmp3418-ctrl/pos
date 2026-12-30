@@ -8,5 +8,5 @@ export const DASHBOARD_ROUTES = [
   "/expenses",
   "/reports",
   "/settings",
-  "/hardware",
+  "/settings?tab=devices",
 ] as const;

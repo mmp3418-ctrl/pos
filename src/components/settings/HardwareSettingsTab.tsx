@@ -1,7 +1,20 @@
 "use client";
 
 import { useState } from "react";
+import {
+  Archive,
+  FileText,
+  Link2,
+  Play,
+  ReceiptText,
+  ScanBarcode,
+  Tag,
+  Unlink,
+  type LucideIcon,
+} from "lucide-react";
 
+import { SettingsFeedback, SettingsSection } from "@/components/settings/SettingsSection";
+import { Icon } from "@/components/ui/Icon";
 import { capabilityBadges } from "@/lib/hardware/capabilities";
 import { openCashDrawer } from "@/lib/hardware/cashDrawer";
 import {
@@ -27,6 +40,14 @@ const ROLE_LABELS: Record<HardwareRole, string> = {
   large_a4: "طابعة المستندات",
   cash_drawer: "درج النقد",
   barcode_scanner: "قارئ الباركود",
+};
+
+const ROLE_ICONS: Record<HardwareRole, LucideIcon> = {
+  thermal_80mm: ReceiptText,
+  label_printer: Tag,
+  large_a4: FileText,
+  cash_drawer: Archive,
+  barcode_scanner: ScanBarcode,
 };
 
 const TRANSPORT_LABELS: Record<HardwareTransport, string> = {
@@ -80,113 +101,149 @@ export function HardwareSettingsTab() {
       setMessage(result.message);
     } else {
       simulateBarcodeScan("1234567890123");
-      setMessage("تم محاكاة مسح باركود. افتح نقطة البيع إذا لم يظهر أثر.");
+      setMessage("تمت محاكاة مسح الباركود. جرّبه في نقطة البيع.");
     }
     setPendingRole(null);
   }
 
   return (
-    <section className="space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold text-foreground">إعدادات الأجهزة والطابعات</h2>
-        <p className="text-sm text-muted">
-          اربط الطابعات والدرج والقارئ، واحفظ النقل المفضل على هذا الجهاز. إن غاب دعم المتصفح يُستخدم المسار الاحتياطي.
-        </p>
-      </div>
-
-      <ul className="app-card space-y-2 text-sm">
-        {badges.map((badge) => (
-          <li key={badge.id} className="flex items-center justify-between gap-3">
-            <span>{badge.label}</span>
-            <span className="text-muted">{badge.available ? "متاح" : "غير متاح"}</span>
-          </li>
-        ))}
-      </ul>
-
-      <div className="grid gap-3">
-        {HARDWARE_ROLES.map((role) => (
-          <article key={role} className="app-card">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="font-semibold">{ROLE_LABELS[role]}</h3>
-                <p className="text-sm text-muted">
-                  {registry[role].device
-                    ? `${registry[role].device.name} · ${registry[role].device.id}`
-                    : "لا يوجد جهاز مربوط"}
-                </p>
-              </div>
-              <label className="space-y-1 text-sm">
-                <span className="font-medium">النقل</span>
-                <select
-                  value={registry[role].transport}
-                  onChange={(event) => {
-                    updateHardwareRole(role, {
-                      transport: event.target.value as HardwareTransport,
-                      device: registry[role].device,
-                    });
-                    refresh();
-                  }}
-                  className="app-field"
-                >
-                  {HARDWARE_TRANSPORTS.map((transport) => (
-                    <option key={transport} value={transport}>
-                      {TRANSPORT_LABELS[transport]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={pendingRole === role}
-                onClick={() => {
-                  void handlePair(role);
-                }}
-                className="min-h-11 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-              >
-                اقتران
-              </button>
-              <button
-                type="button"
-                disabled={pendingRole === role}
-                onClick={() => {
-                  void handleTest(role);
-                }}
-                className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-60"
-              >
-                اختبار
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void handleForget(role);
-                }}
-                className="min-h-11 rounded-md border border-border px-3 text-sm"
-              >
-                نسيان الجهاز
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
-
-      {message ? (
-        <p role="status" className="text-sm text-foreground">
-          {message}
-        </p>
-      ) : null}
-
-      {log.length > 0 ? (
-        <div className="app-card">
-          <h3 className="text-sm font-semibold">سجل الأجهزة</h3>
-          <ul className="mt-2 space-y-1 text-sm text-muted">
-            {log.slice(0, 6).map((entry) => (
-              <li key={`${entry.at}-${entry.message}`}>{entry.message}</li>
-            ))}
-          </ul>
+    <div className="space-y-6">
+      <SettingsSection
+        title="الأجهزة والطابعات"
+        description="تُحفظ طريقة الاتصال على هذا الجهاز، وعند تعذّرها تُستخدم طباعة المتصفح."
+        flush
+      >
+        <div className="table-scroll">
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th className="py-3 text-start">الجهاز</th>
+                <th className="py-3 text-start">طريقة الاتصال</th>
+                <th className="py-3 text-end">
+                  <span className="sr-only">إجراءات</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {HARDWARE_ROLES.map((role) => {
+                const device = registry[role].device;
+                return (
+                  <tr key={role} className="border-t border-zinc-200/80">
+                    <td className="py-3.5">
+                      <div className="flex items-center gap-3">
+                        <Icon icon={ROLE_ICONS[role]} className="text-zinc-500" />
+                        <div className="min-w-0">
+                          <p className="font-medium whitespace-nowrap">{ROLE_LABELS[role]}</p>
+                          <p className="max-w-56 truncate text-zinc-500" title={device?.id}>
+                            {device ? device.name || "جهاز مربوط" : "غير مربوط"}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3.5">
+                      <select
+                        aria-label={`طريقة اتصال ${ROLE_LABELS[role]}`}
+                        value={registry[role].transport}
+                        onChange={(event) => {
+                          updateHardwareRole(role, {
+                            transport: event.target.value as HardwareTransport,
+                            device: registry[role].device,
+                          });
+                          refresh();
+                        }}
+                        className="app-field min-h-10 w-40"
+                      >
+                        {HARDWARE_TRANSPORTS.map((transport) => (
+                          <option key={transport} value={transport}>
+                            {TRANSPORT_LABELS[transport]}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-3.5">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={pendingRole === role}
+                          onClick={() => {
+                            void handlePair(role);
+                          }}
+                          className="btn-secondary btn-row"
+                        >
+                          <Icon icon={Link2} size="sm" />
+                          ربط
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pendingRole === role}
+                          onClick={() => {
+                            void handleTest(role);
+                          }}
+                          className="btn-ghost btn-row"
+                        >
+                          <Icon icon={Play} size="sm" className="rtl:-scale-x-100" />
+                          اختبار
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleForget(role);
+                          }}
+                          aria-label={`إلغاء ربط ${ROLE_LABELS[role]}`}
+                          title="إلغاء الربط"
+                          className="btn-icon size-10 min-h-10"
+                        >
+                          <Icon icon={Unlink} size="sm" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
-      ) : null}
-    </section>
+        {message ? (
+          <div className="border-t border-zinc-200/80 px-6 py-4">
+            <SettingsFeedback success={message} />
+          </div>
+        ) : null}
+      </SettingsSection>
+
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <SettingsSection title="دعم المتصفح" flush>
+          <table className="w-full text-sm">
+            <tbody className="divide-y divide-zinc-100">
+              {badges.map((badge) => (
+                <tr key={badge.id}>
+                  <td className="py-3.5 text-zinc-500">{badge.label}</td>
+                  <td
+                    className={`py-3.5 text-end ${
+                      badge.available ? "font-medium text-zinc-900" : "text-zinc-500"
+                    }`}
+                  >
+                    {badge.available ? "متاح" : "غير متاح"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </SettingsSection>
+
+        <SettingsSection title="آخر نشاط للأجهزة">
+          {log.length > 0 ? (
+            <ul className="-my-2 divide-y divide-zinc-100 text-zinc-600">
+              {log.slice(0, 6).map((entry) => (
+                <li key={`${entry.at}-${entry.message}`} className="py-2.5">
+                  {entry.message}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-zinc-500">لا يوجد نشاط بعد.</p>
+          )}
+        </SettingsSection>
+      </div>
+    </div>
   );
 }

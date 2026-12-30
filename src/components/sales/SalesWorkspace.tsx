@@ -4,6 +4,8 @@ import { useCallback, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ThermalReceipt } from "@/components/pos/ThermalReceipt";
+import { LatestRefundPrint } from "@/components/print/RefundPrintActions";
+import { SalePrintButton } from "@/components/print/SalePrintButton";
 import { RefundModal } from "@/components/sales/RefundModal";
 import { SaleDetailsModal } from "@/components/sales/SaleDetailsModal";
 import { loadSalesModule } from "@/lib/data/sales";
@@ -93,6 +95,7 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
   const [detailsSale, setDetailsSale] = useState<SaleListRow | null>(null);
   const [refundDetails, setRefundDetails] = useState<SaleDetails | null>(null);
   const [reprintDetails, setReprintDetails] = useState<SaleDetails | null>(null);
+  const [refundedDetails, setRefundedDetails] = useState<SaleDetails | null>(null);
 
   const dateRangeInvalid = isDateRangeInvalid(fromDate, toDate);
 
@@ -337,13 +340,16 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
                       {formatCurrency(sale.total_minor, liveStore.currency_code, liveStore.locale)}
                     </td>
                     <td className="px-3 py-3">
-                      <button
-                        type="button"
-                        onClick={() => setDetailsSale(sale)}
-                        className="min-h-11 rounded-md border border-border px-3"
-                      >
-                        التفاصيل
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setDetailsSale(sale)}
+                          className="min-h-11 rounded-md border border-border px-3"
+                        >
+                          التفاصيل
+                        </button>
+                        <SalePrintButton sale={sale} store={liveStore} onReady={setReprintDetails} />
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -396,10 +402,19 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
           store={liveStore}
           onClose={() => setRefundDetails(null)}
           onRefunded={() => {
+            setRefundedDetails(refundDetails);
             void refreshSales();
           }}
         />
       </div>
+
+      {refundedDetails ? (
+        <LatestRefundPrint
+          details={refundedDetails}
+          store={liveStore}
+          onClose={() => setRefundedDetails(null)}
+        />
+      ) : null}
 
       {reprintDetails ? (
         <ThermalReceipt

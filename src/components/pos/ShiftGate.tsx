@@ -2,7 +2,9 @@
 
 import { FormEvent, useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
+import { LockOpen } from "lucide-react";
 
+import { Icon } from "@/components/ui/Icon";
 import { minorToDecimalString, parseMoneyInput } from "@/lib/money";
 import { loadOpenShift, openCashierShift } from "@/lib/data/shifts";
 import { createClient } from "@/lib/supabase/client";
@@ -98,18 +100,18 @@ export function ShiftGate({
   }
 
   return (
-    <div className="pos-shift-modal fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 pt-[max(1rem,env(safe-area-inset-top))]">
+    <div className="pos-shift-modal fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-zinc-900/40 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:items-center">
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="open-shift-title"
-        className="my-6 max-h-[min(90dvh,36rem)] w-full max-w-md overflow-y-auto app-card"
+        className="app-card app-overlay my-6 max-h-[min(90dvh,36rem)] w-full max-w-md overflow-y-auto p-6"
       >
-        <h2 id="open-shift-title" className="text-xl font-semibold text-foreground">
+        <h2 id="open-shift-title" className="text-base font-semibold text-zinc-900">
           فتح وردية جديدة
         </h2>
-        <p className="mt-2 text-sm text-muted">
-          لا يمكن إتمام البيع قبل فتح وردية. أدخل النقد الموجود في الدرج.
+        <p className="mt-1.5 text-sm text-zinc-500">
+          أدخل النقد الموجود في الدرج لبدء البيع.
         </p>
 
         <form className="mt-5 space-y-4" onSubmit={handleOpenShift} noValidate>
@@ -136,8 +138,9 @@ export function ShiftGate({
           <button
             type="submit"
             disabled={isPending}
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+            className="btn-primary w-full"
           >
+            <Icon icon={LockOpen} />
             {isPending ? "جارٍ فتح الوردية..." : "فتح الوردية"}
           </button>
         </form>

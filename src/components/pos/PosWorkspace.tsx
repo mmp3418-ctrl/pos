@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { RefreshCw, ShoppingBag } from "lucide-react";
+
+import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { BarcodeField } from "@/components/pos/BarcodeField";
 import { CartPanel } from "@/components/pos/CartPanel";
@@ -19,6 +22,8 @@ import {
   parseMoneyInput,
 } from "@/lib/money";
 import { validateCheckoutTotals } from "@/lib/math";
+import { includedTaxMinor, roundingAdjustmentMinor } from "@/lib/pricing";
+import { effectiveTaxRate } from "@/lib/settings/options";
 import { computeCartTotals, sumCartSubtotal } from "@/lib/pos/cart-math";
 import { completeSaleInstant, loadPosCatalog } from "@/lib/data/pos";
 import { drainOfflineSalesQueue } from "@/lib/offline/reconnect-sync";
@@ -201,18 +206,28 @@ export function PosWorkspace({
     [discountInput, discountMode, scale, subtotalMinor],
   );
 
+  const roundingMinor = discountResolved.ok
+    ? roundingAdjustmentMinor({
+        subtotalMinor,
+        discountMinor: discountResolved.discountMinor,
+        rule: storeSettings.rounding_rule,
+        scale,
+      })
+    : 0;
+
   const totalsResult = useMemo(() => {
     if (!discountResolved.ok) {
       return { ok: false as const, error: discountResolved.error };
     }
 
-    const totalMinor = Math.max(0, subtotalMinor - discountResolved.discountMinor);
+    const discountMinor = discountResolved.discountMinor + roundingMinor;
+    const totalMinor = Math.max(0, subtotalMinor - discountMinor);
     return computeCartTotals({
       items,
-      discountMinor: discountResolved.discountMinor,
+      discountMinor,
       tenderedMinor: totalMinor,
     });
-  }, [discountResolved, items, subtotalMinor]);
+  }, [discountResolved, items, roundingMinor, subtotalMinor]);
 
   const totals = totalsResult.ok
     ? totalsResult.totals
@@ -234,14 +249,8 @@ export function PosWorkspace({
       totals.subtotalMinor,
     ),
   );
-  const identitySnapshot = snapshotFromStore({
-    store_name: liveStore.store_name,
-    logo_url: liveStore.logo_url,
-    phone: liveStore.phone,
-    address: liveStore.address,
-    invoice_footer: storeSettings.invoice_footer,
-    receipt_footer: liveStore.receipt_footer,
-  });
+  const identitySnapshot = snapshotFromStore({ ...storeSettings, ...liveStore });
+  const taxRate = effectiveTaxRate(storeSettings);
 
   const filteredProducts = useMemo(() => {
     const query = search.trim();
@@ -748,14 +757,18 @@ export function PosWorkspace({
     }
   }
 
-  const cartPanel = (
+  const renderCart = (onClose?: () => void) => (
     <CartPanel
+      onClose={onClose}
       items={items}
       heldCarts={heldCarts}
       discountInput={discountInput}
       discountMode={discountMode}
       subtotalMinor={totals.subtotalMinor}
-      discountMinor={totals.discountMinor}
+      discountMinor={totalsResult.ok ? totals.discountMinor - roundingMinor : 0}
+      roundingMinor={totalsResult.ok ? -roundingMinor : 0}
+      taxRate={taxRate}
+      taxMinor={includedTaxMinor(totals.totalMinor, taxRate)}
       totalMinor={totals.totalMinor}
       currency={liveStore.currency_code}
       locale={liveStore.locale}
@@ -848,7 +861,7 @@ export function PosWorkspace({
   );
 
   return (
-    <div className="space-y-4 pb-24 lg:pb-4">
+    <div className="pb-20 lg:pb-0">
       <ShiftGate
         userId={userId}
         currencyScale={scale}
@@ -857,45 +870,51 @@ export function PosWorkspace({
         onReadyChange={handleShiftReady}
       />
 
-      <div className="pos-workspace space-y-4">
+      <div className="pos-workspace flex flex-col gap-5 lg:h-[calc(100dvh-7.5rem)] lg:min-h-[38rem]">
         <PageHeader
           title="نقطة البيع"
           description={shift ? undefined : shiftReady ? "افتح وردية للمتابعة." : undefined}
+          action={
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {hardwareMessage ? (
+                <p role="status" className="text-sm text-zinc-500">
+                  {hardwareMessage}
+                </p>
+              ) : null}
+              {offlineCount > 0 || offlineMessage ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <p role="status" className="text-sm text-zinc-900 tabular-nums font-medium">
+                    {offlineMessage ?? `فواتير بانتظار المزامنة: ${offlineCount}`}
+                  </p>
+                  {offlineCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void syncOfflineQueue();
+                      }}
+                      className="btn-secondary"
+                    >
+                      <Icon icon={RefreshCw} />
+                      مزامنة الآن
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          }
         />
 
-        <BarcodeField
-          value={barcode}
-          disabled={workspaceDisabled}
-          feedback={barcodeFeedback}
-          onChange={setBarcode}
-          onScan={handleScan}
-        />
-        {hardwareMessage ? (
-          <p role="status" className="text-sm text-muted">
-            {hardwareMessage}
-          </p>
-        ) : null}
-        {offlineCount > 0 || offlineMessage ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p role="status" className="text-sm text-foreground">
-              {offlineMessage ?? `فواتير بانتظار المزامنة: ${offlineCount}`}
-            </p>
-            {offlineCount > 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  void syncOfflineQueue();
-                }}
-                className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-sm font-medium"
-              >
-                مزامنة الآن
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(28rem,1.2fr)]">
+        <div className="grid min-h-0 flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(25rem,1fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(28rem,34rem)]">
           <ProductCatalog
+            barcodeField={
+              <BarcodeField
+                value={barcode}
+                disabled={workspaceDisabled}
+                feedback={barcodeFeedback}
+                onChange={setBarcode}
+                onScan={handleScan}
+              />
+            }
             categories={liveCategories}
             products={filteredProducts}
             selectedCategoryId={categoryId}
@@ -907,55 +926,43 @@ export function PosWorkspace({
             onSearchChange={setSearch}
             onAddProduct={addProduct}
           />
-          <div className="hidden lg:block">{cartPanel}</div>
-          <div className="hidden md:block lg:hidden">
-            <button
-              type="button"
-              onClick={() => setCartOpen(true)}
-              className="inline-flex min-h-11 w-full items-center justify-between rounded-md border border-border bg-surface px-3 text-sm font-semibold"
-            >
-              <span>فتح السلة ({items.length})</span>
-              <span className="tabular-nums">
-                {formatCurrency(totals.totalMinor, liveStore.currency_code, liveStore.locale)}
-              </span>
-            </button>
-          </div>
+          <div className="hidden min-h-0 lg:flex">{renderCart()}</div>
         </div>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
+      <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-zinc-200/80 bg-white/85 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
         <button
           type="button"
           onClick={() => setCartOpen(true)}
-          className="inline-flex min-h-12 w-full items-center justify-between rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground"
+          className="btn-primary min-h-12 w-full justify-between active:scale-[0.98]"
         >
-          <span>السلة · {items.length} أصناف</span>
-          <span className="tabular-nums">
+          <span className="flex items-center gap-2.5">
+            <Icon icon={ShoppingBag} />
+            <span className="tabular-nums font-medium">السلة · {items.length} أصناف</span>
+          </span>
+          <span className="tabular-nums font-medium">
             {formatCurrency(totals.totalMinor, liveStore.currency_code, liveStore.locale)}
           </span>
         </button>
       </div>
 
       {cartOpen ? (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div
+          className="fixed inset-0 z-40 lg:hidden"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setCartOpen(false);
+            }
+          }}
+        >
           <button
             type="button"
             aria-label="إغلاق السلة"
-            className="absolute inset-0 bg-black/50"
+            className="absolute inset-0 bg-zinc-900/40"
             onClick={() => setCartOpen(false)}
           />
-          <div className="absolute inset-x-0 bottom-0 max-h-[92dvh] overflow-y-auto rounded-t-lg bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(32rem,92vw)] md:rounded-none md:p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-lg font-semibold">السلة</h2>
-              <button
-                type="button"
-                onClick={() => setCartOpen(false)}
-                className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-sm"
-              >
-                إغلاق
-              </button>
-            </div>
-            {cartPanel}
+          <div className="app-overlay absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(34rem,92vw)] md:rounded-none">
+            {renderCart(() => setCartOpen(false))}
           </div>
         </div>
       ) : null}

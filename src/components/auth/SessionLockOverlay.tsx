@@ -1,13 +1,15 @@
 "use client";
 
 import { FormEvent, useEffect, useState, useSyncExternalStore } from "react";
+import { Lock } from "lucide-react";
 
-import { normalizeLoginIdentifier } from "@/lib/auth/login-identifier";
+import { Icon } from "@/components/ui/Icon";
+
+import { signIn } from "@/lib/auth/pos-auth";
 import {
   loadSessionLockMinutes,
   SESSION_LOCK_EVENT,
 } from "@/lib/settings/session-lock";
-import { createClient } from "@/lib/supabase/client";
 
 function subscribeLockMinutes(onStoreChange: () => void) {
   window.addEventListener(SESSION_LOCK_EVENT, onStoreChange);
@@ -59,15 +61,11 @@ export function SessionLockOverlay({ username }: { username: string }) {
 
     setPending(true);
     setError(null);
-    const email = normalizeLoginIdentifier(username);
-    const { error: signInError } = await createClient().auth.signInWithPassword({
-      email,
-      password,
-    });
+    const result = await signIn(username, password);
     setPending(false);
 
-    if (signInError) {
-      setError("كلمة المرور غير صحيحة.");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
 
@@ -80,10 +78,15 @@ export function SessionLockOverlay({ username }: { username: string }) {
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-background/95 p-4">
-      <form className="app-card w-full max-w-sm space-y-3" onSubmit={unlock} noValidate>
-        <h2 className="text-lg font-semibold">الشاشة مقفلة</h2>
-        <p className="text-sm text-muted">أدخل كلمة المرور للمتابعة.</p>
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-background/95 p-4 backdrop-blur-md">
+      <form className="app-card app-overlay w-full max-w-sm space-y-5 p-8" onSubmit={unlock} noValidate>
+        <div>
+          <h2 className="flex items-center gap-2.5 text-base font-semibold">
+            <Icon icon={Lock} />
+            الشاشة مقفلة
+          </h2>
+          <p className="mt-1.5 text-sm text-zinc-500">أدخل كلمة المرور للمتابعة.</p>
+        </div>
         <label className="block space-y-2 text-sm">
           <span className="font-medium">كلمة المرور</span>
           <input
@@ -102,7 +105,7 @@ export function SessionLockOverlay({ username }: { username: string }) {
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex min-h-11 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+          className="btn-primary w-full"
         >
           {pending ? "جارٍ التحقق..." : "فتح القفل"}
         </button>

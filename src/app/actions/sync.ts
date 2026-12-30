@@ -13,4 +13,5 @@ export async function revalidateAppData(): Promise<void> {
   revalidatePath("/reports");
   revalidatePath("/settings");
   revalidatePath("/hardware");
+  revalidatePath("/devices");
 }

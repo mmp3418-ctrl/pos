@@ -1,5 +1,19 @@
 const STORAGE_KEY = "manzuma.session-lock-minutes.v1";
 export const SESSION_LOCK_EVENT = "manzuma.session-lock.changed";
+export const SESSION_LOCK_CHOICES = [0, 1, 2, 5, 10, 15, 30, 60];
+
+export function sessionLockLabel(minutes: number): string {
+  if (minutes <= 0) {
+    return "بدون قفل";
+  }
+  if (minutes === 1) {
+    return "دقيقة واحدة";
+  }
+  if (minutes === 2) {
+    return "دقيقتان";
+  }
+  return minutes <= 10 ? `${minutes} دقائق` : `${minutes} دقيقة`;
+}
 
 export function loadSessionLockMinutes(): number {
   if (typeof window === "undefined") {

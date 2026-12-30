@@ -155,21 +155,20 @@ async function drainOfflineSalesQueueInner(): Promise<void> {
 
 export async function refreshOfflineCatalogs(input: {
   userId: string;
-  email?: string | null;
   role: UserRole;
 }): Promise<void> {
   const supabase = createClient();
   const [posCatalog, productsCatalog, shell] = await Promise.all([
     loadPosCatalog(supabase),
     loadProductsModule(supabase, input.role),
-    loadLiveShellState(supabase, input.userId, input.email),
+    loadLiveShellState(supabase, input.userId),
   ]);
 
   writeModuleCache("pos", posCatalog);
   writeModuleCache("products", productsCatalog);
   void persistOfflineProducts(normalizeCatalogProducts(posCatalog));
 
-  if (shell.profile) {
+  if (shell.profile?.is_active) {
     writeShellCache({
       storeSettings: shell.storeSettings,
       profile: shell.profile,
@@ -181,7 +180,6 @@ export async function refreshOfflineCatalogs(input: {
 
 export async function runReconnectSync(input: {
   userId: string;
-  email?: string | null;
   role: UserRole;
 }): Promise<ReconnectSyncStatus> {
   if (running) {

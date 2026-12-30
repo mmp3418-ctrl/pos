@@ -1,25 +1,74 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import {
+  ArrowUpDown,
+  Barcode,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Download,
+  Eye,
+  EyeOff,
+  PackageOpen,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Search,
+  Tags,
+  TriangleAlert,
+  Upload,
+  type LucideIcon,
+} from "lucide-react";
 
-import { PageHeader } from "@/components/ui/PageHeader";
 import { BarcodeLabelsModal } from "@/components/products/BarcodeLabelsModal";
 import { CategoriesModal } from "@/components/products/CategoriesModal";
 import { ProductFormModal } from "@/components/products/ProductFormModal";
 import { StockAdjustmentModal } from "@/components/products/StockAdjustmentModal";
+import { Icon } from "@/components/ui/Icon";
 import { loadProductsModule, setProductActive } from "@/lib/data/inventory";
 import { formatCurrency, normalizeBarcodeInput } from "@/lib/format";
 import { getCurrencyScale, minorToDecimalString } from "@/lib/money";
 import { catalogToCsv } from "@/lib/products/csv";
 import { importCatalogFile } from "@/lib/products/import-catalog";
+import { openAddProduct, openBarcodePreview } from "@/lib/products/add-product-ui";
 import type { CatalogCategory, CatalogProduct, CatalogStore } from "@/lib/products/types";
 import { formatQty, milliToQtyString, qtyToMilli } from "@/lib/qty";
 import { createClient } from "@/lib/supabase/client";
-import { cn } from "@/lib/utils";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
 import type { UserRole } from "@/types/database";
 
 const PAGE_SIZE = 20;
+
+// The page header owns the slot so its add button stays available while data loads.
+const subscribeNever = () => () => {};
+const readToolbarSlot = () => document.getElementById("products-toolbar");
+
+function RowAction({
+  icon,
+  label,
+  name,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  name: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={`${label}: ${name}`}
+      className="btn-icon size-10 min-h-10"
+    >
+      <Icon icon={icon} size="sm" />
+    </button>
+  );
+}
 
 type ProductsWorkspaceProps = {
   role: UserRole;
@@ -28,6 +77,7 @@ type ProductsWorkspaceProps = {
   categories: CatalogCategory[];
   products: CatalogProduct[];
   initialSearch?: string;
+  initialLowStockOnly?: boolean;
 };
 
 export function ProductsWorkspace({
@@ -37,6 +87,7 @@ export function ProductsWorkspace({
   categories,
   products,
   initialSearch = "",
+  initialLowStockOnly = false,
 }: ProductsWorkspaceProps) {
   const { storeSettings, profile } = useAppSync();
   const isAdmin = (profile.role || role) === "admin";
@@ -54,9 +105,9 @@ export function ProductsWorkspace({
   const [liveProducts, setLiveProducts] = useState(products);
   const [search, setSearch] = useState(initialSearch);
   const [categoryId, setCategoryId] = useState("all");
-  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [lowStockOnly, setLowStockOnly] = useState(initialLowStockOnly);
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">(
-    "all",
+    initialLowStockOnly ? "active" : "all",
   );
   const [page, setPage] = useState(1);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
@@ -70,6 +121,7 @@ export function ProductsWorkspace({
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [importPending, setImportPending] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const toolbarSlot = useSyncExternalStore(subscribeNever, readToolbarSlot, () => null);
   const lowStockMilli = qtyToMilli(storeSettings.low_stock_threshold);
 
   const categoryNameById = useMemo(() => {
@@ -201,90 +253,119 @@ export function ProductsWorkspace({
     }
   }
 
+  const hasFilters = Boolean(search.trim()) || categoryId !== "all" || lowStockOnly || statusFilter !== "all";
+  const money = (minor: number) =>
+    formatCurrency(minor, liveStore.currency_code, liveStore.locale);
+
+  function resetFilters() {
+    setSearch("");
+    setCategoryId("all");
+    setLowStockOnly(false);
+    setStatusFilter("all");
+    setPage(1);
+  }
+
+  function previewLabel(product: CatalogProduct) {
+    if (!product.barcode) {
+      setActionError("لا يوجد باركود لهذا الصنف.");
+      return;
+    }
+    openBarcodePreview({
+      id: product.id,
+      name: product.name,
+      barcode: product.barcode,
+      salePriceMinor: product.sale_price_minor,
+    });
+  }
+
+  const toolbar = (
+    <>
+      {isAdmin ? (
+        <>
+          <button type="button" onClick={() => setCategoriesOpen(true)} className="btn-secondary">
+            <Icon icon={Tags} />
+            التصنيفات
+          </button>
+          <button
+            type="button"
+            disabled={importPending}
+            onClick={() => importInputRef.current?.click()}
+            className="btn-secondary"
+          >
+            <Icon icon={Upload} />
+            {importPending ? "جارٍ الاستيراد..." : "استيراد"}
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            tabIndex={-1}
+            aria-label="ملف الاستيراد"
+            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            className="sr-only"
+            onChange={(event) => {
+              void handleImport(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+        </>
+      ) : null}
+      <button type="button" onClick={downloadCatalog} className="btn-secondary">
+        <Icon icon={Download} />
+        تصدير
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setLabelProductIds([]);
+          setLabelsOpen(true);
+        }}
+        className="btn-secondary"
+      >
+        <Icon icon={Printer} />
+        طباعة الملصقات
+      </button>
+    </>
+  );
+
   return (
     <div className="products-workspace space-y-4">
-      <PageHeader
-        title="المنتجات"
-        action={
-          <div className="flex flex-wrap gap-2">
-          {isAdmin ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setFormProduct(null)}
-                className="min-h-11 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground"
-              >
-                إضافة منتج
-              </button>
-              <button
-                type="button"
-                onClick={() => setCategoriesOpen(true)}
-                className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
-              >
-                التصنيفات
-              </button>
-              <button
-                type="button"
-                disabled={importPending}
-                onClick={() => importInputRef.current?.click()}
-                className="min-h-11 rounded-md border border-border px-3 text-sm font-medium disabled:opacity-60"
-              >
-                {importPending ? "جارٍ الاستيراد..." : "استيراد"}
-              </button>
-              <input
-                ref={importInputRef}
-                type="file"
-                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                className="sr-only"
-                onChange={(event) => {
-                  void handleImport(event.target.files?.[0]);
-                  event.target.value = "";
-                }}
-              />
-            </>
-          ) : null}
-          <button
-            type="button"
-            onClick={downloadCatalog}
-            className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
-          >
-            تصدير
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setLabelProductIds([]);
-              setLabelsOpen(true);
-            }}
-            className="min-h-11 rounded-lg border border-border px-3 text-sm font-medium"
-          >
-            طباعة الملصقات
-          </button>
-          </div>
-        }
-      />
+      {toolbarSlot ? createPortal(toolbar, toolbarSlot) : null}
 
-      <section className="grid gap-3 app-card md:grid-cols-2 xl:grid-cols-4">
-        <label className="space-y-2 text-sm">
-          <span className="font-medium">بحث بالاسم أو الباركود</span>
-          <input
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
-            className="app-field"
-          />
-        </label>
-        <label className="space-y-2 text-sm">
-          <span className="font-medium">التصنيف</span>
+      {actionError ? (
+        <p role="alert" className="flex items-start gap-2 text-sm font-medium text-zinc-900">
+          <Icon icon={CircleAlert} size="sm" className="mt-0.5" />
+          {actionError}
+        </p>
+      ) : null}
+      {importMessage ? (
+        <p role="status" className="text-sm text-zinc-600">
+          {importMessage}
+        </p>
+      ) : null}
+
+      <section className="app-panel" aria-label="قائمة الأصناف">
+        <div className="flex flex-wrap items-center gap-3 border-b border-zinc-200/80 p-4 sm:px-6">
+          <div className="relative min-w-56 flex-1">
+            <Icon icon={Search} size="sm" className="field-icon" />
+            <input
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
+              aria-label="بحث بالاسم أو الباركود"
+              placeholder="ابحث بالاسم أو الباركود"
+              className="app-field ps-10"
+            />
+          </div>
           <select
             value={categoryId}
             onChange={(event) => {
               setCategoryId(event.target.value);
               setPage(1);
             }}
-            className="app-field"
+            aria-label="التصنيف"
+            className="app-field min-w-36 flex-1 sm:w-44 sm:flex-none"
           >
             <option value="all">كل التصنيفات</option>
             {liveCategories.map((category) => (
@@ -293,202 +374,177 @@ export function ProductsWorkspace({
               </option>
             ))}
           </select>
-        </label>
-        {isAdmin ? (
-          <label className="space-y-2 text-sm">
-            <span className="font-medium">الحالة</span>
+          {isAdmin ? (
             <select
               value={statusFilter}
               onChange={(event) => {
                 setStatusFilter(event.target.value as "all" | "active" | "inactive");
                 setPage(1);
               }}
-              className="app-field"
+              aria-label="الحالة"
+              className="app-field min-w-32 flex-1 sm:w-36 sm:flex-none"
             >
-              <option value="all">الكل</option>
+              <option value="all">كل الحالات</option>
               <option value="active">نشط</option>
               <option value="inactive">غير نشط</option>
             </select>
-          </label>
-        ) : null}
-        <label className="flex min-h-11 items-center gap-2 self-end text-sm">
-          <input
-            type="checkbox"
-            checked={lowStockOnly}
-            onChange={(event) => {
-              setLowStockOnly(event.target.checked);
-              setPage(1);
-            }}
-          />
-          منخفض المخزون
-        </label>
-      </section>
-
-      {actionError ? (
-        <p role="alert" className="text-sm text-foreground font-medium">
-          {actionError}
-        </p>
-      ) : null}
-      {importMessage ? (
-        <p role="status" className="text-sm text-foreground">
-          {importMessage}
-        </p>
-      ) : null}
-
-      {pageItems.length === 0 ? (
-        <div className="app-empty space-y-3">
-          <p>لا توجد أصناف مطابقة لعوامل التصفية الحالية.</p>
-          {isAdmin ? (
-            <button
-              type="button"
-              onClick={() => setFormProduct(null)}
-              className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground"
-            >
-              إضافة منتج
-            </button>
           ) : null}
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 px-1 text-sm text-zinc-700 sm:ms-2">
+            <input
+              type="checkbox"
+              role="switch"
+              className="app-switch"
+              checked={lowStockOnly}
+              onChange={(event) => {
+                setLowStockOnly(event.target.checked);
+                setPage(1);
+              }}
+            />
+            منخفض المخزون
+          </label>
         </div>
-      ) : (
-        <div className="app-panel table-scroll">
-          <table className="min-w-full text-sm">
-            <thead className="bg-surface-raised text-muted">
-              <tr>
-                <th className="px-3 py-3 text-start font-medium">الصنف</th>
-                <th className="px-3 py-3 text-start font-medium">الباركود</th>
-                <th className="px-3 py-3 text-start font-medium">التصنيف</th>
-                {isAdmin ? (
-                  <th className="px-3 py-3 text-end font-medium">التكلفة</th>
-                ) : null}
-                <th className="px-3 py-3 text-end font-medium">سعر البيع</th>
-                <th className="px-3 py-3 text-end font-medium">سعر الجملة</th>
-                <th className="px-3 py-3 text-end font-medium">المخزون</th>
-                <th className="px-3 py-3 text-start font-medium">الحالة</th>
-                <th className="px-3 py-3 text-start font-medium">إجراءات</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pageItems.map((product) => {
-                const lowStock = product.stock_qty_milli <= lowStockMilli;
 
-                return (
-                  <tr key={product.id} className="border-t border-border">
-                    <td className="px-3 py-3 font-medium">{product.name}</td>
-                    <td dir="ltr" className="px-3 py-3 text-sm">
-                      {product.barcode ?? "—"}
-                    </td>
-                    <td className="px-3 py-3">
-                      {product.category_id
-                        ? (categoryNameById[product.category_id] ?? "—")
-                        : "—"}
-                    </td>
-                    {isAdmin ? (
-                      <td className="px-3 py-3 text-end tabular-nums">
-                        {formatCurrency(
-                          product.cost_price_minor,
-                          liveStore.currency_code,
-                          liveStore.locale,
-                        )}
-                      </td>
-                    ) : null}
-                    <td className="px-3 py-3 text-end tabular-nums">
-                      {formatCurrency(
-                        product.sale_price_minor,
-                        liveStore.currency_code,
-                        liveStore.locale,
-                      )}
-                    </td>
-                    <td className="px-3 py-3 text-end tabular-nums">
-                      {formatCurrency(
-                        product.wholesale_price_minor,
-                        liveStore.currency_code,
-                        liveStore.locale,
-                      )}
-                    </td>
-                    <td className="px-3 py-3 text-end">
-                      <span
-                        className={cn(
-                          "tabular-nums",
-                          lowStock ? "font-semibold text-foreground" : "text-foreground",
-                        )}
-                      >
-                        {formatQty(product.stock_qty_milli)}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3">
-                      {product.is_active ? "نشط" : "غير نشط"}
-                    </td>
-                    <td className="px-3 py-3">
-                      <div className="flex flex-wrap gap-2">
-                        {isAdmin ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setFormProduct(product)}
-                              className="min-h-11 rounded-md border border-border px-3"
-                            >
-                              تعديل
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setAdjustProduct(product)}
-                              className="min-h-11 rounded-md border border-border px-3"
-                            >
-                              تسوية
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLabelProductIds([product.id]);
-                                setLabelsOpen(true);
-                              }}
-                              className="min-h-11 rounded-md border border-border px-3"
-                            >
-                              ملصق
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void toggleActive(product)}
-                              className="min-h-11 rounded-md border border-border px-3"
-                            >
-                              {product.is_active ? "إيقاف" : "تفعيل"}
-                            </button>
-                          </>
-                        ) : (
-                          <span className="text-muted">عرض فقط</span>
-                        )}
-                      </div>
-                    </td>
+        {pageItems.length === 0 ? (
+          <div className="flex flex-col items-center gap-4 px-6 py-20 text-center">
+            <Icon icon={PackageOpen} className="text-zinc-400" />
+            <div>
+              <h2 className="text-base font-semibold text-zinc-900">
+                {hasFilters ? "لا توجد نتائج" : "لا توجد أصناف بعد"}
+              </h2>
+              <p className="mt-1 text-sm text-zinc-500">
+                {hasFilters
+                  ? "جرّب كلمة بحث أخرى أو امسح عوامل التصفية."
+                  : "أضف أول صنف ليظهر في المخزون ونقطة البيع."}
+              </p>
+            </div>
+            {hasFilters ? (
+              <button type="button" onClick={resetFilters} className="btn-secondary">
+                <Icon icon={RotateCcw} />
+                مسح التصفية
+              </button>
+            ) : (
+              <button type="button" onClick={() => openAddProduct()} className="btn-secondary">
+                <Icon icon={Plus} />
+                إضافة المنتجات
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="table-scroll">
+              <table className="min-w-full text-sm text-zinc-900">
+                <thead>
+                  <tr>
+                    <th className="py-3 text-start">الصنف</th>
+                    <th className="py-3 text-start">الباركود</th>
+                    <th className="py-3 text-start">التصنيف</th>
+                    {isAdmin ? <th className="py-3 text-end">التكلفة</th> : null}
+                    <th className="py-3 text-end">سعر البيع</th>
+                    <th className="py-3 text-end">سعر الجملة</th>
+                    <th className="py-3 text-end">المخزون</th>
+                    <th className="py-3 text-start">الحالة</th>
+                    <th className="py-3 text-end">
+                      <span className="sr-only">إجراءات</span>
+                    </th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+                </thead>
+                <tbody>
+                  {pageItems.map((product) => {
+                    const lowStock = product.stock_qty_milli <= lowStockMilli;
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted">
-          {filtered.length} صنف · صفحة {currentPage} من {pageCount}
-        </p>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={currentPage <= 1}
-            onClick={() => setPage((value) => Math.max(1, value - 1))}
-            className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-60"
-          >
-            السابق
-          </button>
-          <button
-            type="button"
-            disabled={currentPage >= pageCount}
-            onClick={() => setPage((value) => value + 1)}
-            className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-60"
-          >
-            التالي
-          </button>
-        </div>
-      </div>
+                    return (
+                      <tr key={product.id} className="border-t border-zinc-200/80">
+                        <td className="min-w-40 py-2.5 font-medium">{product.name}</td>
+                        <td dir="ltr" className="py-2.5 text-zinc-500 tabular-nums font-medium">
+                          {product.barcode ?? "—"}
+                        </td>
+                        <td className="py-2.5 text-zinc-500">
+                          {product.category_id
+                            ? (categoryNameById[product.category_id] ?? "—")
+                            : "—"}
+                        </td>
+                        {isAdmin ? (
+                          <td className="py-2.5 text-end text-zinc-500 tabular-nums font-medium">
+                            {money(product.cost_price_minor)}
+                          </td>
+                        ) : null}
+                        <td className="py-2.5 text-end tabular-nums font-medium">
+                          {money(product.sale_price_minor)}
+                        </td>
+                        <td className="py-2.5 text-end text-zinc-500 tabular-nums font-medium">
+                          {money(product.wholesale_price_minor)}
+                        </td>
+                        <td className="py-2.5 text-end">
+                          <span
+                            className="inline-flex items-center gap-1.5 tabular-nums font-medium"
+                            title={lowStock ? "مخزون منخفض" : undefined}
+                          >
+                            {lowStock ? (
+                              <>
+                                <Icon icon={TriangleAlert} size="sm" className="text-zinc-500" />
+                                <span className="sr-only">مخزون منخفض</span>
+                              </>
+                            ) : null}
+                            {formatQty(product.stock_qty_milli)}
+                          </span>
+                        </td>
+                        <td className="py-2.5 whitespace-nowrap text-zinc-500">
+                          {product.is_active ? "نشط" : "غير نشط"}
+                        </td>
+                        <td className="py-2.5">
+                          <div className="-me-2.5 flex justify-end">
+                            {isAdmin ? (
+                              <>
+                                <RowAction icon={Pencil} label="تعديل" name={product.name} onClick={() => setFormProduct(product)} />
+                                <RowAction icon={ArrowUpDown} label="تسوية المخزون" name={product.name} onClick={() => setAdjustProduct(product)} />
+                              </>
+                            ) : null}
+                            <RowAction icon={Barcode} label="ملصق" name={product.name} onClick={() => previewLabel(product)} />
+                            {isAdmin ? (
+                              <RowAction
+                                icon={product.is_active ? EyeOff : Eye}
+                                label={product.is_active ? "إيقاف" : "تفعيل"}
+                                name={product.name}
+                                onClick={() => void toggleActive(product)}
+                              />
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/80 px-4 py-3 sm:px-6">
+              <p className="text-sm text-zinc-500 tabular-nums font-medium">
+                {filtered.length} صنف · صفحة {currentPage} من {pageCount}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage((value) => Math.max(1, value - 1))}
+                  className="btn-secondary btn-row"
+                >
+                  <Icon icon={ChevronRight} size="sm" className="ltr:-scale-x-100" />
+                  السابق
+                </button>
+                <button
+                  type="button"
+                  disabled={currentPage >= pageCount}
+                  onClick={() => setPage((value) => value + 1)}
+                  className="btn-secondary btn-row"
+                >
+                  التالي
+                  <Icon icon={ChevronLeft} size="sm" className="ltr:-scale-x-100" />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </section>
 
       {isAdmin ? (
         <>

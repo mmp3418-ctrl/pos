@@ -1,9 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import { Barcode, Printer } from "lucide-react";
 
+import {
+  BarcodeGraphic,
+  barcodeDisplayValue,
+  type BarcodeFormat,
+} from "@/components/products/BarcodeGraphic";
 import { Dialog } from "@/components/ui/Dialog";
-import { buildCode39Bars } from "@/lib/barcode/code39";
+import { Icon } from "@/components/ui/Icon";
 import { setPrintProfile } from "@/lib/hardware/printerManager";
 import { formatCurrency } from "@/lib/format";
 import type { CatalogProduct, CatalogStore } from "@/lib/products/types";
@@ -16,38 +22,6 @@ type BarcodeLabelsModalProps = {
   onClose: () => void;
 };
 
-function BarcodeSvg({ value }: { value: string }) {
-  const encoded = useMemo(() => buildCode39Bars(value), [value]);
-
-  if (!encoded) {
-    return (
-      <p dir="ltr" className="text-sm">
-        {value}
-      </p>
-    );
-  }
-
-  return (
-    <svg
-      role="img"
-      aria-label={value}
-      viewBox={`0 0 ${encoded.width} 40`}
-      className="h-12 w-full"
-    >
-      {encoded.bars.map((bar, index) => (
-        <rect
-          key={`${bar.x}-${index}`}
-          x={bar.x}
-          y={0}
-          width={bar.width}
-          height={40}
-          fill="#000000"
-        />
-      ))}
-    </svg>
-  );
-}
-
 export function BarcodeLabelsModal({
   open,
   store,
@@ -57,6 +31,7 @@ export function BarcodeLabelsModal({
 }: BarcodeLabelsModalProps) {
   const printable = products.filter((product) => product.barcode);
   const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
+  const [format, setFormat] = useState<BarcodeFormat>("code128");
   const [copies, setCopies] = useState("1");
   const [error, setError] = useState<string | null>(null);
   const [printItems, setPrintItems] = useState<CatalogProduct[] | null>(null);
@@ -107,53 +82,76 @@ export function BarcodeLabelsModal({
       <div className="no-print">
         <Dialog title="طباعة ملصقات الباركود" open={open} onClose={onClose} wide>
           {printable.length === 0 ? (
-            <p className="rounded-md border border-dashed border-border px-3 py-8 text-center text-sm text-muted">
-              لا توجد أصناف بباركود جاهزة للطباعة.
-            </p>
+            <div className="flex flex-col items-center gap-3 py-10 text-center text-zinc-500">
+              <Icon icon={Barcode} className="text-zinc-400" />
+              <p>لا توجد أصناف بباركود جاهزة للطباعة.</p>
+            </div>
           ) : (
-            <div className="space-y-4">
-              <div className="space-y-2 text-sm">
-                <span className="font-medium">عدد النسخ لكل صنف</span>
-                <div className="flex flex-wrap gap-2">
-                  {[1, 2, 5, 10].map((count) => (
-                    <button
-                      key={count}
-                      type="button"
-                      aria-pressed={copies === String(count)}
-                      onClick={() => setCopies(String(count))}
-                      className={`min-h-11 rounded-md border px-3 text-sm font-medium ${
-                        copies === String(count)
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-surface text-foreground"
-                      }`}
-                    >
-                      {count}
-                    </button>
-                  ))}
+            <div className="space-y-5">
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <p className="font-medium">نوع الباركود</p>
+                  <div className="segmented" role="group" aria-label="نوع الباركود">
+                    {(
+                      [
+                        ["code128", "CODE128"],
+                        ["ean13", "EAN13"],
+                        ["qr", "QR"],
+                      ] as Array<[BarcodeFormat, string]>
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={format === id}
+                        onClick={() => setFormat(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <input
-                  dir="ltr"
-                  inputMode="numeric"
-                  value={copies}
-                  onChange={(event) => setCopies(event.target.value)}
-                  className="app-field"
-                  aria-label="عدد النسخ"
-                />
+
+                <div className="space-y-2">
+                  <p className="font-medium">عدد النسخ لكل صنف</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="segmented" role="group" aria-label="عدد النسخ لكل صنف">
+                      {[1, 2, 5, 10].map((count) => (
+                        <button
+                          key={count}
+                          type="button"
+                          aria-pressed={copies === String(count)}
+                          onClick={() => setCopies(String(count))}
+                          className="tabular-nums font-medium"
+                        >
+                          {count}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      dir="ltr"
+                      inputMode="numeric"
+                      value={copies}
+                      onChange={(event) => setCopies(event.target.value)}
+                      className="app-field w-20 text-center"
+                      aria-label="عدد النسخ"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div className="max-h-72 space-y-2 overflow-y-auto">
+              <div className="max-h-72 divide-y divide-zinc-100 overflow-y-auto border-y border-zinc-200/80">
                 {printable.map((product) => (
                   <label
                     key={product.id}
-                    className="flex min-h-11 items-center gap-3 rounded-md border border-border bg-surface-raised px-3"
+                    className="flex min-h-12 cursor-pointer items-center gap-3 px-2 transition-colors duration-150 hover:bg-zinc-50"
                   >
                     <input
                       type="checkbox"
                       checked={selectedIds.includes(product.id)}
                       onChange={() => toggle(product.id)}
                     />
-                    <span className="flex-1">{product.name}</span>
-                    <span dir="ltr" className="text-sm text-muted">
+                    <span className="min-w-0 flex-1 truncate">{product.name}</span>
+                    <span dir="ltr" className="text-zinc-500 tabular-nums font-medium">
                       {product.barcode}
                     </span>
                   </label>
@@ -166,11 +164,8 @@ export function BarcodeLabelsModal({
                 </p>
               ) : null}
 
-              <button
-                type="button"
-                onClick={handlePrint}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground"
-              >
+              <button type="button" onClick={handlePrint} className="btn-primary w-full">
+                <Icon icon={Printer} />
                 طباعة الملصقات
               </button>
             </div>
@@ -191,9 +186,11 @@ export function BarcodeLabelsModal({
                   store.locale,
                 )}
               </p>
-              {product.barcode ? <BarcodeSvg value={product.barcode} /> : null}
+              {product.barcode ? (
+                <BarcodeGraphic value={product.barcode} format={format} />
+              ) : null}
               <p dir="ltr" className="mt-1 text-center text-sm">
-                {product.barcode}
+                {product.barcode ? barcodeDisplayValue(product.barcode, format) : ""}
               </p>
             </article>
           ))}

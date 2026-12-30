@@ -9,13 +9,22 @@
 - Next.js App Router
 - TypeScript
 - Tailwind CSS
-- Supabase (PostgreSQL + Auth)
+- Supabase (PostgreSQL + Storage)
 - Lucide React
 
 ## هيكل المجلدات
 
 ```text
 src/app/(auth)/login                 صفحة تسجيل الدخول
+src/app/(auth)/setup                 معالج الإعداد الأول
+src/lib/auth                         جلسة المستخدم وصلاحياته
+src/lib/data/pos-users.ts            دوال الدخول وإدارة المستخدمين
+src/components/setup                 خطوات الإعداد الأول
+src/components/print                 معاينة المستندات وطباعتها
+src/components/theme                 مبدّل الوضع الفاتح والداكن
+src/lib/setup                        قواعد الإعداد والتصفير
+src/lib/print                        بناء المستندات ولقطة هوية المتجر
+src/lib/pricing.ts                   الضريبة وتقريب الإجمالي
 src/app/(dashboard)                  هيكل الإدارة والصفحات التشغيلية
 src/components/ui                    مكونات واجهة عامة
 src/app/(dashboard)/pos              شاشة نقطة البيع
@@ -25,8 +34,9 @@ src/app/(dashboard)/customers        العملاء والأرصدة والتح�
 src/app/(dashboard)/expenses         المصروفات وإغلاق الوردية
 src/app/(dashboard)/purchases        المشتريات والموردون
 src/app/(dashboard)/reports          التقارير التشغيلية
-src/app/(dashboard)/settings         إعدادات المتجر
-src/app/(dashboard)/hardware         اقتران الأجهزة والطابعات
+src/app/(dashboard)/settings         إعدادات المتجر والأجهزة والطابعات
+src/app/(dashboard)/hardware         تحويل إلى `/settings?tab=devices`
+src/app/(dashboard)/devices          تحويل إلى `/settings?tab=devices`
 src/lib/data                         طبقة القراءة والكتابة المركزية
 src/lib/format.ts                    تنسيق العملة والتاريخ وتسميات الدفع
 src/providers/AppSyncProvider.tsx    الحالة الحية وناقل المزامنة
@@ -57,6 +67,13 @@ supabase/migrations/011_pos_products_settings.sql    البيع الفوري و�
 supabase/migrations/012_invoice_settings_storage.sql إعدادات الفاتورة ودالة الهوية العامة وحاوية الشعار
 supabase/migrations/013_pos_resilience_invoice_snapshot.sql  مفاتيح منع تكرار البيع ولقطة هوية الفاتورة
 supabase/migrations/014_session_lock.sql                    مهلة قفل شاشة الكاشير بعد الخمول
+supabase/migrations/015_product_allow_backorder.sql         خيار بيع المنتج دون مخزون
+supabase/migrations/016_enabled_routes.sql                  تفعيل وتعطيل أقسام لوحة التحكم
+supabase/migrations/017_theme_palette.sql                   لون واجهة المتجر
+supabase/migrations/018_setup_options_documents.sql         الإعداد الأول والتصفير والخيارات ولقطات المستندات
+supabase/migrations/019_pos_user_sessions.sql               جلسات اسم المستخدم وربطها بصلاحيات القاعدة
+supabase/rollback/018_setup_options_documents_rollback.sql  التراجع عن الترحيل 018
+supabase/rollback/019_pos_user_sessions_rollback.sql        التراجع عن الترحيل 019
 public/manifest.webmanifest                                بيان تطبيق الويب القابل للتثبيت
 public/sw.js                                               عامل الخدمة لتخزين هيكل التطبيق
 ```
@@ -75,6 +92,8 @@ copy .env.example .env.local
 NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 ```
+
+لا يحتاج التطبيق إلى مفتاح `SUPABASE_SERVICE_ROLE_KEY`.
 
 لا تضع مفتاح `service_role` في أي متغير `NEXT_PUBLIC_*`. ملف `.env.local` مستبعد من Git.
 
@@ -95,17 +114,16 @@ supabase/migrations/011_pos_products_settings.sql
 supabase/migrations/012_invoice_settings_storage.sql
 supabase/migrations/013_pos_resilience_invoice_snapshot.sql
 supabase/migrations/014_session_lock.sql
+supabase/migrations/015_product_allow_backorder.sql
+supabase/migrations/016_enabled_routes.sql
+supabase/migrations/017_theme_palette.sql
+supabase/migrations/018_setup_options_documents.sql
+supabase/migrations/019_pos_user_sessions.sql
 ```
 
 ثم نفّذ الاستعلام. الملف قابل لإعادة التشغيل.
 
-4. أنشئ مستخدمًا من Authentication. الصف في `profiles` يُنشأ تلقائيًا بدور `cashier`. عيّن أول مدير بهذا الاستعلام بعد استبدال المعرّف:
-
-```sql
-UPDATE public.profiles
-SET role = 'admin'
-WHERE id = 'USER_UUID';
-```
+4. ينشئ معالج `/setup` حساب المدير الأول في `pos_users`.
 
 5. ثبّت الحزم وشغّل بيئة التطوير:
 
@@ -114,7 +132,7 @@ npm install
 npm run dev
 ```
 
-6. افتح [http://localhost:3000/login](http://localhost:3000/login).
+6. افتح [http://localhost:3000](http://localhost:3000). تبدأ المنظومة الجديدة من `/setup`، وبعدها من `/login`.
 
 ## الأوامر
 
@@ -124,11 +142,11 @@ npm run dev
 | `npm run build` | بناء نسخة الإنتاج |
 | `npm run start` | تشغيل نسخة الإنتاج |
 | `npm run lint` | فحص ESLint |
-| `npm test` | اختبار حسابات العملة والدقة المالية والسلة والخصم والكميات والمرتجعات والتحصيل والباركود وحدود السعر وطابور البيع دون اتصال |
+| `npm test` | اختبار حسابات العملة والدقة المالية والسلة والخصم والكميات والمرتجعات والتحصيل والباركود وحدود السعر وطابور البيع دون اتصال ولوحة ألوان الواجهة والضريبة والتقريب والإعداد الأول ومستندات الطباعة |
 
 ## قاعدة البيانات
 
-الجداول: `store_settings`, `profiles`, `categories`, `products`, `stock_movements`, `customers`, `suppliers`, `shifts`, `sales`, `sale_items`, `sale_refunds`, `sale_refund_items`, `purchases`, `purchase_items`, `expenses`, `payments`, `invoice_identity_snapshots`, `sale_idempotency_keys`.
+الجداول: `store_settings`, `pos_users`, `profiles`, `categories`, `products`, `stock_movements`, `customers`, `suppliers`, `shifts`, `sales`, `sale_items`, `sale_refunds`, `sale_refund_items`, `purchases`, `purchase_items`, `expenses`, `payments`, `invoice_identity_snapshots`, `sale_idempotency_keys`, `document_store_snapshots`, `system_reset_log`.
 
 - المبالغ والكميات مخزّنة كـ `NUMERIC(14, 3)` لأن الدينار الليبي يستخدم ثلاث خانات عشرية.
 - المخزون لا ينزل تحت الصفر على مستوى القاعدة.
@@ -137,6 +155,10 @@ npm run dev
 - `refund_sale` تنفّذ المرتجع في معاملة واحدة: التحقق من الكمية المتبقية، تسجيل مستند المرتجع، إعادة المخزون، وتسوية الدين ثم النقد. مبالغ الفاتورة الأصلية تبقى كما هي.
 - `record_customer_payment` تسجّل تحصيل دين العميل، تخفض الرصيد، وتوزّع المبلغ على الفواتير المتبقية بالأقدم أولًا.
 - `complete_purchase` و`record_supplier_payment` و`close_shift` تنفّذ المشتريات والسداد وإغلاق الصندوق في معاملات واحدة بعد ترحيل 009.
+- الترحيل 018 يعمل على المخطط الكامل وعلى المخطط القديم. يضيف `setup_completed` و`business_activity` و`color_mode` و`tax_enabled` و`rounding_rule` و`low_stock_alert_enabled` و`receipt_copies` و`show_sku_on_receipt` إلى `store_settings`، وينقل القيم من الأعمدة البديلة `business_category` و`rounding_mode` و`show_barcode_on_receipt` إن وُجدت.
+- `document_store_snapshots` يحفظ هوية المتجر لكل مستند بمفتاح (`document_type`, `document_key`). تُسجَّل لقطات البيع والمرتجع والدفع بمشغّلات عند الإدخال، ويمنع مشغّل آخر تعديلها. الكتابة عبر `freeze_document_snapshot` فقط.
+- `get_setup_status` و`complete_store_setup` و`reset_system` تدير دورة الإعداد. `system_reset_log` يسجّل من نفّذ التصفير ومتى، ولا يُقرأ من التطبيق.
+- الترحيل 019 يضيف رمز جلسة صالحًا 30 يومًا إلى نتيجة `authenticate_pos_user`، ويحفظ بصمته في `pos_private.sessions`. يرسل التطبيق الرمز في الترويسة `x-pos-session`، وتحوّله الدالة `pos_pre_request` إلى `auth.uid()` ودور `authenticated` فتعمل سياسات RLS الحالية. يُنسخ كل مستخدم إلى `profiles` بالمعرّف نفسه. الدوال الموجودة مسبقًا تُنقل إلى `pos_private` وتُغلَّف بفحوص المدير. نفّذ 018 قبل 019.
 - القراءات والكتابات المشتركة تتم عبر `src/lib/data/`، وأي نجاح يصدر حدث مزامنة ثم يعيد تحقق مسارات لوحة التحكم.
 
 ## الصلاحيات
@@ -144,20 +166,49 @@ npm run dev
 - المدير: وصول كامل.
 - الكاشير: قراءة الأصناف/التصنيفات/العملاء/الإعدادات النشطة، فتح وقراءة ورديته، إنشاء المبيعات ومصروفاته، وقراءة مبيعاته، وإنشاء/تعديل بيانات العملاء دون تعديل الرصيد يدويًا.
 - الكاشير لا يعدّل إعدادات المتجر، ولا يحذف المبيعات، ولا يقرأ المشتريات أو بنودها أو الموردين.
-- دور الحساب يُؤخذ من `app_metadata` فقط عند إنشاء المستخدم، والقيمة الافتراضية `cashier`.
+- دور الحساب يحدده المدير عند إنشاء المستخدم أو تعديله.
 
 ## المصادقة والمسارات
 
 - المستخدم غير المسجّل يُحوَّل إلى `/login`.
-- إذا كُتب اسم مستخدم بلا `@` مثل `admin` يُحوَّل إلى `admin@store.local`.
+- الدخول باسم المستخدم وكلمة المرور فقط. تُحفظ الجلسة في `sessionStorage` وIndexedDB، وتُنسخ إلى ملف تعريف الارتباط `manzuma_pos` لتوجيه المسارات على الخادم.
 - بعد الدخول يُوجَّه الكاشير إلى `/pos` والمدير إلى `/`.
 - الحساب غير النشط يُمنع من الدخول.
-- مسارات `/purchases` و`/reports` و`/settings` للمدير فقط.
-- إعدادات المدير أربعة تبويبات: المنشأة (الاسم والهاتف والعنوان والعملة وحد المخزون وبادئة الباركود ورفع الشعار وقفل الشاشة بعد الخمول)، الفواتير، الأجهزة والطابعات، والمستخدمون والصلاحيات.
-- زر النسخة الاحتياطية ينزّل ملف JSON لإعدادات المتجر والمنتجات وملف CSV للكتالوج.
-- إنشاء المستخدمين يتم عبر مسار خادم. ضع `SUPABASE_SERVICE_ROLE_KEY` في بيئة الخادم فقط إذا احتجت إنشاء الحسابات أو تحديث بريد الدخول دون مسار التسجيل العام.
-- مسار `/hardware` متاح للكاشير والمدير لاقتران الطابعات والدرج والقارئ.
-- بيانات التطوير الافتراضية: `admin` / `123456`، على أن يكون الحساب موجودًا فعليًا في Supabase Auth.
+- مسارات `/purchases` و`/reports` وإدارة المستخدمين للمدير فقط. صلاحيات الكاشير (`pos` و`products` و`sales` و`customers` و`expenses` و`settings`) تحدد الأقسام الظاهرة له في الواجهة.
+- صفحة الإعدادات ستة تبويبات:
+  - المنشأة: الاسم ونشاط المحل والهاتف والعنوان والعملة وحد المخزون وبادئة الباركود والشعار ووضع العرض ولون الواجهة.
+  - إعدادات الفواتير: الترويسة والتذييل وعدد النسخ (1–5) وإظهار رمز الصنف أو الباركود، مع معاينة حية لكل المستندات بمقاس 80 ملم وA4.
+  - التشغيل: تفعيل الضريبة ونسبتها، وتقريب الإجمالي، وشريط تنبيه المخزون المنخفض، والقفل التلقائي.
+  - الأجهزة والطابعات، والمستخدمون والصلاحيات.
+  - النظام: النسخ الاحتياطي والفحص الذاتي وتصفير المنظومة.
+- نظام التصميم في `src/app/globals.css`: `app-card` و`app-panel` للأسطح، `app-field` للحقول، `btn-primary` و`btn-secondary` و`btn-ghost` و`btn-icon` للأزرار. تُعرض الأيقونات عبر `src/components/ui/Icon.tsx`، ويُعتَّم اللون المخصص الفاتح تلقائيًا حتى يبلغ تباينه 4.5:1 مع الأبيض.
+- وضع العرض فاتح أو داكن أو حسب النظام، من الشريط العلوي أو الإعدادات. يُطبَّق عبر `data-mode="dark"` على `<html>` ويُحفظ على الجهاز. اختيار المدير يُحفظ أيضًا في `store_settings.color_mode` كقيمة افتراضية للأجهزة الأخرى.
+- ألوان الواجهة ثمانية: `slate` و`emerald` و`navy` و`sand` و`crimson` و`teal` و`indigo` و`charcoal`، إضافة إلى لون مخصص. تُحفظ في `store_settings.theme_palette` و`theme_accent` بعد تنفيذ `017_theme_palette.sql`، وإلا تُحفظ على الجهاز وتُطبَّق فورًا عبر `data-theme`.
+- قسم `إدارة الوظائف` داخل `/settings` يفعّل أو يعطّل أقسام لوحة التحكم. القسم المعطّل يختفي من القائمة، وفتح رابطه يعرض: هذا القسم معطّل حالياً من الإعدادات. نفّذ `016_enabled_routes.sql` لحفظ الأعلام في `store_settings.enabled_routes`، وإلا تُحفظ على الجهاز.
+- النسخ الاحتياطي للمدير ينزّل ملف JSON للإعدادات وكل جداول التشغيل، أو ملف CSV لجدول واحد. الكاشير ينزّل الكتالوج فقط. ملف CSV للمنتجات يقبل الاستيراد من صفحة المنتجات.
+- الفحص الذاتي يتحقق من الاتصال بقاعدة البيانات ووصول الحساب إلى البيانات وتخزين الشعار والترحيل 018 والتخزين المحلي.
+- من تبويب المستخدمون والصلاحيات يضيف المدير مستخدمًا ويعدّل اسمه ودوره وصلاحياته ويفعّله أو يعطّله ويعيد تعيين كلمة مروره. لا يمكن تغيير اسم المستخدم بعد إنشائه، ولا تعطيل الحساب الحالي.
+- اقتران الطابعات والدرج والقارئ داخل تبويب الأجهزة في `/settings?tab=devices`. المساران `/hardware` و`/devices` يحوّلان إلى هذا التبويب حتى لا تنكسر الروابط القديمة.
+- قيود: قبل الترحيل 019 تبقى بيانات المتجر محجوبة بسياسات RLS، وتعتمد الحماية على دوال المستخدمين المثبتة. بعد الترحيل 019 لا تصل تحديثات Supabase Realtime بين الأجهزة، وتتجدد البيانات عند العودة إلى النافذة.
+
+## الإعداد الأول والتصفير
+
+- عندما لا يوجد مدير نشط أو تكون `store_settings.setup_completed` بقيمة `false` تُفتح `/setup` مباشرة: نشاط المحل، ثم الاسم والهاتف والعنوان والعملة، ثم الشعار، ثم حساب المدير. يُرفع الشعار مباشرة إلى حاوية `store-assets` ويُحفظ رابطه العام في `store_settings.logo_url`.
+- اسم المستخدم من 2 إلى 32 حرفًا، وكلمة المرور 4 خانات على الأقل. إذا وُجد مدير نشط فلا يكمل الإعداد غيره.
+- `تصفير المنظومة بالكامل` في تبويب النظام للمدير فقط، ويتطلب كتابة `تصفير` في نافذة التأكيد. يحذف بيانات التشغيل في معاملة واحدة ويمسح IndexedDB و`sessionStorage` و`localStorage` والذاكرة المؤقتة، ثم يعيد فتح `/setup`.
+- عند اختيار إنشاء مدير جديد تُحذف حسابات `pos_users` فورًا.
+- إذا رفضت القاعدة حفظ بيانات المحل تُحفظ على الجهاز. قبل تنفيذ الترحيل 018 يقتصر التصفير على بيانات الجهاز.
+
+| الدالة أو المسار | المدخلات | الاستجابة |
+| --- | --- | --- |
+| `authenticate_pos_user` | `p_username`, `p_password` | `{ ok, user, session_token? }` |
+| `create_pos_user` | `p_username`, `p_password`, `p_full_name`, `p_role`, `p_permissions` | `{ ok, id, role, username }` |
+| `list_pos_users` | لا شيء | مصفوفة مستخدمين |
+| `update_pos_user` | `p_target_id`, `p_actor_id` واختياريًا `p_full_name`, `p_role`, `p_permissions`, `p_is_active`, `p_new_password` | `{ ok }` |
+| `reset_system` | للمدير: `p_confirmation`, `p_keep_profiles` | `{ ok }` |
+| `GET /api/settings/health` | جلسة مسجّلة | نتائج الفحص الذاتي |
+
+أخطاء دوال المستخدمين بصيغة `{ ok: false, error }`، وأخطاء `GET /api/settings/health` بالرمزين 401 و403.
 
 ## العملة والتاريخ
 
@@ -167,12 +218,16 @@ npm run dev
 - الدينار الليبي يستخدم ثلاث خانات عشرية، لذلك التقريب يتم إلى أصغر وحدة صحيحة وليس إلى منزلتين.
 - `complete_sale` ترفض مبلغًا مدفوعًا أكبر من إجمالي الفاتورة، لذلك الباقي للعميل يُحسب في الواجهة ويُرسل للقاعدة المبلغ المحتسب فقط.
 - `normalizeBarcodeInput` يوحّد إدخال الماسح قبل البحث.
+- الضريبة مشمولة في السعر: `الإجمالي × النسبة ÷ (1 + النسبة)`، وتُقرَّب مرة واحدة لكل فاتورة (النصف للأعلى). لا تغيّر الإجمالي.
+- فرق تقريب الإجمالي يُسجَّل ضمن الخصم لأن القاعدة تشترط `total = subtotal - discount`. يُقرَّب للأعلى إذا غطّى الخصم الفرق، وإلا فللأدنى، ولا ينزل إجمالي موجب إلى صفر.
 
 ## الطباعة والأجهزة
 
 - الإيصال الحراري يستخدم ملف تعريف `thermal_80mm` وعرض 80مم.
 - فواتير وتقارير A4 تستخدم `@page { size: A4 portrait; margin: 12mm; }` عبر ملف التعريف `large_a4`.
-- فاتورة A4 تعرض الشعار واسم المنشأة وبيانات العميل وجدول البنود وكتلة الإجمالي المسجّلة في القاعدة، مع تذييل قابل للضبط.
+- كل المستندات تمر بنظام طباعة واحد يدعم 80 ملم وA4: فاتورة مبيعات، وإشعار مرتجع، وكشف حساب عميل، وأرصدة العملاء، وسند دين، وسند تسوية.
+- تُثبَّت هوية المتجر (الاسم والشعار والنشاط والهاتف والعنوان) في `store_snapshot`، فلا يغيّر تعديل الإعدادات لاحقًا مستندًا صادرًا. قبل الترحيل 018 تُثبَّت الهوية على الجهاز.
+- تُعرض المعاينة في طبقة `.print-layer`، وتُطبع المستندات بخلفية بيضاء في الوضعين الفاتح والداكن.
 - ملصقات الباركود تستخدم ملف التعريف `label_printer`.
 - إن لم يتوفر WebUSB أو WebBluetooth أو WebSerial تُستخدم طباعة المتصفح، ويُسجَّل فتح الدرج اليدوي إذا تعذرت النبضة.
 - أخفِ عناصر الواجهة بـ `no-print`. ضع الإيصال داخل `.thermal-receipt` والفاتورة الكبيرة داخل `.large-invoice`.
@@ -205,7 +260,7 @@ npm run dev
 
 - المسار `/sales` يعرض كل الفواتير للمدير وفواتير الكاشير نفسه فقط، وفق RLS.
 - التصفية تتم حسب التاريخ وطريقة الدفع والحالة ورقم الفاتورة، مع ملخص للإجمالي والعدد والمرتجعات.
-- يمكن إعادة طباعة إيصال 80مم من تفاصيل الفاتورة.
+- يمكن إعادة طباعة الفاتورة بمقاس 80 ملم أو A4 من صف الفاتورة أو تفاصيلها، وطباعة إشعار المرتجع من التفاصيل. يُفتح الإشعار تلقائيًا بعد تنفيذ المرتجع.
 - المرتجع الكامل أو الجزئي يتم عبر `refund_sale` بعد تنفيذ `006_refund_sale.sql`.
 - إذا كانت قاعدة قائمة تستخدم `sales.created_by` أو `sale_items.total` فنفّذ `007_align_live_sales_schema.sql` ثم أعد تنفيذ `001_initial_schema.sql` لتحديث `complete_sale`، وبعدها `006_refund_sale.sql`.
 - الفاتورة الأصلية لا تُحذف ولا تُعدَّل مبالغها؛ المرتجع يُسجَّل كمستند مستقل ويعيد المخزون.
@@ -215,6 +270,7 @@ npm run dev
 - المسار `/customers` يعرض العملاء مع إجمالي العدد والمدينين وإجمالي الذمم.
 - يمكن البحث بالاسم أو الهاتف وتصفية المدينين فقط.
 - كشف الحساب يعرض فواتير العميل ومدفوعاته، ويظل الرصيد غير المسدد ظاهرًا بوضوح.
+- يمكن طباعة أرصدة العملاء وكشف الحساب وسند الدين لكل عميل أو فاتورة، وسند التسوية لكل دفعة.
 - التحصيل يتم عبر `record_customer_payment` بعد تنفيذ `008_record_customer_payment.sql`، والمبلغ يجب أن يكون أكبر من صفر ولا يتجاوز الرصيد الحالي.
 - إذا كانت المدفوعات بلا `customer_id` يعرض كشف الحساب تنبيهًا بدل سجل غير مربوط، إلى حين تنفيذ الترحيل.
 
@@ -227,6 +283,12 @@ npm run dev
 - لإكمال المشتريات وسداد الموردين وإغلاق الوردية ونشر الجداول إلى Realtime نفّذ `009_ops_sync.sql`.
 
 ## حدود المرحلة الحالية
+
+- النسخة الاحتياطية محدودة بـ 50,000 صف لكل جدول، ولا توجد استعادة تلقائية لملف JSON.
+- كشف الحساب المطبوع يعرض آخر 50 فاتورة وآخر 50 دفعة.
+- تحديد عدد الطلبات على مسارات الإعداد والتصفير محفوظ في ذاكرة الخادم.
+- إذا لم يوجد جدول `sale_refunds` يُبنى إشعار المرتجع من بيانات الفاتورة.
+- عدد النسخ يُطبَّق على الإيصال الحراري فقط.
 
 - إذا لم يُنفَّذ ترحيل 009 تعرض شاشات المشتريات وإغلاق الوردية رسالة تطلب تشغيل الترحيل.
 - مؤشرات لوحة التحكم والتقارير تشغيلية مجمّعة وليست قائمة دخل محاسبية كاملة.

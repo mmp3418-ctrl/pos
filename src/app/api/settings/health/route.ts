@@ -1,39 +1,74 @@
 import { NextResponse } from "next/server";
 
-import { requireAdminActor } from "@/lib/auth/require-admin";
+import { getAuthenticatedProfile } from "@/lib/auth/session";
 import { getSupabasePublicConfig } from "@/lib/env";
-import { getServiceRoleKey } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET() {
-  const actor = await requireAdminActor();
-  if (!actor.ok) {
-    return NextResponse.json({ error: actor.error }, { status: actor.status });
+  const profile = await getAuthenticatedProfile();
+  if (!profile) {
+    return NextResponse.json({ error: "يجب تسجيل الدخول." }, { status: 401 });
+  }
+
+  if (!profile.is_active) {
+    return NextResponse.json({ error: "الحساب غير مصرح له." }, { status: 403 });
   }
 
   const publicConfig = getSupabasePublicConfig();
   let bucketReady = false;
-  let bucketMessage = "تعذر التحقق من حاوية الشعار.";
+  let bucketMessage = "تعذر التحقق من تخزين الشعار.";
+  let databaseReachable = false;
+  let latencyMs: number | null = null;
+  let dataAccessReady = false;
+  let setupReady = false;
+  let snapshotsReady = false;
 
   if (publicConfig) {
     try {
       const supabase = await createClient();
-      const listed = await supabase.storage.from("store-assets").list("", { limit: 1 });
+      const started = Date.now();
+      const [listed, settings, setup, snapshots] = await Promise.all([
+        supabase.storage.from("store-assets").list("", { limit: 1 }),
+        supabase
+          .from("store_settings")
+          .select("id")
+          .limit(1)
+          .abortSignal(AbortSignal.timeout(5000))
+          .then((result) => {
+            latencyMs = Date.now() - started;
+            return result;
+          }),
+        supabase.rpc("get_setup_status"),
+        supabase.from("document_store_snapshots").select("document_key").limit(1),
+      ]);
+      databaseReachable = !settings.error;
+      dataAccessReady = (settings.data?.length ?? 0) > 0;
+      setupReady = !setup.error;
+      snapshotsReady = !snapshots.error;
       if (listed.error) {
-        bucketMessage = "حاوية store-assets غير متاحة أو بلا صلاحية قراءة.";
+        bucketMessage = "تخزين الشعار غير جاهز.";
       } else {
         bucketReady = true;
-        bucketMessage = "حاوية store-assets متاحة.";
+        bucketMessage = "تخزين الشعار جاهز.";
       }
-    } catch {
+    } catch (error) {
+      console.warn("health check failed", error instanceof Error ? error.name : "unknown");
       bucketMessage = "تعذر الاتصال بتخزين الشعار.";
     }
   }
 
-  return NextResponse.json({
-    supabaseReady: Boolean(publicConfig),
-    serviceRoleConfigured: Boolean(getServiceRoleKey()),
-    bucketReady,
-    bucketMessage,
-  });
+  return NextResponse.json(
+    {
+      supabaseReady: Boolean(publicConfig),
+      dataAccessReady,
+      bucketReady,
+      bucketMessage,
+      databaseReachable,
+      latencyMs,
+      setupReady,
+      snapshotsReady,
+      environment: process.env.NODE_ENV === "production" ? "production" : "development",
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
