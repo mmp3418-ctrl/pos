@@ -38,8 +38,8 @@ export function ProductsWorkspace({
   products,
   initialSearch = "",
 }: ProductsWorkspaceProps) {
-  const isAdmin = role === "admin";
-  const { storeSettings } = useAppSync();
+  const { storeSettings, profile } = useAppSync();
+  const isAdmin = (profile.role || role) === "admin";
   const liveStore = useMemo(
     () => ({
       ...store,
@@ -211,17 +211,17 @@ export function ProductsWorkspace({
             <>
               <button
                 type="button"
+                onClick={() => setFormProduct(null)}
+                className="min-h-11 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground"
+              >
+                إضافة منتج
+              </button>
+              <button
+                type="button"
                 onClick={() => setCategoriesOpen(true)}
                 className="min-h-11 rounded-md border border-border px-3 text-sm font-medium"
               >
                 التصنيفات
-              </button>
-              <button
-                type="button"
-                onClick={() => setFormProduct(null)}
-                className="min-h-11 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground"
-              >
-                صنف جديد
               </button>
               <button
                 type="button"
@@ -336,8 +336,17 @@ export function ProductsWorkspace({
       ) : null}
 
       {pageItems.length === 0 ? (
-        <div className="app-empty">
-          لا توجد أصناف مطابقة لعوامل التصفية الحالية.
+        <div className="app-empty space-y-3">
+          <p>لا توجد أصناف مطابقة لعوامل التصفية الحالية.</p>
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={() => setFormProduct(null)}
+              className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground"
+            >
+              إضافة منتج
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="app-panel table-scroll">

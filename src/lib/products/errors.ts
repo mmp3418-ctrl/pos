@@ -5,6 +5,10 @@ export function getProductErrorMessage(
   const message = error?.message?.trim() ?? "";
   const code = error?.code ?? "";
 
+  if (code === "42501" || message.includes("row-level security") || message.includes("permission denied")) {
+    return "إضافة المنتجات وتعديلها متاحة للمدير فقط.";
+  }
+
   if (code === "23505" || message.includes("duplicate key") || message.includes("unique")) {
     if (message.includes("barcode") || message.includes("products_barcode")) {
       return "هذا الباركود مستخدم لصنف آخر.";

@@ -36,6 +36,9 @@ export async function saveProduct(
     }
 
     const duplicate = await duplicateQuery.maybeSingle();
+    if (duplicate.error && duplicate.error.code !== "PGRST116") {
+      return { error: "تعذر التحقق من تكرار الباركود." };
+    }
     if (duplicate.data?.id) {
       return { error: "هذا الباركود مستخدم لصنف آخر." };
     }

@@ -136,7 +136,7 @@ export async function POST(request: Request) {
       {
         error: signedUp.error?.message?.includes("already")
           ? "اسم المستخدم مستخدم مسبقًا."
-          : "تعذر إنشاء المستخدم. أضف مفتاح الخدمة إن لزم تأكيد البريد.",
+          : "تعذر إنشاء المستخدم. إن لزم تأكيد البريد أضف SUPABASE_SERVICE_ROLE_KEY على الخادم.",
       },
       { status: 400 },
     );

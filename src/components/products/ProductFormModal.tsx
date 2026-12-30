@@ -46,16 +46,17 @@ function buildInitialState(
   product: CatalogProduct | null,
   scale: number,
   defaultMinStock: string,
+  barcodePrefix: string,
 ): FormState {
   if (!product) {
     return {
       name: "",
       categoryId: "",
-      barcode: "",
+      barcode: generateBarcode(barcodePrefix),
       costPrice: minorToDecimalString(0, scale),
       salePrice: minorToDecimalString(0, scale),
       wholesalePrice: minorToDecimalString(0, scale),
-      stockQty: "0",
+      stockQty: "",
       minStockAlert: defaultMinStock,
       isActive: true,
     };
@@ -119,8 +120,8 @@ export function ProductFormModal({
 }: ProductFormModalProps) {
   const scale = getCurrencyScale(store.currency_code, store.locale);
   const initial = useMemo(
-    () => buildInitialState(product, scale, defaultMinStock),
-    [defaultMinStock, product, scale],
+    () => buildInitialState(product, scale, defaultMinStock, barcodePrefix),
+    [barcodePrefix, defaultMinStock, product, scale],
   );
   const [form, setForm] = useState<FormState>(initial);
   const [error, setError] = useState<string | null>(null);
@@ -144,7 +145,7 @@ export function ProductFormModal({
 
     const name = form.name.trim();
     if (!name) {
-      setError("أدخل اسم الصنف.");
+      setError("أدخل اسم المنتج.");
       return;
     }
 
@@ -152,7 +153,9 @@ export function ProductFormModal({
     const saleMinor = parseMoneyInput(form.salePrice, scale);
     const wholesaleMinor = parseMoneyInput(form.wholesalePrice, scale);
     const minAlertMilli = parseQtyInput(form.minStockAlert);
-    const stockMilli = product ? product.stock_qty_milli : parseQtyInput(form.stockQty);
+    const stockMilli = product
+      ? product.stock_qty_milli
+      : parseQtyInput(form.stockQty.trim() || "0");
 
     if (costMinor === null || saleMinor === null || wholesaleMinor === null) {
       setError("أدخل أسعارًا صحيحة دون تجاوز دقة العملة.");
@@ -235,13 +238,13 @@ export function ProductFormModal({
     <>
       <div className="no-print">
         <Dialog
-          title={product ? "تعديل صنف" : "صنف جديد"}
+          title={product ? "تعديل منتج" : "إضافة منتج"}
           open={open}
           onClose={onClose}
         >
           <form className="grid gap-3" onSubmit={handleSubmit} noValidate>
             <label className="space-y-2 text-sm">
-              <span className="font-medium">اسم الصنف</span>
+              <span className="font-medium">اسم المنتج</span>
               <input
                 value={form.name}
                 onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
@@ -275,7 +278,7 @@ export function ProductFormModal({
                 <input
                   dir="ltr"
                   value={form.barcode}
-                  placeholder="يُولَّد تلقائيًا إن تُرك فارغًا"
+                  placeholder="يُولَّد تلقائيًا، ويمكن تعديله"
                   onChange={(event) =>
                     setForm((current) => ({ ...current, barcode: event.target.value }))
                   }
@@ -298,7 +301,7 @@ export function ProductFormModal({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-2 text-sm">
-                <span className="font-medium">سعر البيع</span>
+                <span className="font-medium">سعر البيع / التجزئة</span>
                 <input
                   dir="ltr"
                   inputMode="decimal"
@@ -338,12 +341,13 @@ export function ProductFormModal({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-2 text-sm">
-                <span className="font-medium">الكمية الافتتاحية</span>
+                <span className="font-medium">المخزون الافتتاحي (اختياري)</span>
                 <input
                   dir="ltr"
                   inputMode="decimal"
                   value={form.stockQty}
                   disabled={Boolean(product)}
+                  placeholder="0"
                   onChange={(event) =>
                     setForm((current) => ({ ...current, stockQty: event.target.value }))
                   }
