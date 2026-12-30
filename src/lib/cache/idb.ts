@@ -2,11 +2,9 @@ import {
   kvGet,
   kvSet,
   persistOfflineHeldCarts,
-  persistOfflineProducts,
   persistOfflineProfile,
   persistOfflineSalesQueue,
   persistOfflineStoreSettings,
-  normalizeCatalogProducts,
 } from "@/lib/offline-db";
 
 const STORE = "kv";
@@ -19,10 +17,6 @@ export async function idbSet(key: string, value: unknown): Promise<boolean> {
   const stored = await kvSet(key, value);
   if (!stored) {
     return false;
-  }
-
-  if (key === "module.pos" || key === "module.products") {
-    void persistOfflineProducts(normalizeCatalogProducts(value));
   }
 
   if (key === "shell" && value && typeof value === "object") {

@@ -6,7 +6,7 @@ import { Check } from "lucide-react";
 import { SettingsFeedback, SettingsSection } from "@/components/settings/SettingsSection";
 import { ColorModeSwitcher } from "@/components/theme/ColorModeSwitcher";
 import { Icon } from "@/components/ui/Icon";
-import { updateStoreSettings } from "@/lib/data/settings";
+import { describeDualWrite, saveStoreAndAdminDualWrite } from "@/lib/dual-write-settings";
 import {
   DEFAULT_STORE_THEME,
   PALETTE_ACCENTS,
@@ -22,12 +22,10 @@ import {
   setLocalThemeOverride,
   type ThemePalette,
 } from "@/lib/settings/theme";
-import { createClient } from "@/lib/supabase/client";
-import { emitSyncEvent } from "@/lib/sync/bus";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
 export function ThemeSwitcher() {
-  const { storeSettings } = useAppSync();
+  const { storeSettings, setColorMode } = useAppSync();
   const [activePalette, setActivePalette] = useState<ThemePalette>(
     storeSettings.theme_palette ?? DEFAULT_STORE_THEME.theme_palette,
   );
@@ -65,18 +63,15 @@ export function ThemeSwitcher() {
     }
 
     const theme = parseStoreTheme(palette, accent);
-    setLocalThemeOverride(true);
+    setLocalThemeOverride(false);
     applyStoreTheme(theme);
     saveLocalTheme(theme);
     setPending(true);
     setFeedback({});
 
-    const result = await updateStoreSettings(createClient(), theme);
-    setLocalThemeOverride(Boolean(result.error));
-
+    const result = await saveStoreAndAdminDualWrite({ settings: theme });
     setPending(false);
-    emitSyncEvent("settings");
-    setFeedback({ success: result.error ? "طُبّق اللون على هذا الجهاز." : "تم حفظ لون الواجهة." });
+    setFeedback(describeDualWrite(result));
   }
 
   const validHex = isAccentHex(customHex);
@@ -90,7 +85,16 @@ export function ThemeSwitcher() {
       <div className="space-y-6">
         <div className="space-y-2">
           <p className="font-medium">وضع العرض</p>
-          <ColorModeSwitcher />
+          <ColorModeSwitcher
+            onChange={(mode) => {
+              setFeedback({});
+              void setColorMode(mode, true).then((result) => {
+                if (result) {
+                  setFeedback(describeDualWrite(result));
+                }
+              });
+            }}
+          />
         </div>
 
         <div className="space-y-2">

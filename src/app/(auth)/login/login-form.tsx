@@ -8,11 +8,16 @@ import { signIn, signOut } from "@/lib/auth/pos-auth";
 import { restorePosSession } from "@/lib/auth/pos-session";
 import { homePathFor, normalizeUsername, type PosUser } from "@/lib/auth/pos-user";
 import { loadLiveProfile } from "@/lib/data/session";
-import { loadStoreSettings } from "@/lib/data/settings";
+import { loadStoreSettings, type LiveStoreSettings } from "@/lib/data/settings";
+import { readOfflineStoreSettings } from "@/lib/offline-db";
+import { enabledRoutesOf } from "@/lib/settings/enabled-routes";
+import { checkStoreConfigured } from "@/lib/setup/guard";
+import { SETUP_PATH } from "@/lib/setup/state";
 import { createClient } from "@/lib/supabase/client";
+import { hydrateWithin } from "@/lib/sync/hydrate";
 
 async function enterApp(user: PosUser) {
-  const settings = await loadStoreSettings(createClient());
+  const settings = (navigator.onLine ? await hydrateWithin(user) : null) ?? (await loadStoreSettings(createClient()));
   window.location.replace(homePathFor(user, settings.enabled_routes));
 }
 
@@ -21,6 +26,7 @@ export function LoginForm({ isConfigured }: { isConfigured: boolean }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
+  const [isLoadingData, setIsLoadingData] = useState(false);
   const submitting = useRef(false);
 
   useEffect(() => {
@@ -29,16 +35,29 @@ export function LoginForm({ isConfigured }: { isConfigured: boolean }) {
     }
     let cancelled = false;
     void (async () => {
+      const { configured, remote } = await checkStoreConfigured();
+      if (cancelled || submitting.current) {
+        return;
+      }
+      if (configured === false) {
+        window.location.replace(SETUP_PATH);
+        return;
+      }
       const stored = await restorePosSession();
       if (!stored || cancelled || submitting.current) {
         return;
       }
-      const user = await loadLiveProfile(createClient(), stored.user.id);
+      const user = remote ? await loadLiveProfile(createClient(), stored.user.id) : stored.user;
       if (cancelled || submitting.current) {
         return;
       }
       if (user?.is_active) {
-        await enterApp(user);
+        if (remote) {
+          await enterApp(user);
+        } else {
+          const cached = await readOfflineStoreSettings<LiveStoreSettings>();
+          window.location.replace(homePathFor(user, enabledRoutesOf(cached?.enabled_routes)));
+        }
       } else {
         await signOut();
       }
@@ -73,6 +92,7 @@ export function LoginForm({ isConfigured }: { isConfigured: boolean }) {
     try {
       const result = await signIn(username, password);
       if (result.ok) {
+        setIsLoadingData(true);
         await enterApp(result.user);
         return;
       }
@@ -83,6 +103,7 @@ export function LoginForm({ isConfigured }: { isConfigured: boolean }) {
     }
     submitting.current = false;
     setIsPending(false);
+    setIsLoadingData(false);
   }
 
   return (
@@ -154,7 +175,7 @@ export function LoginForm({ isConfigured }: { isConfigured: boolean }) {
 
       <button type="submit" disabled={isPending} className="btn-primary w-full active:scale-[0.98]">
         <Icon icon={LogIn} className="rtl:-scale-x-100" />
-        {isPending ? "جارٍ التحقق..." : "دخول"}
+        {isLoadingData ? "جارٍ تحميل بيانات المتجر..." : isPending ? "جارٍ التحقق..." : "دخول"}
       </button>
     </form>
   );

@@ -1,8 +1,7 @@
 import { writeModuleCache, writeShellCache } from "@/lib/cache/session-cache";
 import { loadLiveShellState } from "@/lib/data/session";
-import { loadPosCatalog } from "@/lib/data/pos";
-import { loadProductsModule } from "@/lib/data/inventory";
 import { completeSaleInstant } from "@/lib/data/pos";
+import { flushPendingSettings } from "@/lib/dual-write-settings";
 import { isNetworkCheckoutFailure } from "@/lib/pos/checkout-network";
 import {
   pendingOfflineSales,
@@ -10,48 +9,37 @@ import {
   updateOfflineSale,
   type QueuedOfflineSale,
 } from "@/lib/pos/offline-queue";
-import { persistOfflineProducts, normalizeCatalogProducts } from "@/lib/offline-db";
-import { isBrowserOffline, pingSupabaseReachability } from "@/lib/offline/connectivity";
+import { pingSupabaseReachability } from "@/lib/offline/connectivity";
+import { flushQueue } from "@/lib/offline/engine";
+import { pullAllTables } from "@/lib/offline/mirror";
+import { countQueue, isUnsynced } from "@/lib/offline/queue";
+import { readQueue } from "@/lib/offline/store";
 import { createClient } from "@/lib/supabase/client";
 import { emitSyncEvent } from "@/lib/sync/bus";
+import { pullModules } from "@/lib/sync/hydrate";
 import type { UserRole } from "@/types/database";
 
 export const RECONNECT_SYNC_EVENT = "manzuma.offline.sync";
 
 export type ReconnectSyncStatus = {
   running: boolean;
-  pending: number;
   message: string | null;
 };
 
-let running = false;
-let lastStatus: ReconnectSyncStatus = {
-  running: false,
-  pending: 0,
-  message: null,
-};
+let lastStatus: ReconnectSyncStatus = { running: false, message: null };
 
-function notify(): void {
-  if (typeof window === "undefined") {
-    return;
-  }
+function setStatus(status: ReconnectSyncStatus): void {
+  lastStatus = status;
   window.dispatchEvent(new Event(RECONNECT_SYNC_EVENT));
 }
 
-function setStatus(patch: Partial<ReconnectSyncStatus>): void {
-  lastStatus = {
-    ...lastStatus,
-    pending: pendingOfflineSales().length,
-    ...patch,
-  };
-  notify();
+export function getReconnectSyncStatus(): ReconnectSyncStatus {
+  return lastStatus;
 }
 
-export function getReconnectSyncStatus(): ReconnectSyncStatus {
-  return {
-    ...lastStatus,
-    pending: pendingOfflineSales().length,
-  };
+/** Operations recorded on this device that the database has not confirmed. */
+export async function countUnsynced(): Promise<number> {
+  return (await readQueue()).filter(isUnsynced).length + pendingOfflineSales().length;
 }
 
 function wait(ms: number): Promise<void> {
@@ -60,6 +48,7 @@ function wait(ms: number): Promise<void> {
   });
 }
 
+// Sales queued by versions before the shared sync queue.
 async function replaySale(sale: QueuedOfflineSale): Promise<"ok" | "retry" | "fail"> {
   updateOfflineSale(sale.id, { status: "syncing", error: null });
 
@@ -110,24 +99,10 @@ async function replaySale(sale: QueuedOfflineSale): Promise<"ok" | "retry" | "fa
   }
 }
 
-let drainPromise: Promise<void> | null = null;
-
-export async function drainOfflineSalesQueue(): Promise<void> {
-  if (drainPromise) {
-    return drainPromise;
-  }
-
-  drainPromise = drainOfflineSalesQueueInner().finally(() => {
-    drainPromise = null;
-  });
-  return drainPromise;
-}
-
-async function drainOfflineSalesQueueInner(): Promise<void> {
-  const queued = pendingOfflineSales();
+async function drainLegacySales(): Promise<void> {
   const seen = new Set<string>();
 
-  for (const sale of queued) {
+  for (const sale of pendingOfflineSales()) {
     const key = sale.idempotency_key || sale.id;
     if (seen.has(key)) {
       removeOfflineSale(sale.id);
@@ -153,22 +128,21 @@ async function drainOfflineSalesQueueInner(): Promise<void> {
   }
 }
 
-export async function refreshOfflineCatalogs(input: {
-  userId: string;
-  role: UserRole;
-}): Promise<void> {
-  const supabase = createClient();
-  const [posCatalog, productsCatalog, shell] = await Promise.all([
-    loadPosCatalog(supabase),
-    loadProductsModule(supabase, input.role),
-    loadLiveShellState(supabase, input.userId),
-  ]);
+/** Sends everything queued, oldest first. */
+export async function flushPendingOperations(): Promise<void> {
+  await drainLegacySales();
+  await flushQueue();
+}
 
-  writeModuleCache("pos", posCatalog);
-  writeModuleCache("products", productsCatalog);
-  void persistOfflineProducts(normalizeCatalogProducts(posCatalog));
+async function refreshOfflineCatalogs(userId: string): Promise<void> {
+  const pulled = await pullAllTables();
+  const shell = await loadLiveShellState(createClient(), userId);
 
   if (shell.profile?.is_active) {
+    const failed = await pullModules(shell.profile);
+    if (!pulled && (failed.includes("pos") || failed.includes("products"))) {
+      throw new Error(`catalog refresh failed: ${failed.join(", ")}`);
+    }
     writeShellCache({
       storeSettings: shell.storeSettings,
       profile: shell.profile,
@@ -182,57 +156,29 @@ export async function runReconnectSync(input: {
   userId: string;
   role: UserRole;
 }): Promise<ReconnectSyncStatus> {
-  if (running) {
-    return getReconnectSyncStatus();
+  if (lastStatus.running) {
+    return lastStatus;
   }
-
-  if (isBrowserOffline()) {
-    const reachable = await pingSupabaseReachability();
-    if (!reachable) {
-      setStatus({
-        running: false,
-        message:
-          pendingOfflineSales().length > 0
-            ? "لا يوجد اتصال. الفواتير المحلية بانتظار المزامنة."
-            : "لا يوجد اتصال. يتم العرض من النسخة المحلية.",
-      });
-      return getReconnectSyncStatus();
-    }
-  } else {
-    const reachable = await pingSupabaseReachability();
-    if (!reachable) {
-      setStatus({
-        running: false,
-        message: "تعذر الوصول إلى الخادم. ستتم إعادة المحاولة تلقائيًا.",
-      });
-      return getReconnectSyncStatus();
-    }
-  }
-
-  running = true;
-  setStatus({ running: true, message: "جارٍ المزامنة..." });
+  setStatus({ running: true, message: null });
 
   try {
-    await drainOfflineSalesQueue();
-    await refreshOfflineCatalogs(input);
+    if (!(await pingSupabaseReachability())) {
+      setStatus({ running: false, message: "تعذر الوصول إلى الخادم. العمليات محفوظة على هذا الجهاز." });
+      return lastStatus;
+    }
+    await flushPendingSettings();
+    await flushPendingOperations();
+    await refreshOfflineCatalogs(input.userId);
     emitSyncEvent("all");
-    const remaining = pendingOfflineSales().length;
+    const { pending } = countQueue(await readQueue());
     setStatus({
       running: false,
-      pending: remaining,
-      message:
-        remaining > 0
-          ? `فواتير بانتظار المزامنة: ${remaining}`
-          : null,
+      message: pending > 0 ? "بعض العمليات تنتظر عملية سابقة أو حساب صاحبها." : null,
     });
-  } catch {
-    setStatus({
-      running: false,
-      message: "تعذر إكمال المزامنة. أعد المحاولة.",
-    });
-  } finally {
-    running = false;
+  } catch (error) {
+    console.warn("sync failed", error);
+    setStatus({ running: false, message: "تعذر إكمال المزامنة. أعد المحاولة." });
   }
 
-  return getReconnectSyncStatus();
+  return lastStatus;
 }

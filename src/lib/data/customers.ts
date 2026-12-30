@@ -1,12 +1,21 @@
 import type { AppDb } from "@/lib/data/db";
 import { afterSuccessfulMutation } from "@/lib/data/mutate";
-import { loadCustomersModule } from "@/lib/customers/catalog";
+import { loadCustomersModule as readCustomersModule } from "@/lib/customers/catalog";
 import { getCustomerErrorMessage } from "@/lib/customers/errors";
-import { fetchCustomerLedger } from "@/lib/customers/ledger";
-import type { CollectionPaymentMethod } from "@/lib/customers/types";
+import { fetchCustomerLedger as readCustomerLedger } from "@/lib/customers/ledger";
+import type { CollectionPaymentMethod, CustomersStore } from "@/lib/customers/types";
+import { submitOperation } from "@/lib/offline/engine";
+import { readerFor } from "@/lib/offline/reader";
 import { isMissingColumn } from "@/lib/sales/schema";
+import { createClient } from "@/lib/supabase/client";
 
-export { fetchCustomerLedger, loadCustomersModule };
+export async function loadCustomersModule(db: AppDb) {
+  return readCustomersModule(await readerFor(db, ["customers"]));
+}
+
+export async function fetchCustomerLedger(customerId: string, store: CustomersStore, db: AppDb = createClient()) {
+  return readCustomerLedger(customerId, store, await readerFor(db, ["sales", "payments"], { fullHistory: true }));
+}
 
 export type CustomerWritePayload = {
   name: string;
@@ -24,6 +33,15 @@ export async function saveCustomer(
     createBalanceZero: boolean;
   },
 ): Promise<{ error: string | null }> {
+  const local = await submitOperation((id) =>
+    input.customerId
+      ? { kind: "customer_update", payload: { id: input.customerId, fields: { ...input.payload } } }
+      : { kind: "customer_create", payload: { id, fields: { ...input.payload, is_active: input.payload.is_active ?? true } } },
+  );
+  if (local) {
+    return { error: local.error };
+  }
+
   const write = input.customerId
     ? db.from("customers").update(input.payload).eq("id", input.customerId)
     : db.from("customers").insert({
@@ -76,6 +94,14 @@ export async function recordCustomerPayment(
     note: string | null;
   },
 ): Promise<{ error: string | null }> {
+  const local = await submitOperation(() => ({
+    kind: "customer_payment",
+    payload: { customer_id: input.customerId, amount: input.amount, payment_method: input.paymentMethod, note: input.note },
+  }));
+  if (local) {
+    return { error: local.error };
+  }
+
   const { error } = await db.rpc("record_customer_payment", {
     p_customer_id: input.customerId,
     p_amount: input.amount,

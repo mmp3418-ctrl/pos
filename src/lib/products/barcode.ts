@@ -1,5 +1,6 @@
 import type { AppDb } from "@/lib/data/db";
 import { ean13Checksum } from "@/lib/barcode/ean13";
+import { readerFor } from "@/lib/offline/reader";
 
 export function generateBarcode(prefix: string): string {
   const safePrefix = prefix.replace(/[^0-9A-Z]/gi, "").toUpperCase() || "200";
@@ -23,7 +24,7 @@ export async function barcodeExists(
   barcode: string,
   excludeProductId?: string | null,
 ): Promise<boolean> {
-  let query = db.from("products").select("id").eq("barcode", barcode);
+  let query = (await readerFor(db, ["products"])).from("products").select("id").eq("barcode", barcode);
   if (excludeProductId) {
     query = query.neq("id", excludeProductId);
   }

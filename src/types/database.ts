@@ -618,6 +618,10 @@ export type Database = {
         };
         Returns: Json;
       };
+      has_pos_users: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
       list_pos_users: {
         Args: Record<PropertyKey, never>;
         Returns: Json;
@@ -632,6 +636,10 @@ export type Database = {
           p_is_active?: boolean;
           p_role?: UserRole;
         };
+        Returns: Json;
+      };
+      upsert_store_settings_sync: {
+        Args: { p_payload: Json };
         Returns: Json;
       };
       end_pos_session: {

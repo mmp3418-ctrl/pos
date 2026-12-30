@@ -2,6 +2,7 @@ import { asNumber, toMinor, type AppDb } from "@/lib/data/db";
 import { loadStoreSettings } from "@/lib/data/settings";
 import { subtractMinor } from "@/lib/math";
 import { getCurrencyScale } from "@/lib/money";
+import { readerFor } from "@/lib/offline/reader";
 import { toStoreCalendarDate } from "@/lib/sales/dates";
 import { getSaleStatusLabel } from "@/lib/sales/status";
 import { isMissingColumn } from "@/lib/sales/schema";
@@ -46,7 +47,8 @@ function lastFourteenDays(timeZone: string): string[] {
   return days;
 }
 
-export async function loadStoreKpis(db: AppDb): Promise<StoreKpis> {
+export async function loadStoreKpis(remote: AppDb): Promise<StoreKpis> {
+  const db = await readerFor(remote, ["sales", "sale_refunds", "expenses", "customers", "suppliers", "products", "categories", "sale_items"]);
   const store = await loadStoreSettings(db);
   const scale = getCurrencyScale(store.currency_code, store.locale);
 

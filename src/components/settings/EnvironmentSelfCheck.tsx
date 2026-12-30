@@ -8,7 +8,7 @@ import { SettingsFeedback, SettingsSection } from "@/components/settings/Setting
 import { Icon } from "@/components/ui/Icon";
 import { HARDWARE_CHANGE_EVENT } from "@/lib/hardware/storage";
 import { kvGet, kvSet } from "@/lib/offline-db";
-import { pendingOfflineSales } from "@/lib/pos/offline-queue";
+import { countUnsynced } from "@/lib/offline/reconnect-sync";
 
 type HealthState = {
   supabaseReady: boolean;
@@ -40,7 +40,10 @@ async function checkDevice(): Promise<DeviceState> {
     online: navigator.onLine,
     storage,
     secure: window.isSecureContext,
-    unsynced: pendingOfflineSales().length,
+    unsynced: await countUnsynced().catch((cause: unknown) => {
+      console.warn("counting unsynced operations failed", cause);
+      return 0;
+    }),
   };
 }
 

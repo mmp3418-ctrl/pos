@@ -30,19 +30,6 @@ export const DEFAULT_STORE_OPTIONS: StoreOptions = {
   show_sku_on_receipt: false,
 };
 
-export type LocalIdentity = {
-  store_name?: string;
-  phone?: string | null;
-  address?: string | null;
-  currency_code?: string;
-  logo_url?: string | null;
-};
-
-export type LocalStoreOptions = Partial<StoreOptions> & {
-  tax_rate?: number;
-  show_tax_on_invoice?: boolean;
-};
-
 /** Column names used by databases where these settings were added by hand. */
 export const OPTION_COLUMN_ALIASES: Record<string, string> = {
   business_activity: "business_category",
@@ -71,13 +58,6 @@ export function withOptionAliases(row: Record<string, unknown>): Record<string, 
   }
   return mapped;
 }
-
-export type LocalStoreOverrides = {
-  options?: LocalStoreOptions;
-  identity?: LocalIdentity;
-};
-
-const OVERRIDES_KEY = "manzuma.store-overrides.v1";
 
 function text(value: unknown, max: number): string | null {
   return typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null;
@@ -132,58 +112,4 @@ export function effectiveTaxRate(settings: {
   tax_rate: number;
 }): number {
   return settings.tax_enabled && settings.tax_rate > 0 ? settings.tax_rate : 0;
-}
-
-function normalizeIdentity(value: unknown): LocalIdentity | undefined {
-  if (!value || typeof value !== "object") {
-    return undefined;
-  }
-  const source = value as Record<string, unknown>;
-  const storeName = text(source.store_name, 80);
-  if (!storeName) {
-    return undefined;
-  }
-  const currency = text(source.currency_code, 3);
-  return {
-    store_name: storeName,
-    phone: text(source.phone, 24),
-    address: text(source.address, 160),
-    logo_url: typeof source.logo_url === "string" ? source.logo_url : null,
-    ...(currency && /^[A-Z]{3}$/.test(currency) ? { currency_code: currency } : {}),
-  };
-}
-
-export function loadLocalOverrides(): LocalStoreOverrides {
-  if (typeof window === "undefined") {
-    return {};
-  }
-
-  try {
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(OVERRIDES_KEY) ?? "{}");
-    if (!parsed || typeof parsed !== "object") {
-      return {};
-    }
-    const source = parsed as LocalStoreOverrides;
-    return {
-      options: source.options && typeof source.options === "object" ? source.options : undefined,
-      identity: normalizeIdentity(source.identity),
-    };
-  } catch {
-    return {};
-  }
-}
-
-export function saveLocalOverrides(patch: LocalStoreOverrides): boolean {
-  const current = loadLocalOverrides();
-  const next: LocalStoreOverrides = {
-    options: "options" in patch ? patch.options : current.options,
-    identity: "identity" in patch ? patch.identity : current.identity,
-  };
-
-  try {
-    window.localStorage.setItem(OVERRIDES_KEY, JSON.stringify(next));
-    return true;
-  } catch {
-    return false;
-  }
 }

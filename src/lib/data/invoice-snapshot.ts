@@ -1,5 +1,10 @@
 import type { AppDb } from "@/lib/data/db";
 import { kvGet, kvSet } from "@/lib/offline-db";
+import { isBrowserOffline } from "@/lib/offline/connectivity";
+import { ensureMirror } from "@/lib/offline/mirror";
+import { currentId } from "@/lib/offline/reader";
+import { readState } from "@/lib/offline/store";
+import type { MirroredTable, Row } from "@/lib/offline/tables";
 import type { InvoiceIdentitySnapshot } from "@/lib/pos/types";
 import {
   captureStoreSnapshot,
@@ -84,12 +89,28 @@ export async function persistInvoiceSnapshot(
   }
 }
 
+async function localSnapshot(table: MirroredTable, match: (row: Row) => boolean): Promise<{ snapshot: StoreSnapshot | null } | null> {
+  if (!(await ensureMirror())) {
+    return null;
+  }
+  const row = [...(await readState([table])).tables[table].values()].find(match);
+  return { snapshot: parseStoreSnapshot(row?.store_snapshot) };
+}
+
 /** Returns the identity frozen for a sale, freezing it on first print for older sales. */
 export async function resolveInvoiceSnapshot(
   db: AppDb,
   invoiceNumber: string,
   fallback: StoreSnapshot,
 ): Promise<StoreSnapshot> {
+  const local = await localSnapshot("sales", (row) => row.invoice_number === invoiceNumber);
+  if (local) {
+    return local.snapshot ?? freezeLocally(`sale.${invoiceNumber}`, fallback);
+  }
+  if (isBrowserOffline()) {
+    return freezeLocally(`sale.${invoiceNumber}`, fallback);
+  }
+
   const sale = await db.from("sales").select("*").eq("invoice_number", invoiceNumber).maybeSingle();
   if (sale.data?.id) {
     const stored =
@@ -123,5 +144,14 @@ export async function resolveDocumentSnapshot(
   key: string,
   fallback: StoreSnapshot,
 ): Promise<StoreSnapshot> {
+  if (await ensureMirror()) {
+    const table = type === "refund" ? "sale_refunds" : type === "payment" ? "payments" : type === "sale" ? "sales" : null;
+    const id = await currentId(key);
+    const local = table ? await localSnapshot(table, (row) => row.id === id) : null;
+    return local?.snapshot ?? freezeLocally(`${type}.${id}`, fallback);
+  }
+  if (isBrowserOffline()) {
+    return freezeLocally(`${type}.${key}`, fallback);
+  }
   return (await freezeInDatabase(db, type, key)) ?? freezeLocally(`${type}.${key}`, fallback);
 }

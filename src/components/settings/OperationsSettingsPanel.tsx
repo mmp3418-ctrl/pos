@@ -10,7 +10,8 @@ import {
   SettingsToggle,
 } from "@/components/settings/SettingsSection";
 import { Icon } from "@/components/ui/Icon";
-import { saveStoreOptions, writeSettingsColumns, type LiveStoreSettings } from "@/lib/data/settings";
+import type { LiveStoreSettings } from "@/lib/data/settings";
+import { describeDualWrite, saveStoreAndAdminDualWrite } from "@/lib/dual-write-settings";
 import {
   ROUNDING_LABELS,
   ROUNDING_RULES,
@@ -20,11 +21,9 @@ import {
 } from "@/lib/pricing";
 import {
   SESSION_LOCK_CHOICES,
-  loadSessionLockMinutes,
   saveSessionLockMinutes,
   sessionLockLabel,
 } from "@/lib/settings/session-lock";
-import { createClient } from "@/lib/supabase/client";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
 export function OperationsSettingsPanel() {
@@ -32,17 +31,41 @@ export function OperationsSettingsPanel() {
   return <OperationsForm key={storeSettings.store_name ? "ready" : "pending"} settings={storeSettings} />;
 }
 
+function formValues(settings: LiveStoreSettings) {
+  return {
+    taxEnabled: settings.tax_enabled,
+    taxInput: formatTaxPercent(settings.tax_rate),
+    rounding: settings.rounding_rule,
+    lowStock: settings.low_stock_alert_enabled,
+    lockMinutes: settings.session_lock_minutes,
+  };
+}
+
 function OperationsForm({ settings }: { settings: LiveStoreSettings }) {
-  const [taxEnabled, setTaxEnabled] = useState(settings.tax_enabled);
-  const [taxInput, setTaxInput] = useState(formatTaxPercent(settings.tax_rate));
-  const [rounding, setRounding] = useState<RoundingRule>(settings.rounding_rule);
-  const [lowStock, setLowStock] = useState(settings.low_stock_alert_enabled);
-  const [lockMinutes, setLockMinutes] = useState(
-    () => settings.session_lock_minutes || loadSessionLockMinutes(),
-  );
+  const remote = formValues(settings);
+  const [base, setBase] = useState(remote);
+  const [taxEnabled, setTaxEnabled] = useState(remote.taxEnabled);
+  const [taxInput, setTaxInput] = useState(remote.taxInput);
+  const [rounding, setRounding] = useState<RoundingRule>(remote.rounding);
+  const [lowStock, setLowStock] = useState(remote.lowStock);
+  const [lockMinutes, setLockMinutes] = useState(remote.lockMinutes);
   const [taxError, setTaxError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ error?: string; success?: string }>({});
   const [pending, setPending] = useState(false);
+
+  // Follow changes from other devices unless this form has unsaved input.
+  const remoteKey = JSON.stringify(remote);
+  if (remoteKey !== JSON.stringify(base)) {
+    const current = JSON.stringify({ taxEnabled, taxInput, rounding, lowStock, lockMinutes });
+    setBase(remote);
+    if (pending || current === JSON.stringify(base) || current === remoteKey) {
+      setTaxEnabled(remote.taxEnabled);
+      setTaxInput(remote.taxInput);
+      setRounding(remote.rounding);
+      setLowStock(remote.lowStock);
+      setLockMinutes(remote.lockMinutes);
+    }
+  }
 
   const lockChoices = SESSION_LOCK_CHOICES.includes(lockMinutes)
     ? SESSION_LOCK_CHOICES
@@ -64,24 +87,21 @@ function OperationsForm({ settings }: { settings: LiveStoreSettings }) {
     setFeedback({});
     setPending(true);
     try {
-      const db = createClient();
-      saveSessionLockMinutes(lockMinutes);
-      await writeSettingsColumns(db, { session_lock_minutes: lockMinutes });
-      const result = await saveStoreOptions(db, {
-        ...(taxEnabled && !settings.tax_enabled ? { show_tax_on_invoice: true } : {}),
-        tax_enabled: taxEnabled,
-        tax_rate: parsed ?? settings.tax_rate,
-        rounding_rule: rounding,
-        low_stock_alert_enabled: lowStock,
+      const saving = saveStoreAndAdminDualWrite({
+        settings: {
+          ...(taxEnabled && !settings.tax_enabled ? { show_tax_on_invoice: true } : {}),
+          session_lock_minutes: lockMinutes,
+          tax_enabled: taxEnabled,
+          tax_rate: parsed ?? settings.tax_rate,
+          rounding_rule: rounding,
+          low_stock_alert_enabled: lowStock,
+        },
       });
-      setFeedback(
-        result.error
-          ? { error: result.error }
-          : { success: result.storedLocally ? "حُفظت الخيارات على هذا الجهاز." : "تم حفظ خيارات التشغيل." },
-      );
+      saveSessionLockMinutes(lockMinutes);
+      setFeedback(describeDualWrite(await saving));
     } catch (cause) {
       console.warn("saving options failed", cause);
-      setFeedback({ error: "تعذر حفظ الخيارات. حاول مرة أخرى." });
+      setFeedback({ error: cause instanceof Error ? cause.message : "تعذر حفظ الخيارات. حاول مرة أخرى." });
     } finally {
       setPending(false);
     }

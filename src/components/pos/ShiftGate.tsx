@@ -7,6 +7,7 @@ import { LockOpen } from "lucide-react";
 import { Icon } from "@/components/ui/Icon";
 import { minorToDecimalString, parseMoneyInput } from "@/lib/money";
 import { loadOpenShift, openCashierShift } from "@/lib/data/shifts";
+import { isBrowserOffline } from "@/lib/offline/connectivity";
 import { createClient } from "@/lib/supabase/client";
 import { useDomainSync } from "@/providers/AppSyncProvider";
 import type { Shift } from "@/types/database";
@@ -87,7 +88,10 @@ export function ShiftGate({
 
       setShift(data);
       onShiftChange(data);
-      router.refresh();
+      // Refreshing offline would reload the page and drop the cart.
+      if (!isBrowserOffline()) {
+        router.refresh();
+      }
     } catch {
       setError("تعذر فتح الوردية. حاول مرة أخرى.");
     } finally {

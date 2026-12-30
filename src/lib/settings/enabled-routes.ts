@@ -90,21 +90,12 @@ export function saveLocalEnabledRoutes(
 }
 
 export function resolveEnabledRoutes(dbValue: unknown): EnabledRoutes {
-  const local = loadLocalEnabledRoutes();
-  const pendingOverride =
-    typeof window !== "undefined" &&
-    window.localStorage.getItem(ENABLED_ROUTES_OVERRIDE_KEY) === "1";
-
-  if (pendingOverride && local) {
-    return local;
-  }
-
   const fromDb = parseEnabledRoutes(dbValue);
   if (fromDb) {
     return fromDb;
   }
 
-  return local ?? DEFAULT_ENABLED_ROUTES;
+  return loadLocalEnabledRoutes() ?? DEFAULT_ENABLED_ROUTES;
 }
 
 export function enabledRoutesOf(

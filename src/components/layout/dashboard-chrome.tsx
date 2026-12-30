@@ -10,6 +10,7 @@ import {
 } from "@/components/hardware/HardwareTestPanel";
 import { DisabledModuleView, ForbiddenModuleView } from "@/components/layout/DisabledModuleView";
 import { LowStockBanner } from "@/components/layout/LowStockBanner";
+import { SettingsSyncBanner } from "@/components/layout/SettingsSyncBanner";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { canAccessPath, homePathFor } from "@/lib/auth/pos-user";
@@ -19,7 +20,7 @@ import { enabledRoutesOf, isPathEnabled } from "@/lib/settings/enabled-routes";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
 export function DashboardChrome({
-  session,
+  session: initialSession,
   children,
 }: {
   session: DashboardSession;
@@ -27,7 +28,19 @@ export function DashboardChrome({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { profile, storeSettings } = useAppSync();
+  const { profile, storeSettings, activeShift } = useAppSync();
+  const session: DashboardSession =
+    profile.id && storeSettings.store_name
+      ? {
+          profile,
+          store: {
+            store_name: storeSettings.store_name,
+            logo_url: storeSettings.logo_url,
+            currency_code: storeSettings.currency_code,
+          },
+          activeShift,
+        }
+      : initialSession;
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isHardwareTestOpen, setIsHardwareTestOpen] = useState(false);
   const routes = enabledRoutesOf(storeSettings.enabled_routes);
@@ -59,6 +72,7 @@ export function DashboardChrome({
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar session={session} onOpenMenu={() => setIsMobileNavOpen(true)} />
         <main className="app-main min-w-0 flex-1 p-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:p-6 lg:px-8">
+          <SettingsSyncBanner />
           <LowStockBanner />
           {!routeAllowed ? (
             <ForbiddenModuleView homePath={homePathFor(profile, routes)} />

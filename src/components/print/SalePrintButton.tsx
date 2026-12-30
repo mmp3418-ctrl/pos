@@ -23,7 +23,7 @@ export function SalePrintButton({
     setPending(true);
     setError(null);
     try {
-      onReady(await fetchSaleDetails(sale, store, createClient()));
+      onReady(await fetchSaleDetails(sale, store, createClient(), { localOnly: true }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذر تحميل الفاتورة.");
     } finally {

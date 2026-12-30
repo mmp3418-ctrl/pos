@@ -1,12 +1,12 @@
-import { readPosSession, updatePosSessionUser } from "@/lib/auth/pos-session";
+import { readPosSession } from "@/lib/auth/pos-session";
 import { parsePosUser, type PosUser } from "@/lib/auth/pos-user";
 import type { AppDb } from "@/lib/data/db";
-import { listPosUsers } from "@/lib/data/pos-users";
 import { loadLiveShift, type LiveShift } from "@/lib/data/shifts";
 import {
   loadStoreSettings,
   type LiveStoreSettings,
 } from "@/lib/data/settings";
+import { syncPosUsers } from "@/lib/sync/pos-users-sync";
 
 export type LiveProfile = PosUser;
 
@@ -20,19 +20,13 @@ export async function loadLiveProfile(db: AppDb, userId: string): Promise<LivePr
     return null;
   }
 
-  const result = await listPosUsers(db);
+  const result = await syncPosUsers(db);
   if (!result.ok) {
     return stored;
   }
 
   const fresh = parsePosUser(result.users.find((user) => user.id === userId));
-  if (!fresh) {
-    return { ...stored, is_active: false };
-  }
-  if (fresh.is_active) {
-    await updatePosSessionUser(fresh);
-  }
-  return fresh;
+  return fresh ?? { ...stored, is_active: false };
 }
 
 export async function loadLiveShellState(

@@ -10,6 +10,9 @@ export async function afterSuccessfulMutation(
 ): Promise<void> {
   emitSyncEvent(domainsForMutation(mutation));
 
+  if (!navigator.onLine) {
+    return;
+  }
   try {
     await revalidateAppData();
   } catch {

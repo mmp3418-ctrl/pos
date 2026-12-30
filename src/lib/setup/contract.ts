@@ -1,13 +1,8 @@
-import type { SetupAccess } from "@/lib/setup/access";
-
-export type SetupStatus = {
-  access: SetupAccess;
-  username: string | null;
-};
+import type { DualWriteResult } from "@/lib/dual-write-settings";
 
 export type SetupResult =
-  | { ok: true; warning: string | null; next: "/" | "/login" }
-  | { ok: false; error: string; step: "logo" | "account" | null; adminCreated: boolean };
+  | { ok: true; saved: DualWriteResult }
+  | { ok: false; error: string; step: "logo" | "done" | null };
 
 export type ResetResponse = {
   ok: boolean;

@@ -97,9 +97,9 @@ export function SettingsFeedback({
 }) {
   if (error) {
     return (
-      <p role="alert" className="flex items-start gap-2 text-sm font-medium text-zinc-900">
-        <Icon icon={CircleAlert} size="sm" className="mt-0.5" />
-        {error}
+      <p role="alert" className="flex min-w-0 items-start gap-2 text-sm font-medium text-zinc-900">
+        <Icon icon={CircleAlert} size="sm" className="mt-0.5 shrink-0" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
       </p>
     );
   }

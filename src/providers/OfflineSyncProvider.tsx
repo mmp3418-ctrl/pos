@@ -6,29 +6,47 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
+import { readPosSession } from "@/lib/auth/pos-session";
 import {
   CONNECTIVITY_EVENT,
-  getConnectivityState,
+  isBrowserOffline,
   pingSupabaseReachability,
+  reportConnectivity,
 } from "@/lib/offline/connectivity";
+import { discardOperation, retryOperation } from "@/lib/offline/engine";
+import { ensureMirror } from "@/lib/offline/mirror";
+import type { SyncItem } from "@/lib/offline/operations";
+import { countQueue, isUnsynced } from "@/lib/offline/queue";
 import {
+  flushPendingOperations,
   getReconnectSyncStatus,
   RECONNECT_SYNC_EVENT,
   runReconnectSync,
 } from "@/lib/offline/reconnect-sync";
+import { readQueue, subscribeQueue } from "@/lib/offline/store";
 import { hydrateHeldCarts } from "@/lib/pos/held-carts";
-import { hydrateOfflineSales, OFFLINE_QUEUE_EVENT } from "@/lib/pos/offline-queue";
+import { hydrateOfflineSales, OFFLINE_QUEUE_EVENT, pendingOfflineSales } from "@/lib/pos/offline-queue";
+import { isAbandonedSetup, readLocalSettings, subscribeLocalSettings } from "@/lib/settings/local-store";
 import { useAppSync } from "@/providers/AppSyncProvider";
+
+const FLUSH_INTERVAL_MS = 20_000;
 
 type OfflineSyncContextValue = {
   online: boolean;
   pending: number;
+  failed: number;
+  items: SyncItem[];
+  legacySales: number;
+  settingsPending: boolean;
   syncing: boolean;
   message: string | null;
   syncNow: () => Promise<void>;
+  retry: (id: string) => Promise<void>;
+  discard: (id: string) => Promise<void>;
 };
 
 const OfflineSyncContext = createContext<OfflineSyncContextValue | null>(null);
@@ -36,101 +54,130 @@ const OfflineSyncContext = createContext<OfflineSyncContextValue | null>(null);
 export function OfflineSyncProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAppSync();
   const [online, setOnline] = useState(true);
-  const [pending, setPending] = useState(0);
+  const [items, setItems] = useState<SyncItem[]>([]);
+  const [legacySales, setLegacySales] = useState(0);
+  const [settingsPending, setSettingsPending] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const readTicket = useRef(0);
 
   const refreshLocalState = useCallback(() => {
-    const connectivity = getConnectivityState();
     const sync = getReconnectSyncStatus();
-    setOnline(connectivity.online);
-    setPending(sync.pending);
+    setOnline(!isBrowserOffline());
     setSyncing(sync.running);
     setMessage(sync.message);
+    setLegacySales(pendingOfflineSales().length);
+    const settings = readLocalSettings();
+    // The flag is also raised while an ordinary save is in flight.
+    setSettingsPending(Boolean(settings?.pending_db_sync && settings.db_error && !isAbandonedSetup(settings)));
+    const ticket = ++readTicket.current;
+    readQueue()
+      .then((queue) => {
+        if (ticket === readTicket.current) {
+          const user = readPosSession()?.user;
+          setItems(queue.filter((item) => isUnsynced(item) && (user?.role === "admin" || item.actor_id === user?.id)));
+        }
+      })
+      .catch((error: unknown) => console.warn("reading the sync queue failed", error));
   }, []);
 
   const syncNow = useCallback(async () => {
+    if (profile.id) {
+      await runReconnectSync({ userId: profile.id, role: profile.role });
+    }
+  }, [profile.id, profile.role]);
+
+  useEffect(() => {
     if (!profile.id) {
       return;
     }
+    let wasOffline = false;
 
-    await runReconnectSync({
-      userId: profile.id,
-      role: profile.role,
-    });
-    refreshLocalState();
-  }, [profile.id, profile.role, refreshLocalState]);
+    const flush = () => {
+      flushPendingOperations().catch((error: unknown) => console.warn("sync failed", error));
+    };
 
-  useEffect(() => {
-    void hydrateHeldCarts();
-    void hydrateOfflineSales().then(() => refreshLocalState());
-    void pingSupabaseReachability().then(() => refreshLocalState());
-  }, [refreshLocalState]);
-
-  useEffect(() => {
-    function onQueue() {
-      refreshLocalState();
+    async function check() {
+      const reachable = await pingSupabaseReachability();
+      if (!reachable) {
+        wasOffline = true;
+        return;
+      }
+      if (wasOffline) {
+        wasOffline = false;
+        await syncNow();
+        return;
+      }
+      await ensureMirror();
+      flush();
     }
 
     function onConnectivity() {
+      wasOffline ||= isBrowserOffline();
       refreshLocalState();
     }
-
-    function onSync() {
+    function onOffline() {
+      wasOffline = true;
+      reportConnectivity(false);
       refreshLocalState();
     }
-
-    async function recover() {
-      const reachable = await pingSupabaseReachability();
-      refreshLocalState();
-      if (reachable) {
-        await syncNow();
-      }
-    }
-
     function onOnline() {
-      void recover();
+      wasOffline = true;
+      void check();
     }
-
-    function onVisible() {
+    function onFocus() {
       if (document.visibilityState === "visible") {
-        void recover();
+        void check();
       }
     }
 
-    window.addEventListener(OFFLINE_QUEUE_EVENT, onQueue);
+    void hydrateHeldCarts();
+    void hydrateOfflineSales().then(() => {
+      refreshLocalState();
+      return check();
+    });
+
+    const stopQueue = subscribeQueue(refreshLocalState);
+    const stopSettings = subscribeLocalSettings(refreshLocalState);
+    window.addEventListener(OFFLINE_QUEUE_EVENT, refreshLocalState);
     window.addEventListener(CONNECTIVITY_EVENT, onConnectivity);
-    window.addEventListener(RECONNECT_SYNC_EVENT, onSync);
+    window.addEventListener(RECONNECT_SYNC_EVENT, refreshLocalState);
     window.addEventListener("online", onOnline);
-    window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
-
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void pingSupabaseReachability().then((reachable) => {
-          refreshLocalState();
-          if (reachable && getReconnectSyncStatus().pending > 0) {
-            void syncNow();
-          }
-        });
-      }
-    }, 20000);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    const interval = window.setInterval(() => void check(), FLUSH_INTERVAL_MS);
 
     return () => {
-      window.removeEventListener(OFFLINE_QUEUE_EVENT, onQueue);
+      stopQueue();
+      stopSettings();
+      window.removeEventListener(OFFLINE_QUEUE_EVENT, refreshLocalState);
       window.removeEventListener(CONNECTIVITY_EVENT, onConnectivity);
-      window.removeEventListener(RECONNECT_SYNC_EVENT, onSync);
+      window.removeEventListener(RECONNECT_SYNC_EVENT, refreshLocalState);
       window.removeEventListener("online", onOnline);
-      window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
       window.clearInterval(interval);
     };
-  }, [refreshLocalState, syncNow]);
+  }, [profile.id, refreshLocalState, syncNow]);
 
-  const value = useMemo(
-    () => ({ online, pending, syncing, message, syncNow }),
-    [message, online, pending, syncNow, syncing],
-  );
+  const value = useMemo(() => {
+    const counts = countQueue(items);
+    return {
+      online,
+      pending: counts.pending + legacySales + (settingsPending ? 1 : 0),
+      failed: counts.failed,
+      items,
+      legacySales,
+      settingsPending,
+      syncing: syncing || items.some((item) => item.status === "syncing"),
+      message,
+      syncNow,
+      retry: retryOperation,
+      discard: discardOperation,
+    };
+  }, [items, legacySales, message, online, settingsPending, syncNow, syncing]);
 
   return (
     <OfflineSyncContext.Provider value={value}>{children}</OfflineSyncContext.Provider>

@@ -25,18 +25,13 @@ import { validateCheckoutTotals } from "@/lib/math";
 import { includedTaxMinor, roundingAdjustmentMinor } from "@/lib/pricing";
 import { effectiveTaxRate } from "@/lib/settings/options";
 import { computeCartTotals, sumCartSubtotal } from "@/lib/pos/cart-math";
-import { completeSaleInstant, loadPosCatalog } from "@/lib/data/pos";
-import { drainOfflineSalesQueue } from "@/lib/offline/reconnect-sync";
+import { checkoutSale, completeSaleInstant, loadPosCatalog } from "@/lib/data/pos";
+import { newId } from "@/lib/offline/engine";
 import { snapshotFromStore } from "@/lib/data/invoice-snapshot";
 import { playBarcodeBeep, unlockBarcodeAudio } from "@/lib/pos/barcode-beep";
 import { isNetworkCheckoutFailure } from "@/lib/pos/checkout-network";
 import { resolveDiscountMinor, type DiscountMode } from "@/lib/pos/discount";
-import {
-  enqueueOfflineSale,
-  hydrateOfflineSales,
-  OFFLINE_QUEUE_EVENT,
-  pendingOfflineSales,
-} from "@/lib/pos/offline-queue";
+import { enqueueOfflineSale } from "@/lib/pos/offline-queue";
 import {
   collectPriceFloorWarnings,
   formatPriceFloorWarning,
@@ -67,6 +62,7 @@ import { createClient } from "@/lib/supabase/client";
 import { normalizeBarcodeInput } from "@/lib/utils";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
 import { useHardware } from "@/providers/HardwareProvider";
+import { useOfflineSync } from "@/providers/OfflineSyncProvider";
 import type { PaymentMethod } from "@/types/database";
 
 type PosWorkspaceProps = {
@@ -106,23 +102,6 @@ function getHeldCartsSnapshot() {
 
 function getHeldCartsServerSnapshot() {
   return "[]";
-}
-
-function subscribeOfflineQueue(onStoreChange: () => void) {
-  window.addEventListener("storage", onStoreChange);
-  window.addEventListener(OFFLINE_QUEUE_EVENT, onStoreChange);
-  return () => {
-    window.removeEventListener("storage", onStoreChange);
-    window.removeEventListener(OFFLINE_QUEUE_EVENT, onStoreChange);
-  };
-}
-
-function getOfflineQueueCount() {
-  return pendingOfflineSales().length;
-}
-
-function getOfflineQueueServerCount() {
-  return 0;
 }
 
 export function PosWorkspace({
@@ -182,13 +161,10 @@ export function PosWorkspace({
   const [cartOpen, setCartOpen] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
   const [hardwareMessage, setHardwareMessage] = useState<string | null>(null);
-  const [offlineMessage, setOfflineMessage] = useState<string | null>(null);
-  const syncingQueueRef = useRef(false);
-  const offlineCount = useSyncExternalStore(
-    subscribeOfflineQueue,
-    getOfflineQueueCount,
-    getOfflineQueueServerCount,
-  );
+  const checkoutLock = useRef(false);
+  const sync = useOfflineSync();
+  const offlineCount = sync.items.filter((item) => item.kind === "sale_complete").length + sync.legacySales;
+  const offlineError = sync.items.find((item) => item.kind === "sale_complete" && item.error)?.error ?? null;
 
   const stockByProductId = useMemo(() => {
     return Object.fromEntries(products.map((product) => [product.id, product.stock_qty]));
@@ -473,57 +449,12 @@ export function PosWorkspace({
     });
   }
 
-  const syncOfflineQueue = useCallback(async () => {
-    if (syncingQueueRef.current || (typeof navigator !== "undefined" && !navigator.onLine)) {
-      return;
-    }
-
-    const queued = pendingOfflineSales();
-    if (queued.length === 0) {
-      return;
-    }
-
-    syncingQueueRef.current = true;
-    setOfflineMessage("جارٍ مزامنة الفواتير المحفوظة محليًا.");
-    await drainOfflineSalesQueue();
-    syncingQueueRef.current = false;
-    const remaining = pendingOfflineSales();
-    setOfflineMessage(
-      remaining.length === 0
-        ? null
-        : remaining.some((sale) => sale.status === "failed")
-          ? remaining.find((sale) => sale.status === "failed")?.error ??
-            "تعذر مزامنة بعض الفواتير."
-          : "توجد فواتير بانتظار عودة الاتصال.",
-    );
-    await refreshCatalog();
-  }, [refreshCatalog]);
-
   useEffect(() => {
     void hydrateHeldCarts();
-    void hydrateOfflineSales().then(() => {
-      setLastReceiptReady(Boolean(loadLastReceipt()));
-    });
     void hydrateLastReceipt().then((record) => {
-      setLastReceiptReady(Boolean(record));
+      setLastReceiptReady(Boolean(record ?? loadLastReceipt()));
     });
   }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void syncOfflineQueue();
-    }, 0);
-
-    function onOnline() {
-      void syncOfflineQueue();
-    }
-
-    window.addEventListener("online", onOnline);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("online", onOnline);
-    };
-  }, [syncOfflineQueue]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -575,7 +506,7 @@ export function PosWorkspace({
     paymentMethod: Extract<PaymentMethod, "cash" | "card" | "transfer" | "mixed">,
     openDrawerAfter = true,
   ) {
-    if (checkoutPending) {
+    if (checkoutPending || checkoutLock.current) {
       return;
     }
 
@@ -609,6 +540,7 @@ export function PosWorkspace({
       return;
     }
 
+    checkoutLock.current = true;
     setCheckoutPending(true);
     setCheckoutError(null);
 
@@ -619,7 +551,7 @@ export function PosWorkspace({
       qty: item.qty,
       unit_price: minorToDecimalString(item.unit_price_minor, scale),
     }));
-    const idempotencyKey = crypto.randomUUID();
+    const idempotencyKey = newId();
     const localReceipt: CompletedReceipt = {
       invoice_number: `محلي-${idempotencyKey.slice(0, 8)}`,
       created_at: new Date().toISOString(),
@@ -675,38 +607,40 @@ export function PosWorkspace({
         openDrawer();
       }
       resetSaleFields();
-      setOfflineMessage("انقطع الاتصال. حُفظت الفاتورة محليًا وستُزامن عند عودة الشبكة.");
-    }
-
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      queueLocalSale(null);
-      setCheckoutPending(false);
-      return;
     }
 
     try {
-      const { data: sale, error } = await completeSaleInstant(
-        createClient(),
-        {
-          p_shift_id: shiftId,
-          p_discount: discountDecimal,
-          p_payment_method: paymentMethod,
-          p_items: saleItems,
-          p_customer_id: null,
-        },
-        {
-          p_customer_id: null,
-          p_shift_id: shiftId,
-          p_discount: discountDecimal,
-          p_paid_amount: paidDecimal,
-          p_payment_method: paymentMethod,
-          p_items: saleItems,
-        },
-        { idempotencyKey, snapshot: identitySnapshot },
-      );
+      const saleArgs = {
+        p_customer_id: null,
+        p_shift_id: shiftId,
+        p_discount: discountDecimal,
+        p_paid_amount: paidDecimal,
+        p_payment_method: paymentMethod,
+        p_items: saleItems,
+      };
+      const options = { idempotencyKey, snapshot: identitySnapshot };
+      const local = await checkoutSale(saleArgs, options);
+      if (!local && navigator.onLine === false) {
+        queueLocalSale(null);
+        return;
+      }
+      const { data: sale, error } =
+        local ??
+        (await completeSaleInstant(
+          createClient(),
+          {
+            p_shift_id: shiftId,
+            p_discount: discountDecimal,
+            p_payment_method: paymentMethod,
+            p_items: saleItems,
+            p_customer_id: null,
+          },
+          saleArgs,
+          options,
+        ));
 
       if (error || !sale) {
-        if (isNetworkCheckoutFailure(error)) {
+        if (!local && isNetworkCheckoutFailure(error)) {
           queueLocalSale(error);
           return;
         }
@@ -731,6 +665,7 @@ export function PosWorkspace({
         remaining_minor: majorToMinor(sale.remaining_amount, scale),
         payment_method: sale.payment_method,
         store_snapshot: identitySnapshot,
+        ...(local?.pending ? { pending_sync: true } : {}),
       };
       setReceipt(completed);
       saveLastReceipt({ receipt: completed, store: liveStore });
@@ -753,6 +688,7 @@ export function PosWorkspace({
       }
       setCheckoutError("تعذر إتمام البيع. حاول مرة أخرى.");
     } finally {
+      checkoutLock.current = false;
       setCheckoutPending(false);
     }
   }
@@ -881,16 +817,19 @@ export function PosWorkspace({
                   {hardwareMessage}
                 </p>
               ) : null}
-              {offlineCount > 0 || offlineMessage ? (
+              {offlineCount > 0 ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <p role="status" className="text-sm text-zinc-900 tabular-nums font-medium">
-                    {offlineMessage ?? `فواتير بانتظار المزامنة: ${offlineCount}`}
+                    {sync.syncing
+                      ? "جارٍ مزامنة الفواتير المحفوظة محليًا."
+                      : `فواتير بانتظار المزامنة: ${offlineCount}${offlineError ? ` · ${offlineError}` : ""}`}
                   </p>
-                  {offlineCount > 0 ? (
+                  {sync.online ? (
                     <button
                       type="button"
+                      disabled={sync.syncing}
                       onClick={() => {
-                        void syncOfflineQueue();
+                        void sync.syncNow();
                       }}
                       className="btn-secondary"
                     >

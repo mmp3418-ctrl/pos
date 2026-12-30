@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronUp, KeyRound, Pencil, RotateCw, UserPlus } from "lucide-react";
 
 import {
@@ -22,9 +22,10 @@ import {
   type PosPermissions,
 } from "@/lib/auth/pos-user";
 import { afterSuccessfulMutation } from "@/lib/data/mutate";
-import { createPosUser, listPosUsers, updatePosUser, type StoreUserRow } from "@/lib/data/pos-users";
+import { createPosUser, updatePosUser, type StoreUserRow } from "@/lib/data/pos-users";
 import { hasErrors, type FieldErrors } from "@/lib/setup/validation";
 import { createClient } from "@/lib/supabase/client";
+import { readMirroredPosUsers, syncPosUsers } from "@/lib/sync/pos-users-sync";
 import { useDomainSync } from "@/providers/AppSyncProvider";
 import type { UserRole } from "@/types/database";
 
@@ -128,6 +129,27 @@ function UserEditor({
   const [permissions, setPermissions] = useState<PosPermissions>(
     user.role === "admin" ? DEFAULT_CASHIER_PERMISSIONS : user.permissions,
   );
+  // Follow edits made on other devices unless this form has unsaved input.
+  const remoteKey = JSON.stringify([user.full_name, user.role, user.permissions]);
+  const [base, setBase] = useState({ key: remoteKey, user });
+  if (base.key !== remoteKey) {
+    const before = base.user;
+    const beforePermissions = before.role === "admin" ? DEFAULT_CASHIER_PERMISSIONS : before.permissions;
+    const untouched =
+      fullName === (before.full_name ?? "") &&
+      role === before.role &&
+      JSON.stringify(permissions) === JSON.stringify(beforePermissions);
+    const saved =
+      fullName.trim() === (user.full_name ?? "") &&
+      role === user.role &&
+      (role === "admin" || JSON.stringify(permissions) === JSON.stringify(user.permissions));
+    setBase({ key: remoteKey, user });
+    if (untouched || saved) {
+      setFullName(user.full_name ?? "");
+      setRole(user.role);
+      setPermissions(user.role === "admin" ? DEFAULT_CASHIER_PERMISSIONS : user.permissions);
+    }
+  }
   const [nameError, setNameError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Feedback>({});
   const [password, setPassword] = useState("");
@@ -340,16 +362,42 @@ export function UsersSettingsPanel({ actorId }: { actorId: string }) {
   const [users, setUsers] = useState<StoreUserRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const refresh = useCallback(async () => {
-    const result = await listPosUsers(createClient());
+    const result = await syncPosUsers(createClient());
     if (result.ok) {
       setUsers(result.users);
       setError(null);
-    } else {
-      setError(result.error);
+      return;
     }
+    const mirrored = await readMirroredPosUsers();
+    setUsers((current) => current ?? (mirrored.length > 0 ? mirrored : null));
+    setError(result.error);
   }, []);
+
+  async function refreshNow() {
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  useEffect(() => {
+    function onFocus() {
+      if (document.visibilityState === "visible") {
+        void refresh();
+      }
+    }
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [refresh]);
 
   const afterChange = useCallback(async () => {
     await refresh();
@@ -360,14 +408,20 @@ export function UsersSettingsPanel({ actorId }: { actorId: string }) {
 
   return (
     <div className="space-y-6">
-      <SettingsSection title="المستخدمون والصلاحيات" flush>
+      <SettingsSection
+        title="المستخدمون والصلاحيات"
+        flush
+        action={
+          <button type="button" disabled={refreshing} onClick={() => void refreshNow()} className="btn-secondary">
+            <Icon icon={RotateCw} />
+            {refreshing ? "جارٍ التحديث..." : "تحديث القائمة"}
+          </button>
+        }
+      >
         {error ? (
-          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-6 sm:px-6">
+          <div className="space-y-2 px-5 py-6 sm:px-6">
             <SettingsFeedback error={error} />
-            <button type="button" onClick={() => void refresh()} className="btn-secondary">
-              <Icon icon={RotateCw} />
-              إعادة المحاولة
-            </button>
+            {users ? <p className="text-muted">تُعرض آخر قائمة محفوظة على هذا الجهاز.</p> : null}
           </div>
         ) : null}
         {users === null ? (

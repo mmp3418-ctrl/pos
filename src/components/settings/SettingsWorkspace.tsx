@@ -35,21 +35,13 @@ import { ThemeSwitcher } from "@/components/settings/ThemeSwitcher";
 import { UsersSettingsPanel } from "@/components/settings/UsersSettingsPanel";
 import {
   loadStoreSettings,
-  saveStoreOptions,
-  writeSettingsColumns,
-  updateStoreSettings,
   withSettingsDefaults,
   type DiscountMode,
   type LiveStoreSettings,
+  type StoreSettingsUpdate,
 } from "@/lib/data/settings";
-import {
-  MAX_ACTIVITY_LENGTH,
-  MAX_RECEIPT_COPIES,
-  loadLocalOverrides,
-  saveLocalOverrides,
-  type LocalIdentity,
-} from "@/lib/settings/options";
-import { afterSuccessfulMutation } from "@/lib/data/mutate";
+import { describeDualWrite, saveStoreAndAdminDualWrite } from "@/lib/dual-write-settings";
+import { MAX_ACTIVITY_LENGTH, MAX_RECEIPT_COPIES } from "@/lib/settings/options";
 import { uploadStoreLogo } from "@/lib/uploads/upload-logo";
 import { createClient } from "@/lib/supabase/client";
 import { writeModuleCache } from "@/lib/cache/session-cache";
@@ -100,13 +92,6 @@ const INVOICE_TOGGLES: Array<[ToggleKey, string]> = [
 
 const COPY_CHOICES = Array.from({ length: MAX_RECEIPT_COPIES }, (_, index) => index + 1);
 
-function syncLocalIdentity(patch: LocalIdentity) {
-  const { identity } = loadLocalOverrides();
-  if (identity) {
-    saveLocalOverrides({ identity: { ...identity, ...patch } });
-  }
-}
-
 export function SettingsWorkspace({
   initial,
   initialTab,
@@ -128,7 +113,6 @@ export function SettingsWorkspace({
       const next = await loadStoreSettings(createClient());
       writeModuleCache("settings", next);
       setForm(next);
-      setError(null);
     } catch {
       setError("تعذر تحديث إعدادات المتجر.");
     }
@@ -140,7 +124,13 @@ export function SettingsWorkspace({
 
   useDomainSync(["settings"], refresh);
 
-  async function saveEntity(event: FormEvent<HTMLFormElement>) {
+  async function persist(settings: StoreSettingsUpdate) {
+    const feedback = describeDualWrite(await saveStoreAndAdminDualWrite({ settings }));
+    setError(feedback.error ?? null);
+    setSuccess(feedback.success ?? null);
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>, settings: StoreSettingsUpdate) {
     event.preventDefault();
     if (pending) {
       return;
@@ -149,51 +139,29 @@ export function SettingsWorkspace({
     setPending(true);
     setError(null);
     setSuccess(null);
+    try {
+      await persist(settings);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "تعذر حفظ الإعدادات.");
+    } finally {
+      setPending(false);
+    }
+  }
 
-    const db = createClient();
-    const identity = {
+  function saveEntity(event: FormEvent<HTMLFormElement>) {
+    void save(event, {
       store_name: form.store_name.trim(),
       phone: form.phone,
       address: form.address,
       currency_code: form.currency_code.toUpperCase(),
-    };
-    const result = await updateStoreSettings(db, {
-      ...identity,
-      logo_url: form.logo_url,
       low_stock_threshold: form.low_stock_threshold,
       barcode_prefix: form.barcode_prefix.toUpperCase(),
+      business_activity: form.business_activity?.trim() || null,
     });
-
-    if (result.error) {
-      setPending(false);
-      setError(result.error);
-      return;
-    }
-
-    syncLocalIdentity(identity);
-    const options = await saveStoreOptions(db, { business_activity: form.business_activity });
-    setPending(false);
-    if (options.error) {
-      setError(options.error);
-      return;
-    }
-
-    setSuccess("تم حفظ إعدادات المنشأة.");
-    await refresh();
   }
 
-  async function saveInvoices(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending) {
-      return;
-    }
-
-    setPending(true);
-    setError(null);
-    setSuccess(null);
-
-    const db = createClient();
-    const result = await updateStoreSettings(db, {
+  function saveInvoices(event: FormEvent<HTMLFormElement>) {
+    void save(event, {
       receipt_header: form.receipt_header,
       receipt_footer: form.receipt_footer,
       invoice_header: form.invoice_header,
@@ -203,22 +171,9 @@ export function SettingsWorkspace({
       default_discount_type: form.default_discount_type,
       auto_print_receipt: form.auto_print_receipt,
       invoice_prefix: form.invoice_prefix.toUpperCase(),
-    });
-    const options = await saveStoreOptions(db, {
       receipt_copies: form.receipt_copies,
       show_sku_on_receipt: form.show_sku_on_receipt,
-      show_tax_on_invoice: form.show_tax_on_invoice,
     });
-
-    setPending(false);
-    const failure = result.error ?? options.error;
-    if (failure) {
-      setError(failure);
-      return;
-    }
-
-    setSuccess("تم حفظ إعدادات الفواتير.");
-    await refresh();
   }
 
   async function handleLogoChange(file: File | undefined) {
@@ -231,26 +186,16 @@ export function SettingsWorkspace({
     setSuccess(null);
 
     try {
-      const supabase = createClient();
-      const uploaded = await uploadStoreLogo(supabase, file);
+      const uploaded = await uploadStoreLogo(createClient(), file);
       if (!uploaded.ok) {
         setError(uploaded.error);
         return;
       }
-
-      const written = await writeSettingsColumns(supabase, { logo_url: uploaded.url });
-      if (!written.includes("logo_url")) {
-        setError("رُفع الشعار لكن تعذر حفظ رابطه في إعدادات المتجر.");
-        return;
-      }
-
-      syncLocalIdentity({ logo_url: uploaded.url });
       setForm((current) => ({ ...current, logo_url: uploaded.url }));
-      setSuccess("تم تحديث الشعار.");
-      await afterSuccessfulMutation("update_settings");
+      await persist({ logo_url: uploaded.url });
     } catch (cause) {
       console.warn("logo change failed", cause);
-      setError("تعذر رفع الشعار. تحقق من الشبكة ثم أعد المحاولة.");
+      setError(cause instanceof Error ? cause.message : "تعذر رفع الشعار.");
     } finally {
       setLogoPending(false);
     }

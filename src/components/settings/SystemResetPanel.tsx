@@ -7,6 +7,7 @@ import { SettingsFeedback, SettingsSection } from "@/components/settings/Setting
 import { SetupField } from "@/components/setup/SetupField";
 import { Dialog } from "@/components/ui/Dialog";
 import { Icon } from "@/components/ui/Icon";
+import { countUnsynced } from "@/lib/offline/reconnect-sync";
 import { hydrateOfflineSales, pendingOfflineSales } from "@/lib/pos/offline-queue";
 import { clearDeviceDataAndRestart, requestSystemReset } from "@/lib/setup/client";
 import { RESET_CONFIRMATION, isResetConfirmed } from "@/lib/setup/validation";
@@ -37,7 +38,10 @@ export function SystemResetPanel() {
     setError(null);
     setUnsynced(pendingOfflineSales().length);
     setOpen(true);
-    void hydrateOfflineSales().then((sales) => setUnsynced(pendingOfflineSales(sales).length));
+    void hydrateOfflineSales()
+      .then(() => countUnsynced())
+      .then(setUnsynced)
+      .catch((cause: unknown) => console.warn("counting unsynced operations failed", cause));
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -63,7 +67,7 @@ export function SystemResetPanel() {
           return;
         }
       }
-      await clearDeviceDataAndRestart();
+      await clearDeviceDataAndRestart(!localOnly && !keepProfiles);
     } catch (cause) {
       console.warn("system reset failed", cause);
       setError("انقطع الاتصال أثناء التصفير. أعد تحميل الصفحة للتحقق قبل المحاولة مجددًا.");
@@ -77,7 +81,7 @@ export function SystemResetPanel() {
   return (
     <SettingsSection
       title="تصفير المنظومة"
-      description="يمسح البيانات ويعيد تشغيل المنظومة من شاشة الإعداد الأول. نزّل نسخة احتياطية قبل المتابعة."
+      description="يمسح البيانات ويعيد تشغيل المنظومة. نزّل نسخة احتياطية قبل المتابعة."
       action={
         <button type="button" disabled={blocked} onClick={start} className="btn-secondary">
           <Icon icon={RotateCcw} />
@@ -97,7 +101,7 @@ export function SystemResetPanel() {
         <form className="space-y-5" onSubmit={handleSubmit} noValidate>
           <p className="leading-7">
             {localOnly
-              ? "ستُمسح بيانات هذا الجهاز فقط: التخزين المحلي والسلال المعلّقة والتفضيلات. تبقى بيانات قاعدة البيانات كما هي، ثم تبدأ شاشة الإعداد الأول."
+              ? "ستُمسح بيانات هذا الجهاز فقط: التخزين المحلي والسلال المعلّقة والتفضيلات. تبقى بيانات قاعدة البيانات كما هي، ثم تفتح شاشة تسجيل الدخول."
               : "ستُحذف نهائيًا كل المنتجات والمبيعات والعملاء والديون والمصروفات والورديات والمشتريات، وتُمسح بيانات هذا الجهاز. لا يمكن التراجع عن ذلك."}
           </p>
 
@@ -112,8 +116,8 @@ export function SystemResetPanel() {
             <fieldset className="space-y-2">
               <legend className="mb-2 font-medium">حسابات المستخدمين</legend>
               {[
-                { keep: true, label: "الإبقاء على الحسابات الحالية" },
-                { keep: false, label: "حذف الحسابات وإنشاء مدير جديد" },
+                { keep: true, label: "الإبقاء على الحسابات الحالية والعودة إلى تسجيل الدخول" },
+                { keep: false, label: "حذف الحسابات وبدء الإعداد الأول" },
               ].map((option) => (
                 <label key={option.label} className="flex min-h-11 cursor-pointer items-center gap-3">
                   <input

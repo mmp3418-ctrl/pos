@@ -13,8 +13,8 @@ const MODE_ICONS: Record<ColorMode, LucideIcon> = {
   system: Monitor,
 };
 
-export function ColorModeSwitcher() {
-  const { colorMode, setColorMode } = useAppSync();
+export function ColorModeSwitcher({ onChange }: { onChange: (mode: ColorMode) => void }) {
+  const { colorMode } = useAppSync();
 
   return (
     <div className="segmented" role="group" aria-label="وضع العرض">
@@ -23,7 +23,7 @@ export function ColorModeSwitcher() {
           key={mode}
           type="button"
           aria-pressed={colorMode === mode}
-          onClick={() => setColorMode(mode)}
+          onClick={() => onChange(mode)}
         >
           <Icon icon={MODE_ICONS[mode]} size="sm" />
           {COLOR_MODE_LABELS[mode]}
@@ -97,7 +97,7 @@ export function ColorModeMenu() {
               type="button"
               aria-pressed={colorMode === mode}
               onClick={() => {
-                setColorMode(mode);
+                void setColorMode(mode);
                 setOpen(false);
                 triggerRef.current?.focus();
               }}

@@ -216,25 +216,12 @@ export function LogoStep({
 export function AdminStep({
   values,
   errors,
-  existingUsername,
   onChange,
 }: {
   values: AdminSetupInput;
   errors: FieldErrors<keyof AdminSetupInput>;
-  existingUsername: string | null;
   onChange: (key: keyof AdminSetupInput, value: string) => void;
 }) {
-  if (existingUsername) {
-    return (
-      <dl className="rounded-xl border border-border px-4 py-3">
-        <dt className="text-muted">ستتابع بحساب المدير هذا</dt>
-        <dd className="mt-1 font-medium">
-          <bdi>{existingUsername}</bdi>
-        </dd>
-      </dl>
-    );
-  }
-
   return (
     <fieldset className="min-w-0 space-y-5">
       <legend className="sr-only">بيانات حساب المدير</legend>

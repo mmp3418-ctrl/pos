@@ -4,21 +4,21 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, RotateCw, Store } from "lucide-react";
 
 import { SettingsFeedback } from "@/components/settings/SettingsSection";
-import { SetupSignIn } from "@/components/setup/SetupSignIn";
+import { SetupResultView } from "@/components/setup/SetupResultView";
 import { ActivityStep, AdminStep, DetailsStep, LogoStep } from "@/components/setup/SetupSteps";
 import { Icon } from "@/components/ui/Icon";
-import { signOut } from "@/lib/auth/pos-auth";
+import type { DualWriteResult } from "@/lib/dual-write-settings";
+import { hydrateLocalSettings } from "@/lib/settings/local-store";
+import type { SetupAccess } from "@/lib/setup/access";
 import { fetchSetupStatus, submitSetup } from "@/lib/setup/client";
-import type { SetupStatus } from "@/lib/setup/contract";
-import { saveLocalSetupFlag } from "@/lib/setup/state";
 import {
+  BUSINESS_CATEGORIES,
   hasErrors,
   validateActivity,
   validateAdminSetup,
   validateStoreDetails,
   validateStoreSetup,
   type AdminSetupInput,
-  type AdminSetupValues,
   type FieldErrors,
   type StoreSetupInput,
 } from "@/lib/setup/validation";
@@ -31,12 +31,34 @@ const NETWORK_ERROR = "تعذر الاتصال بالخادم. تحقق من ا�
 
 type Logo = { file: File; url: string };
 
-function enterDashboard() {
-  window.location.replace("/");
+function leaveSetup() {
+  window.location.replace("/login");
+}
+
+/** Refills the form from an onboarding attempt that never reached the database. */
+async function readUnsyncedDraft(): Promise<StoreSetupInput | null> {
+  const record = await hydrateLocalSettings();
+  if (!record?.pending_db_sync || record.pending.setup_completed !== true) {
+    return null;
+  }
+  const text = (key: string) => {
+    const value = record.settings[key];
+    return typeof value === "string" ? value : "";
+  };
+  const activity = text("business_activity");
+  const known = BUSINESS_CATEGORIES.find((entry) => entry.label === activity);
+  return {
+    category: known?.id ?? (activity ? "other" : ""),
+    custom_activity: known ? "" : activity,
+    store_name: text("store_name"),
+    phone: text("phone"),
+    address: text("address"),
+    currency_code: text("currency_code") || "LYD",
+  };
 }
 
 export function SetupWizard() {
-  const [status, setStatus] = useState<SetupStatus | null>(null);
+  const [status, setStatus] = useState<SetupAccess | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [step, setStep] = useState(0);
   const [store, setStore] = useState<StoreSetupInput>({
@@ -53,20 +75,21 @@ export function SetupWizard() {
   const [logo, setLogo] = useState<Logo | null>(null);
   const [logoError, setLogoError] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
-  const [finished, setFinished] = useState<{ message: string; next: string } | null>(null);
+  const [finished, setFinished] = useState<DualWriteResult | null>(null);
   const [pending, setPending] = useState(false);
   const submitting = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   const load = useCallback(async () => {
-    setLoadError(null);
-    setStatus(null);
     try {
       const next = await fetchSetupStatus();
-      if (next.access === "done") {
-        await saveLocalSetupFlag(true);
-        enterDashboard();
+      if (next === "done") {
+        leaveSetup();
         return;
+      }
+      const draft = await readUnsyncedDraft();
+      if (draft) {
+        setStore((current) => (current.store_name ? current : draft));
       }
       setStatus(next);
     } catch (cause) {
@@ -77,7 +100,8 @@ export function SetupWizard() {
   }, []);
 
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
   }, [load]);
 
   useEffect(() => {
@@ -104,11 +128,6 @@ export function SetupWizard() {
     setLogo({ file, url: URL.createObjectURL(file) });
   }
 
-  async function switchAccount() {
-    await signOut();
-    await load();
-  }
-
   async function finish() {
     if (!status || submitting.current) {
       return;
@@ -120,33 +139,25 @@ export function SetupWizard() {
       goTo(hasErrors(validateActivity(store)) ? 0 : 1);
       return;
     }
-    let account: AdminSetupValues | null = null;
-    if (status.access === "create") {
-      const checked = validateAdminSetup(admin);
-      setAdminErrors(checked.ok ? {} : checked.errors);
-      if (!checked.ok) {
-        goTo(3);
-        return;
-      }
-      account = checked.values;
+    const checked = validateAdminSetup(admin);
+    setAdminErrors(checked.ok ? {} : checked.errors);
+    if (!checked.ok) {
+      goTo(3);
+      return;
     }
 
     submitting.current = true;
     setPending(true);
     setError(null);
 
-    const result = await submitSetup(validated.values, account, logo?.file ?? null);
+    const result = await submitSetup(validated.values, checked.values, logo?.file ?? null);
+    if (!result.ok && result.step === "done") {
+      leaveSetup();
+      return;
+    }
     if (result.ok) {
-      if (!result.warning) {
-        enterDashboard();
-        return;
-      }
-      setFinished({ message: result.warning, next: result.next });
+      setFinished(result.saved);
     } else {
-      if (result.adminCreated && account) {
-        setStatus({ access: "resume", username: account.username });
-        setAdmin(EMPTY_ADMIN);
-      }
       if (result.step === "logo") {
         goTo(2);
         setLogoError(result.error);
@@ -172,7 +183,6 @@ export function SetupWizard() {
     }
   }
 
-  const access = status?.access;
   const validatedStore = validateStoreSetup(store);
   const storeProps = {
     values: store,
@@ -196,12 +206,19 @@ export function SetupWizard() {
         {loadError ? (
           <div className="space-y-5">
             <SettingsFeedback error={loadError} />
-            <button type="button" onClick={() => void load()} className="btn-secondary">
+            <button
+              type="button"
+              onClick={() => {
+                setLoadError(null);
+                void load();
+              }}
+              className="btn-secondary"
+            >
               <Icon icon={RotateCw} />
               إعادة المحاولة
             </button>
           </div>
-        ) : !status || !access ? (
+        ) : !status ? (
           <div role="status" className="min-h-72 space-y-4">
             <p className="text-muted">جارٍ تجهيز الإعداد...</p>
             <div aria-hidden="true" className="grid grid-cols-2 gap-3">
@@ -211,25 +228,7 @@ export function SetupWizard() {
             </div>
           </div>
         ) : finished ? (
-          <div className="space-y-5">
-            <SettingsFeedback success={finished.message} />
-            <button
-              type="button"
-              onClick={() => window.location.replace(finished.next)}
-              className="btn-primary w-full"
-            >
-              متابعة
-            </button>
-          </div>
-        ) : access === "signin" ? (
-          <SetupSignIn onSignedIn={() => void load()} />
-        ) : access === "forbidden" ? (
-          <div className="space-y-5">
-            <SettingsFeedback error="إعداد المنظومة متاح لحساب المدير فقط." />
-            <button type="button" onClick={() => void switchAccount()} className="btn-secondary">
-              الدخول بحساب آخر
-            </button>
-          </div>
+          <SetupResultView initial={finished} onEdit={() => setFinished(null)} />
         ) : (
           <form onSubmit={handleSubmit} noValidate>
             <ol className="grid grid-cols-4 gap-2" aria-label="خطوات الإعداد">
@@ -273,7 +272,6 @@ export function SetupWizard() {
                 <AdminStep
                   values={admin}
                   errors={adminErrors}
-                  existingUsername={access === "resume" ? status.username : null}
                   onChange={(key, value) => {
                     setAdmin((current) => ({ ...current, [key]: value }));
                     setAdminErrors((current) => ({ ...current, [key]: undefined }));

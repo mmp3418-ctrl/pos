@@ -3,10 +3,16 @@ import { afterSuccessfulMutation } from "@/lib/data/mutate";
 import { getCurrencyScale, minorToDecimalString, parseMoneyInput } from "@/lib/money";
 import { loadStoreSettings } from "@/lib/data/settings";
 import { expectedCashMinor } from "@/lib/math";
-import { loadOpenShift, openShift } from "@/lib/pos/shifts";
+import { submitOperation } from "@/lib/offline/engine";
+import { readerFor } from "@/lib/offline/reader";
+import { loadOpenShift as readOpenShift, openShift } from "@/lib/pos/shifts";
 import { isMissingColumn } from "@/lib/sales/schema";
 
-export { loadOpenShift, openShift };
+export { openShift };
+
+export async function loadOpenShift(db: AppDb, userId: string) {
+  return readOpenShift(await readerFor(db, ["shifts"]), userId);
+}
 
 export type LiveShift = {
   id: string;
@@ -23,6 +29,19 @@ export async function openCashierShift(
   userId: string,
   openingCash: string,
 ) {
+  const local = await submitOperation((id, at) => ({
+    kind: "shift_open",
+    payload: { id, user_id: userId, opening_cash: openingCash, opened_at: at },
+  }));
+  if (local) {
+    if (local.item?.kind !== "shift_open") {
+      return { shift: null, error: local.error };
+    }
+    const { id, opened_at } = local.item.payload;
+    const synced = local.item.result?.shift_id;
+    return { shift: { id: typeof synced === "string" ? synced : id, opened_at, status: "open" as const }, error: null };
+  }
+
   const result = await openShift(db, userId, openingCash);
   if (result.shift) {
     await afterSuccessfulMutation("open_shift");
@@ -31,12 +50,13 @@ export async function openCashierShift(
 }
 
 export async function loadLiveShift(
-  db: AppDb,
+  remote: AppDb,
   userId: string,
   currency: string,
   locale: string,
 ): Promise<LiveShift | null> {
-  const { shift } = await loadOpenShift(db, userId);
+  const db = await readerFor(remote, ["shifts", "sales", "expenses"]);
+  const { shift } = await readOpenShift(db, userId);
   if (!shift) {
     return null;
   }
@@ -103,11 +123,30 @@ export async function closeShift(
   db: AppDb,
   input: { shiftId: string; closingCash: string; notes?: string | null },
 ): Promise<{ error: string | null }> {
-  const store = await loadStoreSettings(db);
+  const store = await loadStoreSettings(await readerFor(db, [], { localOnly: true }));
   const scale = getCurrencyScale(store.currency_code, store.locale);
   const closingMinor = parseMoneyInput(input.closingCash, scale);
   if (closingMinor === null || closingMinor < 0) {
     return { error: "أدخل نقد الإغلاق الفعلي." };
+  }
+
+  const local = await submitOperation((_id, at, { tables, meta }) => {
+    const shift = tables.shifts.get(meta.ids[input.shiftId] ?? input.shiftId);
+    return {
+      kind: "shift_close",
+      payload: {
+        id: input.shiftId,
+        client_sync_id: String(shift?.client_sync_id ?? input.shiftId),
+        user_id: String(shift?.cashier_id ?? ""),
+        opening_cash: String(shift?.opening_cash ?? "0"),
+        closing_cash: minorToDecimalString(closingMinor, scale),
+        closed_at: at,
+        notes: input.notes ?? null,
+      },
+    };
+  });
+  if (local) {
+    return { error: local.error };
   }
 
   const { error } = await db.rpc("close_shift", {

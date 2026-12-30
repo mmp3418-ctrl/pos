@@ -99,20 +99,18 @@ export async function listPosUsers(
   if (error) {
     return { ok: false, error: describeRpcError("list_pos_users", error, "تعذر تحميل المستخدمين.") };
   }
-  if (data !== null && !Array.isArray(data)) {
+  const body = asRecord(data);
+  const rows = body && body.ok !== false && Array.isArray(body.users) ? body.users : data;
+  if (rows !== null && !Array.isArray(rows)) {
     return { ok: false, error: "تعذر تحميل المستخدمين." };
   }
 
-  const users = (data ?? []).flatMap((row) => {
+  const users = (rows ?? []).flatMap((row) => {
     const user = parsePosUser(row);
     const lastLogin = asRecord(row)?.last_login_at;
     return user ? [{ ...user, last_login_at: typeof lastLogin === "string" ? lastLogin : null }] : [];
   });
   return { ok: true, users };
-}
-
-export function hasActiveAdmin(users: PosUser[]): boolean {
-  return users.some((user) => user.role === "admin" && user.is_active);
 }
 
 export async function createPosUser(

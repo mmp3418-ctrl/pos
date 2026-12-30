@@ -30,6 +30,15 @@ export function isBrowserOffline(): boolean {
   return lastState.online === false;
 }
 
+/** Records what an ordinary request learned about the connection. */
+export function reportConnectivity(online: boolean): void {
+  const changed = lastState.online !== online;
+  lastState = { online, checkedAt: Date.now() };
+  if (changed) {
+    notify();
+  }
+}
+
 export async function pingSupabaseReachability(): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     lastState = { online: false, checkedAt: Date.now() };

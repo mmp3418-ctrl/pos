@@ -1,25 +1,18 @@
+import { MIRRORED_TABLES } from "@/lib/offline/tables";
+
 const DB_NAME = "manzuma-offline";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const OFFLINE_STORES = {
   kv: "kv",
   products: "products",
   storeSettings: "store_settings",
+  posUsers: "pos_users",
   profiles: "profiles",
   heldCarts: "held_carts",
   offlineSalesQueue: "offline_sales_queue",
+  syncQueue: "sync_queue",
 } as const;
-
-export type OfflineProductRecord = {
-  id: string;
-  name: string;
-  barcode: string | null;
-  price: number;
-  wholesale_price: number;
-  stock_qty: number;
-  category_id?: string | null;
-  is_active?: boolean;
-};
 
 export type OfflineHeldCartRecord = {
   id: string;
@@ -35,7 +28,7 @@ export type OfflineSaleQueueRecord = {
   payload: unknown;
 };
 
-function canUseIdb(): boolean {
+export function canUseIdb(): boolean {
   return typeof window !== "undefined" && typeof window.indexedDB !== "undefined";
 }
 
@@ -49,22 +42,51 @@ function ensureStore(
   }
 }
 
-export function openOfflineDb(): Promise<IDBDatabase> {
+let connection: Promise<IDBDatabase> | null = null;
+
+function connect(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = window.indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result;
       ensureStore(db, OFFLINE_STORES.kv);
-      ensureStore(db, OFFLINE_STORES.products, { keyPath: "id" });
       ensureStore(db, OFFLINE_STORES.storeSettings, { keyPath: "id" });
       ensureStore(db, OFFLINE_STORES.profiles, { keyPath: "id" });
       ensureStore(db, OFFLINE_STORES.heldCarts, { keyPath: "id" });
       ensureStore(db, OFFLINE_STORES.offlineSalesQueue, { keyPath: "id" });
+      ensureStore(db, OFFLINE_STORES.posUsers, { keyPath: "id" });
+      ensureStore(db, OFFLINE_STORES.syncQueue, { keyPath: "id" });
+      for (const table of MIRRORED_TABLES) {
+        ensureStore(db, table, { keyPath: "id" });
+      }
+      // Earlier versions kept a reduced catalog here; the next pull refills it.
+      if (event.oldVersion > 0 && event.oldVersion < 3) {
+        request.transaction?.objectStore(OFFLINE_STORES.products).clear();
+      }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      const forget = () => {
+        connection = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        forget();
+      };
+      db.onclose = forget;
+      resolve(db);
+    };
     request.onerror = () =>
       reject(request.error ?? new Error("تعذر فتح التخزين المحلي."));
   });
+}
+
+export function openOfflineDb(): Promise<IDBDatabase> {
+  connection ??= connect().catch((error: unknown) => {
+    connection = null;
+    throw error;
+  });
+  return connection;
 }
 
 async function withStore<T>(
@@ -120,7 +142,11 @@ export async function kvSet(key: string, value: unknown): Promise<boolean> {
 
 let writesFrozen = false;
 
-/** Drops cached shell and page data while keeping queued sales and frozen snapshots. */
+export function offlineWritesFrozen(): boolean {
+  return writesFrozen;
+}
+
+/** Drops cached shell and page data while keeping queued operations and frozen snapshots. */
 export async function clearCachedShells(): Promise<void> {
   if (!canUseIdb()) {
     return;
@@ -129,17 +155,31 @@ export async function clearCachedShells(): Promise<void> {
   try {
     const db = await openOfflineDb();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([OFFLINE_STORES.kv, OFFLINE_STORES.storeSettings], "readwrite");
+      const tx = db.transaction(
+        [OFFLINE_STORES.kv, OFFLINE_STORES.storeSettings, OFFLINE_STORES.posUsers, OFFLINE_STORES.syncQueue, ...MIRRORED_TABLES],
+        "readwrite",
+      );
       const kv = tx.objectStore(OFFLINE_STORES.kv);
       kv.delete("shell");
       kv.delete("store_settings.current");
       kv.delete(IDBKeyRange.bound("module.", "module.\uffff"));
       tx.objectStore(OFFLINE_STORES.storeSettings).clear();
+      tx.objectStore(OFFLINE_STORES.posUsers).clear();
+      // Unsynced operations keep their working copy; the next account resets it.
+      const queue = tx.objectStore(OFFLINE_STORES.syncQueue).getAll();
+      queue.onsuccess = () => {
+        if ((queue.result as Array<{ status?: string }>).some((item) => item.status !== "synced")) {
+          return;
+        }
+        for (const table of MIRRORED_TABLES) {
+          tx.objectStore(table).clear();
+        }
+        kv.delete(IDBKeyRange.bound("mirror.", "mirror.\uffff"));
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     });
-    db.close();
   } catch (error) {
     console.warn("clearing cached shell failed", error);
   }
@@ -164,7 +204,6 @@ export async function clearOfflineDb(): Promise<boolean> {
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     });
-    db.close();
     return true;
   } catch (error) {
     console.error("clearing offline storage failed", error);
@@ -216,40 +255,36 @@ async function getAll<T>(storeName: string): Promise<T[]> {
   }
 }
 
-export async function persistOfflineProducts(
-  products: OfflineProductRecord[],
-): Promise<boolean> {
-  await kvSet("products.catalog", products);
-  return replaceAll(
-    OFFLINE_STORES.products,
-    products.map((product) => ({ ...product })),
-  );
+export async function persistOfflinePosUsers(users: Array<{ id: string }>): Promise<boolean> {
+  return replaceAll(OFFLINE_STORES.posUsers, users.map((user) => ({ ...user })));
 }
 
-export async function readOfflineProducts(): Promise<OfflineProductRecord[]> {
-  const rows = await getAll<OfflineProductRecord>(OFFLINE_STORES.products);
-  if (rows.length > 0) {
-    return rows;
-  }
-
-  const cached = await kvGet<OfflineProductRecord[]>("products.catalog");
-  return Array.isArray(cached) ? cached : [];
+export async function readOfflinePosUsers<T>(): Promise<T[]> {
+  return getAll<T>(OFFLINE_STORES.posUsers);
 }
 
 export async function persistOfflineStoreSettings(
   settings: Record<string, unknown>,
 ): Promise<boolean> {
+  // The shell placeholder shown before settings load has no name.
+  if (!settings.store_name) {
+    return false;
+  }
   await kvSet("store_settings.current", settings);
   return replaceAll(OFFLINE_STORES.storeSettings, [
-    { id: "current", ...settings },
+    { ...settings, id: "current", remote_id: settings.remote_id ?? settings.id },
   ]);
 }
 
 export async function readOfflineStoreSettings<T>(): Promise<T | null> {
-  const rows = await getAll<T & { id?: string }>(OFFLINE_STORES.storeSettings);
+  const rows = await getAll<T & { id?: string; remote_id?: string | boolean }>(OFFLINE_STORES.storeSettings);
   const current = rows.find((row) => row.id === "current") ?? rows[0];
   if (current) {
-    return current;
+    if (current.remote_id === undefined) {
+      return current;
+    }
+    const { remote_id: id, ...rest } = current;
+    return { ...rest, id } as unknown as T;
   }
   return kvGet<T>("store_settings.current");
 }
@@ -331,60 +366,4 @@ export async function readOfflineSalesQueue<T>(): Promise<T[]> {
   }
   const cached = await kvGet<T[]>("pos.offline-sales");
   return Array.isArray(cached) ? cached : [];
-}
-
-export function normalizeCatalogProducts(input: unknown): OfflineProductRecord[] {
-  if (!input || typeof input !== "object") {
-    return [];
-  }
-
-  const source = input as { products?: unknown };
-  const rows = Array.isArray(source.products)
-    ? source.products
-    : Array.isArray(input)
-      ? input
-      : [];
-
-  return rows.flatMap((row) => {
-    if (!row || typeof row !== "object") {
-      return [];
-    }
-    const product = row as Record<string, unknown>;
-    if (typeof product.id !== "string" || typeof product.name !== "string") {
-      return [];
-    }
-
-    const price =
-      typeof product.sale_price_minor === "number"
-        ? product.sale_price_minor
-        : typeof product.price === "number"
-          ? product.price
-          : 0;
-    const wholesale =
-      typeof product.wholesale_price_minor === "number"
-        ? product.wholesale_price_minor
-        : typeof product.wholesale_price === "number"
-          ? product.wholesale_price
-          : price;
-    const stock =
-      typeof product.stock_qty === "number"
-        ? product.stock_qty
-        : typeof product.stock_qty_milli === "number"
-          ? product.stock_qty_milli / 1000
-          : 0;
-
-    return [
-      {
-        id: product.id,
-        name: product.name,
-        barcode: typeof product.barcode === "string" ? product.barcode : null,
-        price,
-        wholesale_price: wholesale,
-        stock_qty: stock,
-        category_id:
-          typeof product.category_id === "string" ? product.category_id : null,
-        is_active: product.is_active !== false,
-      },
-    ];
-  });
 }

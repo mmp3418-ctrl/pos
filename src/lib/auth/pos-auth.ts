@@ -31,6 +31,7 @@ export async function signOut(): Promise<void> {
     }
   }
   await clearPosSession();
+  navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_SHELLS" });
 }
 
 /** A full page load drops routes prefetched for the previous account. */

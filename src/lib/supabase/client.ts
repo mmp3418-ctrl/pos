@@ -6,6 +6,7 @@ import { requireSupabasePublicConfig } from "@/lib/env";
 import type { Database } from "@/types/database";
 
 let client: SupabaseClient<Database> | null = null;
+let syncClient: SupabaseClient | null = null;
 
 function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const token = readPosSession()?.token;
@@ -16,6 +17,19 @@ function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): Promise
   const headers = new Headers(init?.headers);
   headers.set(POS_SESSION_HEADER, token);
   return fetch(input, { ...init, headers });
+}
+
+/** Untyped client for sync work, which handles its own retries and both schema layouts. */
+export function createSyncClient(): SupabaseClient {
+  if (!syncClient) {
+    const { url, anonKey } = requireSupabasePublicConfig();
+    syncClient = createSupabaseClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "manzuma-sync" },
+      db: { retry: false },
+      global: { fetch: fetchWithSession },
+    });
+  }
+  return syncClient;
 }
 
 export function createClient(): SupabaseClient<Database> {

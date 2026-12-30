@@ -3,6 +3,8 @@ import { afterSuccessfulMutation } from "@/lib/data/mutate";
 import { loadStoreSettings } from "@/lib/data/settings";
 import { loadLiveShift, type LiveShift } from "@/lib/data/shifts";
 import { getCurrencyScale, minorToDecimalString, parseMoneyInput } from "@/lib/money";
+import { submitOperation } from "@/lib/offline/engine";
+import { readerFor } from "@/lib/offline/reader";
 import { isMissingColumn } from "@/lib/sales/schema";
 
 export type ExpenseRow = {
@@ -15,7 +17,7 @@ export type ExpenseRow = {
 };
 
 export async function loadExpensesModule(
-  db: AppDb,
+  remote: AppDb,
   userId: string,
 ): Promise<{
   shift: LiveShift | null;
@@ -24,6 +26,7 @@ export async function loadExpensesModule(
   locale: string;
   timezone: string;
 }> {
+  const db = await readerFor(remote, ["shifts", "sales", "expenses"]);
   const store = await loadStoreSettings(db);
   const scale = getCurrencyScale(store.currency_code, store.locale);
   const shift = await loadLiveShift(db, userId, store.currency_code, store.locale);
@@ -96,7 +99,7 @@ export async function saveExpense(
     return { error: "أدخل تصنيف المصروف." };
   }
 
-  const store = await loadStoreSettings(db);
+  const store = await loadStoreSettings(await readerFor(db, [], { localOnly: true }));
   const scale = getCurrencyScale(store.currency_code, store.locale);
   const amountMinor = parseMoneyInput(input.amount, scale);
   if (amountMinor === null || amountMinor <= 0) {
@@ -110,6 +113,14 @@ export async function saveExpense(
     amount: minorToDecimalString(amountMinor, scale),
     notes: input.notes,
   };
+
+  const local = await submitOperation((id, at) => ({
+    kind: "expense_create",
+    payload: { id, shift_id: input.shiftId, category, amount: payload.amount, notes: input.notes, created_at: at },
+  }));
+  if (local) {
+    return { error: local.error };
+  }
 
   const first = await db.from("expenses").insert(payload);
   const withoutNotes =

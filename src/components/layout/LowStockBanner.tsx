@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { PackageMinus, X } from "lucide-react";
 
 import { Icon } from "@/components/ui/Icon";
+import { readerFor } from "@/lib/offline/reader";
 import { enabledRoutesOf, isPathEnabled } from "@/lib/settings/enabled-routes";
 import { createClient } from "@/lib/supabase/client";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
@@ -23,7 +24,7 @@ function ActiveLowStockBanner({ threshold }: { threshold: number }) {
   const [dismissed, setDismissed] = useState<number | null>(null);
 
   const load = useCallback(async () => {
-    const result = await createClient()
+    const result = await (await readerFor(createClient(), ["products"]))
       .from("products")
       .select("id", { count: "exact", head: true })
       .eq("is_active", true)

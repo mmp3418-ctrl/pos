@@ -1,5 +1,6 @@
 import type { AppDb } from "@/lib/data/db";
 import { getCurrencyScale, majorToMinor } from "@/lib/money";
+import { currentId, readerFor } from "@/lib/offline/reader";
 import type { RefundRecord } from "@/lib/print/documents";
 import { qtyToMilli } from "@/lib/qty";
 import { refundLineTotalMinor } from "@/lib/sales/refund-math";
@@ -17,11 +18,12 @@ function num(value: unknown): number | string {
 }
 
 /** Looks up the SKU or barcode of each product. */
-export async function loadProductCodes(db: AppDb, productIds: string[]): Promise<Record<string, string>> {
+export async function loadProductCodes(remote: AppDb, productIds: string[]): Promise<Record<string, string>> {
   const ids = [...new Set(productIds)].filter(Boolean);
   if (ids.length === 0) {
     return {};
   }
+  const db = await readerFor(remote, ["products"], { localOnly: true });
 
   const withSku = await db.from("products").select("id, sku, barcode").in("id", ids);
   const result = withSku.error
@@ -44,18 +46,19 @@ export async function loadProductCodes(db: AppDb, productIds: string[]): Promise
 
 /** Returns null when the database has no refund records table. */
 export async function loadSaleRefunds(
-  db: AppDb,
+  remote: AppDb,
   details: SaleDetails,
   store: Pick<SalesStore, "currency_code" | "locale">,
   withCodes: boolean,
 ): Promise<RefundRecord[] | null> {
+  const db = await readerFor(remote, ["sale_refunds", "sale_refund_items"], { localOnly: true });
   const scale = getCurrencyScale(store.currency_code, store.locale);
   const minor = (value: unknown) => majorToMinor(num(value), scale);
 
   const refunds = await db
     .from("sale_refunds")
     .select("*")
-    .eq("sale_id", details.sale.id)
+    .eq("sale_id", db === remote ? details.sale.id : await currentId(details.sale.id))
     .order("created_at", { ascending: false })
     .limit(50);
   if (refunds.error) {

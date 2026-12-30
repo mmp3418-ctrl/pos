@@ -146,16 +146,11 @@ export function setLocalThemeOverride(active: boolean): void {
 }
 
 export function resolveStoreTheme(palette: unknown, accent: unknown): StoreTheme {
-  const local = loadLocalTheme();
-  if (local && readStorage(THEME_OVERRIDE_KEY) === "1") {
-    return local;
-  }
-
   if (isThemePalette(palette)) {
     return parseStoreTheme(palette, accent);
   }
 
-  return local ?? DEFAULT_STORE_THEME;
+  return loadLocalTheme() ?? DEFAULT_STORE_THEME;
 }
 
 export function loadLocalColorMode(): ColorMode | null {
@@ -170,6 +165,21 @@ export function saveLocalColorMode(mode: ColorMode): void {
 
   window.localStorage.setItem(COLOR_MODE_STORAGE_KEY, mode);
   window.dispatchEvent(new Event(COLOR_MODE_EVENT));
+}
+
+const STORE_COLOR_MODE_KEY = "manzuma.store-color-mode.v1";
+
+/** Applies each change of the store-wide mode once, keeping a personal choice made since. */
+export function adoptStoreColorMode(mode: ColorMode): void {
+  if (readStorage(STORE_COLOR_MODE_KEY) === mode && loadLocalColorMode()) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(STORE_COLOR_MODE_KEY, mode);
+    saveLocalColorMode(mode);
+  } catch (error) {
+    console.warn("color mode not saved on this device", error);
+  }
 }
 
 export function subscribeColorMode(onChange: () => void): () => void {

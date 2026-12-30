@@ -9,19 +9,17 @@ import {
   SettingsToggle,
 } from "@/components/settings/SettingsSection";
 import { Icon } from "@/components/ui/Icon";
-import { updateStoreSettings } from "@/lib/data/settings";
+import { describeDualWrite, saveStoreAndAdminDualWrite } from "@/lib/dual-write-settings";
 import {
   ROUTE_LABELS,
   TOGGLEABLE_ROUTES,
   saveLocalEnabledRoutes,
   type EnabledRoutes,
 } from "@/lib/settings/enabled-routes";
-import { createClient } from "@/lib/supabase/client";
-import { emitSyncEvent } from "@/lib/sync/bus";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
 export function ModulesSettingsPanel() {
-  const { storeSettings, profile } = useAppSync();
+  const { storeSettings } = useAppSync();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -36,28 +34,14 @@ export function ModulesSettingsPanel() {
     setPending(true);
     setError(null);
     setSuccess(null);
-    saveLocalEnabledRoutes(next, true);
-
-    const result = await updateStoreSettings(createClient(), {
-      enabled_routes: next,
-    });
-
-    setPending(false);
-
-    if (result.error) {
-      emitSyncEvent("settings");
-      if (profile.role === "admin") {
-        setError(`${result.error} طُبّق التغيير على هذا الجهاز.`);
-        return;
-      }
-
-      setSuccess("تم تحديث الأقسام على هذا الجهاز.");
-      return;
-    }
-
     saveLocalEnabledRoutes(next, false);
-    emitSyncEvent("settings");
-    setSuccess(enabled ? "تم تفعيل القسم." : "تم تعطيل القسم.");
+
+    const feedback = describeDualWrite(
+      await saveStoreAndAdminDualWrite({ settings: { enabled_routes: next } }),
+    );
+    setPending(false);
+    setError(feedback.error ?? null);
+    setSuccess(feedback.success ?? null);
   }
 
   return (

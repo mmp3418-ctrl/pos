@@ -1,10 +1,20 @@
 import type { AppDb } from "@/lib/data/db";
 import { afterSuccessfulMutation } from "@/lib/data/mutate";
-import { loadProductsModule } from "@/lib/products/catalog";
+import { submitOperation } from "@/lib/offline/engine";
+import type { Operation } from "@/lib/offline/operations";
+import { readerFor } from "@/lib/offline/reader";
+import { loadProductsModule as readProductsModule } from "@/lib/products/catalog";
 import { getProductErrorMessage } from "@/lib/products/errors";
 import type { AdjustStockArgs, UserRole } from "@/types/database";
 
-export { loadProductsModule };
+export async function loadProductsModule(db: AppDb, role: UserRole) {
+  return readProductsModule(await readerFor(db, ["categories", "products"]), role);
+}
+
+async function queued(build: (id: string) => Operation): Promise<{ error: string | null } | null> {
+  const result = await submitOperation(build);
+  return result && { error: result.error };
+}
 
 export type ProductWritePayload = {
   name: string;
@@ -29,6 +39,15 @@ export async function saveProduct(
 ): Promise<{ error: string | null; productId?: string }> {
   const writePayload = { ...input.payload };
   const barcode = writePayload.barcode?.trim() || null;
+  const fields = { ...writePayload, barcode };
+  const local = await submitOperation((id) =>
+    input.productId
+      ? { kind: "product_update", payload: { id: input.productId, fields } }
+      : { kind: "product_create", payload: { id, fields, opening_stock: input.openingStock ?? "0" } },
+  );
+  if (local) {
+    return local.item ? { error: null, productId: input.productId ?? local.item.id } : { error: local.error };
+  }
 
   if (barcode) {
     let duplicateQuery = db.from("products").select("id").eq("barcode", barcode);
@@ -169,6 +188,10 @@ export async function setProductActive(
   productId: string,
   isActive: boolean,
 ): Promise<{ error: string | null }> {
+  const local = await queued(() => ({ kind: "product_update", payload: { id: productId, fields: { is_active: isActive } } }));
+  if (local) {
+    return local;
+  }
   const { error } = await db
     .from("products")
     .update({ is_active: isActive })
@@ -186,6 +209,13 @@ export async function adjustStock(
   db: AppDb,
   args: AdjustStockArgs,
 ): Promise<{ error: string | null }> {
+  const local = await queued(() => ({
+    kind: "stock_adjust",
+    payload: { product_id: args.p_product_id, qty: String(args.p_qty_delta), type: args.p_movement_type, notes: args.p_notes },
+  }));
+  if (local) {
+    return local;
+  }
   const { error } = await db.rpc("adjust_stock", args);
 
   if (error) {
@@ -200,6 +230,10 @@ export async function createCategory(
   db: AppDb,
   name: string,
 ): Promise<{ error: string | null }> {
+  const local = await queued((id) => ({ kind: "category_create", payload: { id, name } }));
+  if (local) {
+    return local;
+  }
   const { error } = await db.from("categories").insert({ name, is_active: true });
 
   if (error) {
@@ -215,6 +249,10 @@ export async function renameCategory(
   categoryId: string,
   name: string,
 ): Promise<{ error: string | null }> {
+  const local = await queued(() => ({ kind: "category_rename", payload: { id: categoryId, name } }));
+  if (local) {
+    return local;
+  }
   const { error } = await db.from("categories").update({ name }).eq("id", categoryId);
 
   if (error) {
@@ -229,6 +267,10 @@ export async function deleteCategory(
   db: AppDb,
   categoryId: string,
 ): Promise<{ error: string | null }> {
+  const local = await queued(() => ({ kind: "category_delete", payload: { id: categoryId } }));
+  if (local) {
+    return local;
+  }
   const { error } = await db.from("categories").delete().eq("id", categoryId);
 
   if (error) {

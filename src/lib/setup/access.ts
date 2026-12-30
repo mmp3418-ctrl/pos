@@ -1,27 +1,47 @@
-import type { UserRole } from "@/types/database";
+/**
+ * done: the store already has users or a finished setup.
+ * create: an empty store, so the first admin account is created.
+ */
+export type SetupAccess = "done" | "create";
+
+/** Each value is null when the database gave no answer for it. */
+export type RemoteSetupState = {
+  hasUsers: boolean | null;
+  setupCompleted: boolean | null;
+};
 
 /**
- * done: setup already finished.
- * create: no active admin exists, so the first admin account is created.
- * signin: an existing admin must sign in first.
- * forbidden: signed in without permission to finish setup.
- * resume: the signed-in admin finishes setup with the current account.
+ * Whether the store is already in use. Existing users or a finished setup
+ * settle it; null means the database could not say whether users exist.
  */
-export type SetupAccess = "done" | "create" | "signin" | "forbidden" | "resume";
+export function resolveStoreConfigured({ hasUsers, setupCompleted }: RemoteSetupState): boolean | null {
+  if (hasUsers === true || setupCompleted === true) {
+    return true;
+  }
+  return hasUsers === false ? false : null;
+}
 
-export function resolveSetupAccess(input: {
-  hasAdmin: boolean;
-  completed: boolean;
-  actorRole: UserRole | null;
-}): SetupAccess {
-  if (!input.hasAdmin) {
-    return "create";
+/** Reads the answer of has_pos_users, which may be a flag, a count, or an object. */
+export function parseHasUsers(value: unknown): boolean | null {
+  if (typeof value === "boolean") {
+    return value;
   }
-  if (input.completed) {
-    return "done";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value > 0;
   }
-  if (!input.actorRole) {
-    return "signin";
+  if (Array.isArray(value)) {
+    return value.length > 0 ? parseHasUsers(value[0]) : null;
   }
-  return input.actorRole === "admin" ? "resume" : "forbidden";
+  if (value && typeof value === "object") {
+    const body = value as Record<string, unknown>;
+    if (body.ok === false) {
+      return null;
+    }
+    for (const key of ["has_pos_users", "has_users", "exists", "has_admin", "count"]) {
+      if (key in body) {
+        return parseHasUsers(body[key]);
+      }
+    }
+  }
+  return null;
 }

@@ -1,21 +1,14 @@
-import { signIn, signOut } from "@/lib/auth/pos-auth";
-import { readPosSession, restorePosSession } from "@/lib/auth/pos-session";
-import { wipeSessionCache } from "@/lib/cache/session-cache";
-import type { AppDb } from "@/lib/data/db";
-import { createPosUser, hasActiveAdmin, isMissingFunction, listPosUsers } from "@/lib/data/pos-users";
-import { loadFreshStoreSettings, writeSettingsColumns } from "@/lib/data/settings";
-import { clearOfflineDb } from "@/lib/offline-db";
-import { loadLocalOverrides, saveLocalOverrides } from "@/lib/settings/options";
-import { resolveSetupAccess } from "@/lib/setup/access";
-import type { ResetResponse, SetupResult, SetupStatus } from "@/lib/setup/contract";
-import {
-  SETUP_PATH,
-  hydrateLocalSetupFlag,
-  markLocalSetupFlag,
-  parseSetupFlag,
-  resolveSetupCompleted,
-  saveLocalSetupFlag,
-} from "@/lib/setup/state";
+import { signOut } from "@/lib/auth/pos-auth";
+import { readPosSession } from "@/lib/auth/pos-session";
+import { clearSessionCache, wipeSessionCache } from "@/lib/cache/session-cache";
+import { isMissingFunction } from "@/lib/data/pos-users";
+import { saveStoreAndAdminDualWrite } from "@/lib/dual-write-settings";
+import { clearCachedShells, clearOfflineDb } from "@/lib/offline-db";
+import type { SetupAccess } from "@/lib/setup/access";
+import type { ResetResponse, SetupResult } from "@/lib/setup/contract";
+import { checkStoreConfigured } from "@/lib/setup/guard";
+import { readRemoteConfigured } from "@/lib/setup/remote";
+import { SETUP_PATH, markLocalSetupFlag } from "@/lib/setup/state";
 import {
   RESET_CONFIRMATION,
   isResetConfirmed,
@@ -23,167 +16,56 @@ import {
   type StoreSetupValues,
 } from "@/lib/setup/validation";
 import { createClient } from "@/lib/supabase/client";
-import { uploadStoreLogo } from "@/lib/uploads/upload-logo";
+import { validateLogoFile } from "@/lib/uploads/logo";
 
-async function readSetupCompleted(db: AppDb): Promise<boolean> {
-  const local = await hydrateLocalSetupFlag();
-  const status = await db.rpc("get_setup_status").abortSignal(AbortSignal.timeout(10_000));
-  const tracked = status.error ? null : parseSetupFlag(status.data?.setup_completed);
-  if (tracked !== null) {
-    return tracked;
+export async function fetchSetupStatus(): Promise<SetupAccess> {
+  const { configured, remote } = await checkStoreConfigured();
+  if (configured === true) {
+    return "done";
   }
-  const settings = await loadFreshStoreSettings(db);
-  return settings?.setup_completed ?? resolveSetupCompleted(undefined, local);
-}
-
-export async function fetchSetupStatus(): Promise<SetupStatus> {
-  const db = createClient();
-  const stored = await restorePosSession();
-  const listed = await listPosUsers(db);
-  if (!listed.ok) {
-    throw new Error(listed.error);
+  if (!remote) {
+    throw new Error("تعذر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.");
   }
-
-  const hasAdmin = hasActiveAdmin(listed.users);
-  const actor = listed.users.find((user) => user.id === stored?.user.id && user.is_active) ?? null;
-  if (stored && !actor) {
+  // The store has no users, so any session left on this device is void.
+  if (readPosSession()) {
     await signOut();
   }
-
-  const access = resolveSetupAccess({
-    hasAdmin,
-    completed: hasAdmin ? await readSetupCompleted(db) : false,
-    actorRole: actor?.role ?? null,
-  });
-  return { access, username: actor?.username ?? null };
-}
-
-/** Returns false when the database refused the store details. */
-async function saveStoreDetails(
-  db: AppDb,
-  adminId: string,
-  values: StoreSetupValues,
-  logoUrl: string | null,
-): Promise<boolean> {
-  const { business_activity, ...details } = values;
-  const identity = { ...details, logo_url: logoUrl };
-
-  const current = await loadFreshStoreSettings(db);
-  if (current?.setup_tracked) {
-    const { error } = await db.rpc("complete_store_setup", {
-      p_admin_id: adminId,
-      p_values: { ...identity, business_activity },
-    });
-    if (!error) {
-      saveLocalOverrides({ identity: undefined });
-      return true;
-    }
-    console.warn("complete_store_setup failed", error.code);
-    throw new Error("تعذر حفظ بيانات المحل في قاعدة البيانات. أعد المحاولة.");
-  }
-
-  const written = await writeSettingsColumns(db, {
-    ...identity,
-    business_activity,
-    setup_completed: true,
-  });
-  const stored = written.includes("store_name") || written.includes("name");
-  const options = { ...loadLocalOverrides().options };
-  if (written.includes("business_activity")) {
-    delete options.business_activity;
-  } else {
-    options.business_activity = business_activity;
-  }
-
-  const saved = saveLocalOverrides({
-    options: Object.keys(options).length > 0 ? options : undefined,
-    identity: stored ? undefined : identity,
-  });
-  if (!saved && !stored) {
-    throw new Error("تعذر حفظ الإعداد على هذا الجهاز.");
-  }
-  return stored;
+  return "create";
 }
 
 export async function submitSetup(
   values: StoreSetupValues,
-  admin: AdminSetupValues | null,
+  admin: AdminSetupValues,
   logo: File | null,
 ): Promise<SetupResult> {
-  const db = createClient();
-  let adminCreated = false;
-  const fail = (error: string, step: "logo" | "account" | null = null): SetupResult => ({
-    ok: false,
-    error,
-    step,
-    adminCreated,
-  });
-
   try {
-    if (admin) {
-      const listed = await listPosUsers(db);
-      if (!listed.ok) {
-        return fail(listed.error);
-      }
-      if (hasActiveAdmin(listed.users)) {
-        return fail("يوجد حساب مدير بالفعل. أعد تحميل الصفحة وسجّل الدخول به.");
-      }
-
-      const created = await createPosUser(db, {
-        username: admin.username,
-        password: admin.password,
-        fullName: admin.full_name,
-        role: "admin",
-        permissions: null,
-      });
-      if (!created.ok) {
-        return fail(created.error, "account");
-      }
-
-      const signedIn = await signIn(admin.username, admin.password);
-      if (!signedIn.ok) {
-        await saveLocalSetupFlag(false);
-        return {
-          ok: true,
-          warning: "أُنشئ حساب المدير. سجّل الدخول به لإكمال حفظ بيانات المحل.",
-          next: "/login",
-        };
-      }
-      // Keeps this device in setup until the store details are saved.
-      await saveLocalSetupFlag(false);
-      adminCreated = true;
+    // Another device may have finished setup while this form was open.
+    if (navigator.onLine && (await readRemoteConfigured(createClient())) === true) {
+      return { ok: false, error: "تم إعداد المنظومة من جهاز آخر.", step: "done" };
     }
 
-    const user = readPosSession()?.user;
-    if (user?.role !== "admin") {
-      return fail("إعداد المنظومة متاح لحساب المدير فقط.");
-    }
-
-    let logoUrl: string | null = null;
     if (logo) {
-      const uploaded = await uploadStoreLogo(db, logo);
-      if (!uploaded.ok) {
-        return fail(`${uploaded.error} يمكنك أيضًا إزالة الشعار والمتابعة.`, "logo");
+      const check = await validateLogoFile(logo);
+      if (!check.ok) {
+        return { ok: false, error: check.error, step: "logo" };
       }
-      logoUrl = uploaded.url;
     }
 
-    const stored = await saveStoreDetails(db, user.id, values, logoUrl);
-    await saveLocalSetupFlag(true);
-    return {
-      ok: true,
-      warning: stored
-        ? null
-        : "حساب المدير جاهز، لكن قاعدة البيانات لم تقبل حفظ بيانات المحل فحُفظت على هذا الجهاز فقط.",
-      next: "/",
-    };
+    clearSessionCache();
+    await clearCachedShells();
+    const saved = await saveStoreAndAdminDualWrite({
+      settings: { ...values, ...(logo ? {} : { logo_url: null }), setup_completed: true },
+      adminUser: admin,
+      logoFile: logo,
+    });
+    return saved.status === "failed" ? { ok: false, error: saved.error, step: null } : { ok: true, saved };
   } catch (cause) {
     console.warn("setup submit failed", cause);
-    return fail(
-      cause instanceof Error && cause.name === "Error"
-        ? cause.message
-        : "تعذر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.",
-    );
+    return {
+      ok: false,
+      error: cause instanceof Error ? cause.message : "تعذر إكمال الإعداد. أعد المحاولة.",
+      step: null,
+    };
   }
 }
 
@@ -218,7 +100,7 @@ export async function requestSystemReset(
   return { ok: false, error: "تعذر تصفير قاعدة البيانات ولم يُحذف أي شيء." };
 }
 
-export async function clearDeviceDataAndRestart(): Promise<void> {
+export async function clearDeviceDataAndRestart(needsSetup: boolean): Promise<void> {
   await signOut();
   wipeSessionCache();
   await clearOfflineDb();
@@ -227,6 +109,6 @@ export async function clearDeviceDataAndRestart(): Promise<void> {
     const keys = await caches.keys();
     await Promise.all(keys.map((key) => caches.delete(key)));
   }
-  markLocalSetupFlag(false);
-  window.location.replace(SETUP_PATH);
+  markLocalSetupFlag(!needsSetup);
+  window.location.replace(needsSetup ? SETUP_PATH : "/login");
 }

@@ -1,6 +1,8 @@
 import type { AppDb } from "@/lib/data/db";
 import { afterSuccessfulMutation } from "@/lib/data/mutate";
-import { loadPosCatalog } from "@/lib/pos/catalog";
+import { submitOperation } from "@/lib/offline/engine";
+import { readerFor } from "@/lib/offline/reader";
+import { loadPosCatalog as readPosCatalog } from "@/lib/pos/catalog";
 import { getSaleErrorMessage } from "@/lib/pos/errors";
 import { parseCompleteSaleResult } from "@/lib/pos/sale-result";
 import { persistInvoiceSnapshot } from "@/lib/data/invoice-snapshot";
@@ -11,7 +13,50 @@ import type {
   CompleteSaleResult,
 } from "@/types/database";
 
-export { loadPosCatalog };
+export async function loadPosCatalog(db: AppDb) {
+  return readPosCatalog(await readerFor(db, ["categories", "products", "customers"]));
+}
+
+/**
+ * Records a sale on this device and syncs it. `pending` means the database has
+ * not confirmed it yet. Returns null when local storage is unavailable.
+ */
+export async function checkoutSale(
+  args: CompleteSaleArgs,
+  options: { idempotencyKey: string; snapshot: InvoiceIdentitySnapshot },
+): Promise<{ data: CompleteSaleResult | null; error: string | null; pending: boolean } | null> {
+  const local = await submitOperation(
+    (id, at) => ({
+      kind: "sale_complete",
+      payload: {
+        id,
+        shift_id: args.p_shift_id,
+        customer_id: args.p_customer_id,
+        discount: String(args.p_discount),
+        paid_amount: String(args.p_paid_amount),
+        payment_method: args.p_payment_method,
+        items: args.p_items,
+        store_snapshot: { ...options.snapshot },
+        created_at: at,
+      },
+    }),
+    { id: options.idempotencyKey },
+  );
+  if (!local) {
+    return null;
+  }
+  if (!local.item) {
+    return { data: null, error: local.error, pending: false };
+  }
+  const row = local.item.effects.find((effect) => effect.table === "sales")?.insert ?? {};
+  const confirmed = local.item.status === "synced" ? local.item.result ?? {} : {};
+  const known = Object.fromEntries(Object.entries(confirmed).filter(([, value]) => value != null && value !== ""));
+  return {
+    data: parseCompleteSaleResult({ ...row, sale_id: local.item.id, ...known }),
+    error: null,
+    pending: local.item.status !== "synced",
+  };
+}
 
 async function withStoredInvoiceNumber(
   db: AppDb,

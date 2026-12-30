@@ -10,6 +10,8 @@ import {
   loadSessionLockMinutes,
   SESSION_LOCK_EVENT,
 } from "@/lib/settings/session-lock";
+import { emitSyncEvent } from "@/lib/sync/bus";
+import { hydrateWithin } from "@/lib/sync/hydrate";
 
 function subscribeLockMinutes(onStoreChange: () => void) {
   window.addEventListener(SESSION_LOCK_EVENT, onStoreChange);
@@ -71,6 +73,7 @@ export function SessionLockOverlay({ username }: { username: string }) {
 
     setPassword("");
     setLocked(false);
+    void hydrateWithin(result.user).then(() => emitSyncEvent("all"));
   }
 
   if (!locked) {

@@ -14,10 +14,12 @@ import { useRouter } from "next/navigation";
 
 import { signOutAndLeave } from "@/lib/auth/pos-auth";
 import { readPosSession } from "@/lib/auth/pos-session";
-import { writeShellCache } from "@/lib/cache/session-cache";
+import { writeModuleCache, writeShellCache } from "@/lib/cache/session-cache";
+import { localSettingsOverlay, readLocalSettings } from "@/lib/settings/local-store";
 import { saveSessionLockMinutes } from "@/lib/settings/session-lock";
 import {
   DEFAULT_COLOR_MODE,
+  adoptStoreColorMode,
   applyColorMode,
   applyStoreTheme,
   isThemePalette,
@@ -28,49 +30,51 @@ import {
   subscribeColorMode,
   type ColorMode,
 } from "@/lib/settings/theme";
-import {
-  SETUP_PATH,
-  hydrateLocalSetupFlag,
-  markLocalSetupFlag,
-} from "@/lib/setup/state";
+import { checkStoreConfigured } from "@/lib/setup/guard";
 import { loadLiveShellState } from "@/lib/data/session";
 import type { LiveProfile } from "@/lib/data/session";
 import {
-  loadFreshStoreSettings,
   withSettingsDefaults,
-  writeSettingsColumns,
   type LiveStoreSettings,
 } from "@/lib/data/settings";
-import type { LiveShift } from "@/lib/data/shifts";
+import {
+  DUAL_WRITE_RETRY_MS,
+  flushPendingSettings,
+  pullStoreSettings,
+  saveStoreAndAdminDualWrite,
+  type DualWriteResult,
+} from "@/lib/dual-write-settings";
+import { loadLiveShift, type LiveShift } from "@/lib/data/shifts";
+import { isBrowserOffline } from "@/lib/offline/connectivity";
 import { DASHBOARD_ROUTES } from "@/lib/navigation/routes";
 import { createClient } from "@/lib/supabase/client";
 import { domainsOverlap, emitSyncEvent, subscribeSync } from "@/lib/sync/bus";
 import { tableToDomains, type SyncDomain } from "@/lib/sync/domains";
+import { pullModules } from "@/lib/sync/hydrate";
 
 type AppSyncContextValue = {
   storeSettings: LiveStoreSettings;
   profile: LiveProfile;
   activeShift: LiveShift | null;
   colorMode: ColorMode;
-  setColorMode: (mode: ColorMode) => void;
+  setColorMode: (mode: ColorMode, persist?: boolean) => Promise<DualWriteResult | null>;
   emitSyncEvent: typeof emitSyncEvent;
 };
 
 const AppSyncContext = createContext<AppSyncContextValue | null>(null);
 
-const REALTIME_TABLES = [
-  "store_settings",
-  "profiles",
-  "products",
-  "categories",
-  "sales",
-  "customers",
-  "suppliers",
-  "purchases",
-  "shifts",
-  "expenses",
-  "payments",
-] as const;
+// One unpublished table fails its whole channel, so optional tables get their own.
+const REALTIME_GROUPS: ReadonlyArray<readonly string[]> = [
+  ["store_settings", "products", "sales"],
+  ["categories", "customers", "shifts", "expenses"],
+  ["profiles", "suppliers", "purchases", "payments"],
+  ["sale_items"],
+  ["stock_movements"],
+  ["pos_users"],
+];
+const RESYNC_GAP_MS = 1500;
+const MODULE_PULL_DELAY_MS = 1500;
+const USERS_POLL_MS = 60_000;
 
 type AppSyncProviderProps = {
   initialStoreSettings: LiveStoreSettings;
@@ -92,61 +96,78 @@ export function AppSyncProvider({
   const [profile, setProfile] = useState(initialProfile);
   const [activeShift, setActiveShift] = useState(initialShift);
   const refreshTimer = useRef<number | null>(null);
+  const currencyRef = useRef({ code: storeSettings.currency_code, locale: storeSettings.locale });
+  useEffect(() => {
+    currencyRef.current = { code: storeSettings.currency_code, locale: storeSettings.locale };
+  }, [storeSettings.currency_code, storeSettings.locale]);
   const localColorMode = useSyncExternalStore(subscribeColorMode, loadLocalColorMode, () => null);
   const colorMode = localColorMode ?? storeSettings.color_mode ?? DEFAULT_COLOR_MODE;
-  const { setup_completed: setupCompleted, setup_tracked: setupTracked } = storeSettings;
+  const { color_mode: storeColorMode, color_mode_shared: colorModeShared } = storeSettings;
 
   useEffect(() => {
-    // This device's choice wins; the store default seeds devices without one.
+    if (colorModeShared) {
+      adoptStoreColorMode(storeColorMode);
+    }
+  }, [colorModeShared, storeColorMode]);
+
+  useEffect(() => {
     applyColorMode(loadLocalColorMode() ?? colorMode);
   }, [colorMode]);
 
   const setColorMode = useCallback(
-    (mode: ColorMode) => {
+    async (mode: ColorMode, persist = profile.role === "admin") => {
       saveLocalColorMode(mode);
       applyColorMode(mode);
-      if (profile.role === "admin") {
-        void writeSettingsColumns(createClient(), { color_mode: mode });
-      }
+      return persist ? saveStoreAndAdminDualWrite({ settings: { color_mode: mode } }) : null;
     },
     [profile.role],
   );
 
+  const flushSettings = useCallback(() => {
+    if (navigator.onLine) {
+      flushPendingSettings().catch((cause) => console.warn("settings sync failed", cause));
+    }
+  }, []);
+
   useEffect(() => {
+    if (!profile.id) {
+      return;
+    }
+    flushSettings();
+    window.addEventListener("online", flushSettings);
+    window.addEventListener("focus", flushSettings);
+    const timer = window.setInterval(flushSettings, DUAL_WRITE_RETRY_MS);
+    return () => {
+      window.removeEventListener("online", flushSettings);
+      window.removeEventListener("focus", flushSettings);
+      window.clearInterval(timer);
+    };
+  }, [flushSettings, profile.id]);
+
+  useEffect(() => {
+    if (!profile.id) {
+      return;
+    }
     let cancelled = false;
     void (async () => {
-      const local = await hydrateLocalSetupFlag();
-      const completed = setupTracked ? setupCompleted : (local ?? setupCompleted);
-      if (cancelled || completed) {
-        return;
+      const { configured, remote } = await checkStoreConfigured();
+      if (!cancelled && remote && configured === false) {
+        await signOutAndLeave();
       }
-
-      // Cached settings can predate a finished setup, so confirm with the database.
-      const fresh = navigator.onLine ? await loadFreshStoreSettings(createClient()) : null;
-      if (cancelled || !fresh) {
-        return;
-      }
-      if (fresh.setup_completed) {
-        setStoreSettings(fresh);
-        return;
-      }
-      markLocalSetupFlag(false);
-      window.location.replace(SETUP_PATH);
-    })();
+    })().catch((cause) => console.warn("setup check failed", cause));
     return () => {
       cancelled = true;
     };
-  }, [setupCompleted, setupTracked]);
+  }, [profile.id]);
 
   useEffect(() => {
-    if (!profile.id || !readPosSession()) {
+    // An empty name marks the placeholder shown before any settings load.
+    if (!profile.id || !readPosSession() || !storeSettings.store_name) {
       return;
     }
 
     writeShellCache({ storeSettings, profile, activeShift });
-    if (storeSettings.session_lock_minutes > 0) {
-      saveSessionLockMinutes(storeSettings.session_lock_minutes);
-    }
+    saveSessionLockMinutes(storeSettings.session_lock_minutes);
     const theme = resolveStoreTheme(
       storeSettings.theme_palette,
       storeSettings.theme_accent,
@@ -164,19 +185,40 @@ export function AppSyncProvider({
   }, [router]);
 
   const refreshShell = useCallback(async () => {
-    const next = await loadLiveShellState(createClient(), profile.id);
-
-    if (!next.profile) {
+    if (!profile.id) {
       return;
     }
-    if (!next.profile.is_active) {
-      await signOutAndLeave();
-      return;
-    }
+    try {
+      if (isBrowserOffline()) {
+        setStoreSettings((current) => {
+          const edits = current.store_name ? localSettingsOverlay(current, readLocalSettings()) : {};
+          return Object.keys(edits).length > 0 ? withSettingsDefaults({ ...current, ...edits }) : current;
+        });
+        setActiveShift(await loadLiveShift(createClient(), profile.id, currencyRef.current.code, currencyRef.current.locale));
+        return;
+      }
+      const [next, fresh] = await Promise.all([
+        loadLiveShellState(createClient(), profile.id),
+        pullStoreSettings(),
+      ]);
 
-    setProfile(next.profile);
-    setStoreSettings(next.storeSettings);
-    setActiveShift(next.activeShift);
+      if (!next.profile) {
+        return;
+      }
+      if (!next.profile.is_active) {
+        await signOutAndLeave();
+        return;
+      }
+
+      setProfile(next.profile);
+      setActiveShift(next.activeShift);
+      setStoreSettings(fresh ?? next.storeSettings);
+      if (fresh) {
+        writeModuleCache("settings", fresh);
+      }
+    } catch (cause) {
+      console.warn("refreshing store state failed", cause);
+    }
   }, [profile.id]);
 
   const scheduleShellRefresh = useCallback(() => {
@@ -190,6 +232,8 @@ export function AppSyncProvider({
   }, [refreshShell]);
 
   useEffect(() => {
+    // The initial values can come from a cache written before this page opened.
+    scheduleShellRefresh();
     return subscribeSync((domains) => {
       if (
         domainsOverlap(
@@ -203,10 +247,35 @@ export function AppSyncProvider({
   }, [scheduleShellRefresh]);
 
   useEffect(() => {
+    if (!profile.id) {
+      return;
+    }
     const supabase = createClient();
-    let channel = supabase.channel("app-sync");
+    let channels: Array<ReturnType<typeof supabase.channel>> = [];
     const pendingDomains = new Set<SyncDomain>();
+    const staleDomains = new Set<SyncDomain>();
     let realtimeTimer: number | null = null;
+    let pullTimer: number | null = null;
+    let lastResync = 0;
+
+    // Keeps the cached copies of pages that are not open current.
+    const stopPulling = subscribeSync((domains) => {
+      for (const domain of domains) {
+        staleDomains.add(domain);
+      }
+      if (pullTimer) {
+        window.clearTimeout(pullTimer);
+      }
+      pullTimer = window.setTimeout(() => {
+        pullTimer = null;
+        const changed = [...staleDomains];
+        staleDomains.clear();
+        const user = readPosSession()?.user;
+        if (user) {
+          pullModules(user, changed).catch((cause) => console.warn("refreshing cached data failed", cause));
+        }
+      }, MODULE_PULL_DELAY_MS);
+    });
 
     function queueRealtime(table: string) {
       for (const domain of tableToDomains(table)) {
@@ -221,59 +290,84 @@ export function AppSyncProvider({
         const domains = [...pendingDomains];
         pendingDomains.clear();
         realtimeTimer = null;
+        flushSettings();
         emitSyncEvent(domains);
       }, 250);
     }
 
-    function attachChannel() {
-      channel = supabase.channel(`app-sync-${Date.now()}`);
-      for (const table of REALTIME_TABLES) {
-        channel.on(
-          "postgres_changes",
-          { event: "*", schema: "public", table },
-          () => {
-            queueRealtime(table);
-          },
-        );
-      }
-      void channel.subscribe();
+    function attachChannels() {
+      const stamp = Date.now();
+      channels = REALTIME_GROUPS.map((tables, index) => {
+        const channel = supabase.channel(`app-sync-${index}-${stamp}`);
+        for (const table of tables) {
+          channel.on(
+            "postgres_changes",
+            { event: "*", schema: "public", table },
+            () => {
+              queueRealtime(table);
+            },
+          );
+        }
+        return channel.subscribe((status) => {
+          if (status === "SUBSCRIBED" && index === 0) {
+            flushSettings();
+          }
+        });
+      });
     }
 
-    attachChannel();
+    function detachChannels() {
+      for (const channel of channels) {
+        void supabase.removeChannel(channel);
+      }
+      channels = [];
+    }
+
+    attachChannels();
 
     function resync() {
+      lastResync = Date.now();
       emitSyncEvent("all");
     }
 
     function reattach() {
-      void supabase.removeChannel(channel);
-      attachChannel();
+      detachChannels();
+      attachChannels();
       resync();
     }
 
     function onVisibility() {
-      if (document.visibilityState === "visible") {
+      // Returning to a tab fires both events.
+      if (document.visibilityState === "visible" && navigator.onLine && Date.now() - lastResync > RESYNC_GAP_MS) {
         resync();
       }
     }
 
-    window.addEventListener("visibilitychange", onVisibility);
+    // Covers databases that do not publish pos_users.
+    const usersTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        emitSyncEvent("profiles");
+      }
+    }, USERS_POLL_MS);
+
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", reattach);
     window.addEventListener("focus", onVisibility);
 
     return () => {
-      window.removeEventListener("visibilitychange", onVisibility);
+      stopPulling();
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", reattach);
       window.removeEventListener("focus", onVisibility);
-      if (refreshTimer.current) {
-        window.clearTimeout(refreshTimer.current);
+      window.clearInterval(usersTimer);
+      for (const timer of [refreshTimer.current, realtimeTimer, pullTimer]) {
+        if (timer) {
+          window.clearTimeout(timer);
+        }
       }
-      if (realtimeTimer) {
-        window.clearTimeout(realtimeTimer);
-      }
-      void supabase.removeChannel(channel);
+      detachChannels();
     };
-  }, []);
+  }, [flushSettings, profile.id]);
 
   const value = useMemo<AppSyncContextValue>(
     () => ({
