@@ -45,14 +45,13 @@ type FormState = {
 function buildInitialState(
   product: CatalogProduct | null,
   scale: number,
-  barcodePrefix: string,
   defaultMinStock: string,
 ): FormState {
   if (!product) {
     return {
       name: "",
       categoryId: "",
-      barcode: generateBarcode(barcodePrefix),
+      barcode: "",
       costPrice: minorToDecimalString(0, scale),
       salePrice: minorToDecimalString(0, scale),
       wholesalePrice: minorToDecimalString(0, scale),
@@ -120,8 +119,8 @@ export function ProductFormModal({
 }: ProductFormModalProps) {
   const scale = getCurrencyScale(store.currency_code, store.locale);
   const initial = useMemo(
-    () => buildInitialState(product, scale, barcodePrefix, defaultMinStock),
-    [barcodePrefix, defaultMinStock, product, scale],
+    () => buildInitialState(product, scale, defaultMinStock),
+    [defaultMinStock, product, scale],
   );
   const [form, setForm] = useState<FormState>(initial);
   const [error, setError] = useState<string | null>(null);
@@ -263,6 +262,7 @@ export function ProductFormModal({
                 <input
                   dir="ltr"
                   value={form.barcode}
+                  placeholder="يُولَّد تلقائيًا إن تُرك فارغًا"
                   onChange={(event) =>
                     setForm((current) => ({ ...current, barcode: event.target.value }))
                   }

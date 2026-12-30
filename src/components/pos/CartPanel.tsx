@@ -158,27 +158,29 @@ export function CartPanel({
             type="button"
             disabled={actionsDisabled}
             aria-pressed={discountMode === "percent"}
+            aria-label="خصم بنسبة مئوية"
             onClick={() => onDiscountModeChange("percent")}
-            className={`min-h-11 px-3 text-sm font-medium disabled:opacity-60 ${
+            className={`min-h-9 px-2 text-sm font-medium disabled:opacity-60 ${
               discountMode === "percent"
                 ? "bg-primary text-primary-foreground"
                 : "bg-surface text-foreground"
             }`}
           >
-            %
+            % نسبة
           </button>
           <button
             type="button"
             disabled={actionsDisabled}
             aria-pressed={discountMode === "amount"}
+            aria-label="خصم بمبلغ ثابت"
             onClick={() => onDiscountModeChange("amount")}
-            className={`min-h-11 px-3 text-sm font-medium disabled:opacity-60 ${
+            className={`min-h-9 px-2 text-sm font-medium disabled:opacity-60 ${
               discountMode === "amount"
                 ? "bg-primary text-primary-foreground"
                 : "bg-surface text-foreground"
             }`}
           >
-            {currency}
+            مبلغ {currency}
           </button>
         </div>
         <input
@@ -186,9 +188,9 @@ export function CartPanel({
           inputMode="decimal"
           value={discountInput}
           disabled={actionsDisabled}
-          aria-label="قيمة الخصم"
+          aria-label={discountMode === "percent" ? "نسبة الخصم" : "مبلغ الخصم"}
           onChange={(event) => onDiscountChange(event.target.value)}
-          className="app-field min-w-0 flex-1"
+          className="app-field min-h-9 min-w-0 flex-1 tabular-nums"
         />
       </div>
 

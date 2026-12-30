@@ -123,7 +123,7 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
               <th>الصنف</th>
               <th>الكمية</th>
               <th>سعر الوحدة</th>
-              {storeSettings.show_discount_on_invoice ? <th>الخصم</th> : null}
+              <th>الخصم</th>
               <th>الإجمالي</th>
             </tr>
           </thead>
@@ -135,11 +135,9 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
                 <td className="tabular-nums">
                   {formatCurrency(item.unit_price_minor, liveStore.currency_code, liveStore.locale)}
                 </td>
-                {storeSettings.show_discount_on_invoice ? (
-                  <td className="tabular-nums">
-                    {formatCurrency(item.discount_minor, liveStore.currency_code, liveStore.locale)}
-                  </td>
-                ) : null}
+                <td className="tabular-nums">
+                  {formatCurrency(item.discount_minor, liveStore.currency_code, liveStore.locale)}
+                </td>
                 <td className="tabular-nums">
                   {formatCurrency(item.line_total_minor, liveStore.currency_code, liveStore.locale)}
                 </td>
@@ -155,14 +153,12 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
               {formatCurrency(receipt.subtotal_minor, liveStore.currency_code, liveStore.locale)}
             </dd>
           </div>
-          {storeSettings.show_discount_on_invoice ? (
-            <div>
-              <dt>الخصم</dt>
-              <dd className="tabular-nums">
-                {formatCurrency(receipt.discount_minor, liveStore.currency_code, liveStore.locale)}
-              </dd>
-            </div>
-          ) : null}
+          <div>
+            <dt>الخصم</dt>
+            <dd className="tabular-nums">
+              {formatCurrency(receipt.discount_minor, liveStore.currency_code, liveStore.locale)}
+            </dd>
+          </div>
           {storeSettings.show_tax_on_invoice ? (
             <div>
               <dt>الضريبة</dt>

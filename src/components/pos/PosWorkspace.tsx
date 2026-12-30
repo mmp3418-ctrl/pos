@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { PageHeader } from "@/components/ui/PageHeader";
 import { BarcodeField } from "@/components/pos/BarcodeField";
-import { CameraScanSheet } from "@/components/pos/CameraScanSheet";
 import { CartPanel } from "@/components/pos/CartPanel";
 import { ProductCatalog } from "@/components/pos/ProductCatalog";
 import { ShiftGate, type OpenShift } from "@/components/pos/ShiftGate";
@@ -22,6 +21,7 @@ import {
 import { validateCheckoutTotals } from "@/lib/math";
 import { computeCartTotals, sumCartSubtotal } from "@/lib/pos/cart-math";
 import { completeSaleInstant, loadPosCatalog } from "@/lib/data/pos";
+import { playBarcodeBeep, unlockBarcodeAudio } from "@/lib/pos/barcode-beep";
 import { resolveDiscountMinor, type DiscountMode } from "@/lib/pos/discount";
 import {
   HELD_CARTS_EVENT,
@@ -135,7 +135,6 @@ export function PosWorkspace({
   const [checkoutPending, setCheckoutPending] = useState(false);
   const [receipt, setReceipt] = useState<CompletedReceipt | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
-  const [cameraOpen, setCameraOpen] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
   const [hardwareMessage, setHardwareMessage] = useState<string | null>(null);
 
@@ -278,6 +277,7 @@ export function PosWorkspace({
       return;
     }
 
+    playBarcodeBeep();
     addProduct(product);
   }
 
@@ -286,6 +286,19 @@ export function PosWorkspace({
   useEffect(() => {
     handleScanRef.current = handleScan;
   });
+
+  useEffect(() => {
+    function unlock() {
+      unlockBarcodeAudio();
+    }
+
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
 
   useEffect(() => {
     if (workspaceDisabled) {
@@ -376,7 +389,7 @@ export function PosWorkspace({
 
   async function handleInstantCheckout(
     paymentMethod: Extract<PaymentMethod, "cash" | "card" | "transfer" | "mixed">,
-    openDrawerAfter = paymentMethod === "cash" || paymentMethod === "mixed",
+    openDrawerAfter = true,
   ) {
     if (checkoutPending) {
       return;
@@ -569,25 +582,13 @@ export function PosWorkspace({
           description={shift ? undefined : shiftReady ? "افتح وردية للمتابعة." : undefined}
         />
 
-        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-          <BarcodeField
-            value={barcode}
-            disabled={workspaceDisabled}
-            feedback={barcodeFeedback}
-            onChange={setBarcode}
-            onScan={handleScan}
-          />
-          <div className="flex items-end">
-            <button
-              type="button"
-              disabled={workspaceDisabled}
-              onClick={() => setCameraOpen(true)}
-              className="inline-flex min-h-12 w-full items-center justify-center rounded-md border border-border bg-surface px-4 text-sm font-semibold disabled:opacity-60 md:w-auto"
-            >
-              مسح بالكاميرا
-            </button>
-          </div>
-        </div>
+        <BarcodeField
+          value={barcode}
+          disabled={workspaceDisabled}
+          feedback={barcodeFeedback}
+          onChange={setBarcode}
+          onScan={handleScan}
+        />
         {hardwareMessage ? (
           <p role="status" className="text-sm text-muted">
             {hardwareMessage}
@@ -660,15 +661,6 @@ export function PosWorkspace({
         </div>
       ) : null}
 
-      <CameraScanSheet
-        open={cameraOpen}
-        onClose={() => setCameraOpen(false)}
-        onScan={(code) => {
-          handleScan(code);
-          setCameraOpen(false);
-        }}
-      />
-
       <SplitBillSheet
         key={splitOpen ? `split-${totals.totalMinor}` : "split-closed"}
         open={splitOpen}
@@ -677,8 +669,8 @@ export function PosWorkspace({
         locale={liveStore.locale}
         pending={checkoutPending}
         onClose={() => setSplitOpen(false)}
-        onConfirm={(parts) => {
-          void handleInstantCheckout("mixed", parts.cashMinor > 0);
+        onConfirm={() => {
+          void handleInstantCheckout("mixed", true);
         }}
       />
 

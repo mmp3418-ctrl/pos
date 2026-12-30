@@ -260,7 +260,7 @@ export function SettingsWorkspace({ initial }: { initial: LiveStoreSettings }) {
                     className="size-16 rounded-md border border-border object-contain"
                   />
                 ) : (
-                  <div className="flex size-16 items-center justify-center rounded-md border border-dashed border-border text-xs text-muted">
+                  <div className="flex size-16 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted">
                     بلا شعار
                   </div>
                 )}

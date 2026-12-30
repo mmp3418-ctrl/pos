@@ -114,6 +114,11 @@ body {
   color: var(--foreground);
 }
 
+.app-field[dir="ltr"],
+.app-field[inputmode="decimal"] {
+  font-variant-numeric: tabular-nums;
+}
+
 .large-invoice {
   border: 1px solid #cfd3da;
   background: #ffffff;

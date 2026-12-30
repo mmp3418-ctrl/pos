@@ -155,9 +155,7 @@ export function UsersSettingsPanel({ actorId }: { actorId: string }) {
 
       <div className="app-card space-y-3">
         <h2 className="text-lg font-semibold">المستخدمون والصلاحيات</h2>
-        {!loaded ? (
-          <p className="text-sm text-muted">جارٍ تحميل المستخدمين...</p>
-        ) : users.length === 0 ? (
+        {!loaded ? null : users.length === 0 ? (
           <p className="text-sm text-muted">لا يوجد مستخدمون بعد.</p>
         ) : (
           <ul className="space-y-3">
