@@ -26,7 +26,7 @@ export type StockMovementType =
 export type PaymentDirection = "in" | "out";
 
 export type StoreSettings = {
-  id: boolean;
+  id: boolean | string;
   store_name: string;
   logo_url: string | null;
   phone: string | null;
@@ -37,6 +37,11 @@ export type StoreSettings = {
   tax_rate: number;
   receipt_header: string | null;
   receipt_footer: string | null;
+  invoice_prefix?: string;
+  invoice_header?: string | null;
+  invoice_footer?: string | null;
+  show_discount_on_invoice?: boolean;
+  show_tax_on_invoice?: boolean;
   hardware_config?: Json;
   created_at: string;
   updated_at: string;
@@ -45,6 +50,8 @@ export type StoreSettings = {
 export type Profile = {
   id: string;
   full_name: string | null;
+  username?: string | null;
+  permissions?: Json;
   role: UserRole;
   is_active: boolean;
   created_at: string;
@@ -67,6 +74,7 @@ export type Product = {
   sku: string | null;
   cost_price: number;
   sale_price: number;
+  wholesale_price?: number | string;
   stock_qty: number;
   min_stock_alert: number;
   is_active: boolean;
@@ -222,6 +230,14 @@ export type CompleteSaleArgs = {
   p_paid_amount: number | string;
   p_payment_method: PaymentMethod;
   p_items: CompleteSaleItemInput[];
+};
+
+export type CompleteSaleInstantArgs = {
+  p_shift_id: string;
+  p_discount: number | string;
+  p_payment_method: PaymentMethod;
+  p_items: CompleteSaleItemInput[];
+  p_customer_id?: string | null;
 };
 
 export type AdjustStockArgs = {
@@ -392,6 +408,7 @@ export type Database = {
           > & {
             cost_price?: number | string;
             sale_price?: number | string;
+            wholesale_price?: number | string;
             stock_qty?: number | string;
             min_stock_alert?: number | string;
           },
@@ -403,6 +420,7 @@ export type Database = {
         > & {
           cost_price?: number | string;
           sale_price?: number | string;
+          wholesale_price?: number | string;
           stock_qty?: number | string;
           min_stock_alert?: number | string;
         }
@@ -516,6 +534,10 @@ export type Database = {
     Functions: {
       complete_sale: {
         Args: CompleteSaleArgs;
+        Returns: CompleteSaleResult;
+      };
+      complete_sale_instant: {
+        Args: CompleteSaleInstantArgs;
         Returns: CompleteSaleResult;
       };
       adjust_stock: {

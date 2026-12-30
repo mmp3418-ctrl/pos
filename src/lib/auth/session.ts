@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { getHomePathForRole } from "@/lib/auth/login-identifier";
+import { loadStoreSettings } from "@/lib/data/settings";
 import { loadOpenShift } from "@/lib/pos/shifts";
 import { createClient } from "@/lib/supabase/server";
 import type { Profile, Shift, StoreSettings, UserRole } from "@/types/database";
@@ -76,36 +77,12 @@ export async function requireRole(allowed: UserRole[]): Promise<SessionProfile> 
 }
 
 async function getStoreBranding(): Promise<StoreBranding> {
-  const supabase = await createClient();
-  const withLogo = await supabase
-    .from("store_settings")
-    .select("store_name, logo_url, currency_code")
-    .eq("id", true)
-    .maybeSingle();
-
-  if (!withLogo.error && withLogo.data) {
-    return {
-      store_name: withLogo.data.store_name,
-      logo_url: withLogo.data.logo_url,
-      currency_code: withLogo.data.currency_code,
-    };
-  }
-
-  const fallback = await supabase
-    .from("store_settings")
-    .select("store_name, currency_code")
-    .eq("id", true)
-    .maybeSingle();
-
-  if (!fallback.error && fallback.data) {
-    return {
-      store_name: fallback.data.store_name,
-      logo_url: null,
-      currency_code: fallback.data.currency_code,
-    };
-  }
-
-  return DEFAULT_STORE;
+  const settings = await loadStoreSettings(await createClient());
+  return {
+    store_name: settings.store_name || DEFAULT_STORE.store_name,
+    logo_url: settings.logo_url,
+    currency_code: settings.currency_code || DEFAULT_STORE.currency_code,
+  };
 }
 
 async function getActiveShift(

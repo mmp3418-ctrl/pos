@@ -8,6 +8,7 @@ import { CameraScanSheet } from "@/components/pos/CameraScanSheet";
 import { CartPanel } from "@/components/pos/CartPanel";
 import { ProductCatalog } from "@/components/pos/ProductCatalog";
 import { ShiftGate, type OpenShift } from "@/components/pos/ShiftGate";
+import { SplitBillSheet } from "@/components/pos/SplitBillSheet";
 import { ThermalReceipt } from "@/components/pos/ThermalReceipt";
 import { formatCurrency } from "@/lib/format";
 import { startHidScannerListener, startSerialScanner } from "@/lib/hardware/barcodeScanner";
@@ -19,8 +20,9 @@ import {
   parseMoneyInput,
 } from "@/lib/money";
 import { validateCheckoutTotals } from "@/lib/math";
-import { computeCartTotals, customerRequired, sumCartSubtotal } from "@/lib/pos/cart-math";
-import { completeSale, loadPosCatalog } from "@/lib/data/pos";
+import { computeCartTotals, sumCartSubtotal } from "@/lib/pos/cart-math";
+import { completeSaleInstant, loadPosCatalog } from "@/lib/data/pos";
+import { resolveDiscountMinor, type DiscountMode } from "@/lib/pos/discount";
 import {
   HELD_CARTS_EVENT,
   loadHeldCarts,
@@ -87,7 +89,6 @@ export function PosWorkspace({
   store,
   categories,
   initialProducts,
-  customers,
 }: PosWorkspaceProps) {
   const { storeSettings, profile } = useAppSync();
   const { registry } = useHardware();
@@ -112,7 +113,6 @@ export function PosWorkspace({
   const [shiftReady, setShiftReady] = useState(false);
   const [products, setProducts] = useState(initialProducts);
   const [liveCategories, setLiveCategories] = useState(categories);
-  const [liveCustomers, setLiveCustomers] = useState(customers);
   const [items, setItems] = useState<CartItem[]>([]);
   const heldCartsJson = useSyncExternalStore(
     subscribeHeldCarts,
@@ -128,15 +128,15 @@ export function PosWorkspace({
   const [barcode, setBarcode] = useState("");
   const [barcodeFeedback, setBarcodeFeedback] = useState<string | null>(null);
   const [discountInput, setDiscountInput] = useState("0");
-  const [paidInput, setPaidInput] = useState("0");
-  const [paidTouched, setPaidTouched] = useState(false);
-  const [customerId, setCustomerId] = useState<string | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [discountMode, setDiscountMode] = useState<DiscountMode>(
+    storeSettings.default_discount_type,
+  );
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutPending, setCheckoutPending] = useState(false);
   const [receipt, setReceipt] = useState<CompletedReceipt | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
   const [hardwareMessage, setHardwareMessage] = useState<string | null>(null);
 
   const stockByProductId = useMemo(() => {
@@ -144,22 +144,29 @@ export function PosWorkspace({
   }, [products]);
 
   const subtotalMinor = useMemo(() => sumCartSubtotal(items), [items]);
-  const discountMinor = parseMoneyInput(discountInput, scale);
-  const autoPaidMinor =
-    paymentMethod === "credit"
-      ? 0
-      : Math.max(0, subtotalMinor - (discountMinor ?? 0));
-  const paidValue = paidTouched
-    ? paidInput
-    : minorToDecimalString(autoPaidMinor, scale);
+  const discountResolved = useMemo(
+    () =>
+      resolveDiscountMinor({
+        mode: discountMode,
+        raw: discountInput,
+        subtotalMinor,
+        parseAmount: (value) => parseMoneyInput(value, scale),
+      }),
+    [discountInput, discountMode, scale, subtotalMinor],
+  );
 
   const totalsResult = useMemo(() => {
+    if (!discountResolved.ok) {
+      return { ok: false as const, error: discountResolved.error };
+    }
+
+    const totalMinor = Math.max(0, subtotalMinor - discountResolved.discountMinor);
     return computeCartTotals({
       items,
-      discountMinor: parseMoneyInput(discountInput, scale),
-      tenderedMinor: parseMoneyInput(paidValue, scale),
+      discountMinor: discountResolved.discountMinor,
+      tenderedMinor: totalMinor,
     });
-  }, [discountInput, items, paidValue, scale]);
+  }, [discountResolved, items, subtotalMinor]);
 
   const totals = totalsResult.ok
     ? totalsResult.totals
@@ -218,14 +225,12 @@ export function PosWorkspace({
   function resetSaleFields() {
     setItems([]);
     setDiscountInput("0");
-    setPaidInput("0");
-    setPaidTouched(false);
-    setCustomerId(null);
-    setPaymentMethod("cash");
+    setDiscountMode(storeSettings.default_discount_type);
     setCheckoutError(null);
     setBarcode("");
     setBarcodeFeedback(null);
     setCartOpen(false);
+    setSplitOpen(false);
   }
 
   function addProduct(product: PosProduct) {
@@ -318,9 +323,9 @@ export function PosWorkspace({
       held_at: new Date().toISOString(),
       items,
       discount_input: discountInput,
-      customer_id: customerId,
-      payment_method: paymentMethod,
-      paid_input: paidValue,
+      customer_id: null,
+      payment_method: "cash",
+      paid_input: minorToDecimalString(totals.totalMinor, scale),
     };
   }
 
@@ -344,10 +349,6 @@ export function PosWorkspace({
 
     setItems(restoredItems.filter((item) => item.qty > 0));
     setDiscountInput(cart.discount_input);
-    setPaidInput(cart.paid_input);
-    setPaidTouched(true);
-    setCustomerId(cart.customer_id);
-    setPaymentMethod(cart.payment_method);
     setCheckoutError(
       restoredItems.length === cart.items.length
         ? null
@@ -360,15 +361,23 @@ export function PosWorkspace({
       const catalog = await loadPosCatalog(createClient());
       setProducts(catalog.products);
       setLiveCategories(catalog.categories);
-      setLiveCustomers(catalog.customers);
     } catch {
       // Keep the last successful catalog if a background refresh fails.
     }
-  }, [setLiveCategories, setLiveCustomers, setProducts]);
+  }, [setLiveCategories, setProducts]);
 
   useDomainSync(["products", "categories", "customers", "settings"], refreshCatalog);
 
-  async function handleCheckout() {
+  function openDrawer() {
+    void openCashDrawer().then((result) => {
+      setHardwareMessage(result.message);
+    });
+  }
+
+  async function handleInstantCheckout(
+    paymentMethod: Extract<PaymentMethod, "cash" | "card" | "transfer" | "mixed">,
+    openDrawerAfter = paymentMethod === "cash" || paymentMethod === "mixed",
+  ) {
     if (checkoutPending) {
       return;
     }
@@ -392,8 +401,8 @@ export function PosWorkspace({
     const integrity = validateCheckoutTotals({
       items,
       discountMinor: checkoutTotals.discountMinor,
-      tenderedMinor: checkoutTotals.tenderedMinor,
-      submittedPaidMinor: checkoutTotals.paidMinor,
+      tenderedMinor: checkoutTotals.totalMinor,
+      submittedPaidMinor: checkoutTotals.totalMinor,
     });
 
     if (!integrity.ok) {
@@ -401,27 +410,36 @@ export function PosWorkspace({
       return;
     }
 
-    if (customerRequired(paymentMethod, checkoutTotals.remainingMinor) && !customerId) {
-      setCheckoutError("البيع الآجل أو الجزئي يتطلب تحديد عميل.");
-      return;
-    }
-
     setCheckoutPending(true);
     setCheckoutError(null);
 
+    const discountDecimal = minorToDecimalString(checkoutTotals.discountMinor, scale);
+    const paidDecimal = minorToDecimalString(checkoutTotals.totalMinor, scale);
+    const saleItems = items.map((item) => ({
+      product_id: item.product_id,
+      qty: item.qty,
+      unit_price: minorToDecimalString(item.unit_price_minor, scale),
+    }));
+
     try {
-      const { data: sale, error } = await completeSale(createClient(), {
-        p_customer_id: customerId,
-        p_shift_id: shift.id,
-        p_discount: minorToDecimalString(checkoutTotals.discountMinor, scale),
-        p_paid_amount: minorToDecimalString(checkoutTotals.paidMinor, scale),
-        p_payment_method: paymentMethod,
-        p_items: items.map((item) => ({
-          product_id: item.product_id,
-          qty: item.qty,
-          unit_price: minorToDecimalString(item.unit_price_minor, scale),
-        })),
-      });
+      const { data: sale, error } = await completeSaleInstant(
+        createClient(),
+        {
+          p_shift_id: shift.id,
+          p_discount: discountDecimal,
+          p_payment_method: paymentMethod,
+          p_items: saleItems,
+          p_customer_id: null,
+        },
+        {
+          p_customer_id: null,
+          p_shift_id: shift.id,
+          p_discount: discountDecimal,
+          p_paid_amount: paidDecimal,
+          p_payment_method: paymentMethod,
+          p_items: saleItems,
+        },
+      );
 
       if (error || !sale) {
         setCheckoutError(error ?? "تعذر إتمام البيع. حاول مرة أخرى.");
@@ -429,31 +447,24 @@ export function PosWorkspace({
         return;
       }
 
-      const customerName =
-        liveCustomers.find((customer) => customer.id === customerId)?.name ?? null;
-
       setReceipt({
         invoice_number: sale.invoice_number,
         created_at: new Date().toISOString(),
         cashier_name: liveCashierName,
-        customer_name: customerName,
+        customer_name: null,
         items,
         subtotal_minor: majorToMinor(sale.subtotal, scale),
         discount_minor: majorToMinor(sale.discount, scale),
         total_minor: majorToMinor(sale.total, scale),
         paid_minor: majorToMinor(sale.paid_amount, scale),
-        tendered_minor: checkoutTotals.tenderedMinor,
-        change_minor: checkoutTotals.changeMinor,
+        tendered_minor: checkoutTotals.totalMinor,
+        change_minor: 0,
         remaining_minor: majorToMinor(sale.remaining_amount, scale),
         payment_method: sale.payment_method,
       });
 
-      if (paymentMethod === "cash" || paymentMethod === "mixed") {
-        void openCashDrawer().then((result) => {
-          if (result.usedFallback) {
-            setHardwareMessage(result.message);
-          }
-        });
+      if (openDrawerAfter) {
+        openDrawer();
       }
 
       resetSaleFields();
@@ -468,19 +479,12 @@ export function PosWorkspace({
   const cartPanel = (
     <CartPanel
       items={items}
-      customers={liveCustomers}
       heldCarts={heldCarts}
       discountInput={discountInput}
-      paidInput={paidValue}
-      customerId={customerId}
-      paymentMethod={paymentMethod}
+      discountMode={discountMode}
       subtotalMinor={totals.subtotalMinor}
       discountMinor={totals.discountMinor}
       totalMinor={totals.totalMinor}
-      tenderedMinor={totals.tenderedMinor}
-      paidMinor={totals.paidMinor}
-      changeMinor={totals.changeMinor}
-      remainingMinor={totals.remainingMinor}
       currency={liveStore.currency_code}
       locale={liveStore.locale}
       disabled={checkoutDisabled}
@@ -506,14 +510,9 @@ export function PosWorkspace({
         setItems((current) => current.filter((item) => item.product_id !== productId));
       }}
       onDiscountChange={setDiscountInput}
-      onPaidChange={(value) => {
-        setPaidTouched(true);
-        setPaidInput(value);
-      }}
-      onCustomerChange={setCustomerId}
-      onPaymentMethodChange={(value) => {
-        setPaymentMethod(value);
-        setPaidTouched(false);
+      onDiscountModeChange={(mode) => {
+        setDiscountMode(mode);
+        setDiscountInput("0");
       }}
       onHold={() => {
         const held = snapshotCurrentCart();
@@ -536,9 +535,21 @@ export function PosWorkspace({
         persistHeldCarts(current ? [current, ...remaining] : remaining);
         restoreCart(selected);
       }}
-      onCheckout={() => {
-        void handleCheckout();
+      onPay={(method) => {
+        void handleInstantCheckout(method);
       }}
+      onSplit={() => {
+        if (!totalsResult.ok) {
+          setCheckoutError(totalsResult.error);
+          return;
+        }
+        setSplitOpen(true);
+      }}
+      onCancel={() => {
+        resetSaleFields();
+        focusBarcodeField();
+      }}
+      onOpenDrawer={openDrawer}
     />
   );
 
@@ -555,13 +566,7 @@ export function PosWorkspace({
       <div className="pos-workspace space-y-4">
         <PageHeader
           title="نقطة البيع"
-          description={
-            shift
-              ? "الوردية مفتوحة ويمكن إتمام البيع."
-              : shiftReady
-                ? "افتح وردية للمتابعة."
-                : "جارٍ التحقق من حالة الوردية..."
-          }
+          description={shift ? undefined : shiftReady ? "افتح وردية للمتابعة." : undefined}
         />
 
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
@@ -572,23 +577,14 @@ export function PosWorkspace({
             onChange={setBarcode}
             onScan={handleScan}
           />
-          <div className="flex items-end gap-2">
+          <div className="flex items-end">
             <button
               type="button"
               disabled={workspaceDisabled}
               onClick={() => setCameraOpen(true)}
-              className="inline-flex min-h-12 flex-1 items-center justify-center rounded-md border border-border bg-surface px-4 text-sm font-semibold disabled:opacity-60 md:flex-none"
+              className="inline-flex min-h-12 w-full items-center justify-center rounded-md border border-border bg-surface px-4 text-sm font-semibold disabled:opacity-60 md:w-auto"
             >
               مسح بالكاميرا
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void openCashDrawer().then((result) => setHardwareMessage(result.message));
-              }}
-              className="inline-flex min-h-12 items-center justify-center rounded-md border border-border bg-surface px-4 text-sm font-semibold"
-            >
-              فتح الدرج
             </button>
           </div>
         </div>
@@ -673,10 +669,24 @@ export function PosWorkspace({
         }}
       />
 
+      <SplitBillSheet
+        key={splitOpen ? `split-${totals.totalMinor}` : "split-closed"}
+        open={splitOpen}
+        totalMinor={totals.totalMinor}
+        currency={liveStore.currency_code}
+        locale={liveStore.locale}
+        pending={checkoutPending}
+        onClose={() => setSplitOpen(false)}
+        onConfirm={(parts) => {
+          void handleInstantCheckout("mixed", parts.cashMinor > 0);
+        }}
+      />
+
       {receipt ? (
         <ThermalReceipt
           store={liveStore}
           receipt={receipt}
+          autoPrint={storeSettings.auto_print_receipt}
           onNewSale={() => {
             setReceipt(null);
             resetSaleFields();

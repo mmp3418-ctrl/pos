@@ -1,53 +1,45 @@
+import { cookies } from "next/headers";
 import { Suspense } from "react";
 
-import { DashboardChrome } from "@/components/layout/dashboard-chrome";
-import { getDashboardSession } from "@/lib/auth/session";
-import { loadLiveShellState } from "@/lib/data/session";
-import { createClient } from "@/lib/supabase/server";
-import { AppSyncProvider } from "@/providers/AppSyncProvider";
-import { HardwareProvider } from "@/providers/HardwareProvider";
+import { DashboardShell } from "@/components/layout/DashboardShell";
+import { parseShellCookie, SHELL_COOKIE } from "@/lib/cache/session-cache";
+import type { LiveProfile } from "@/lib/data/session";
+import type { LiveStoreSettings } from "@/lib/data/settings";
+import type { LiveShift } from "@/lib/data/shifts";
+
+type ShellState = {
+  storeSettings: LiveStoreSettings;
+  profile: LiveProfile;
+  activeShift: LiveShift | null;
+};
+
+function asShellState(value: unknown): ShellState | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const shell = value as Partial<ShellState>;
+  if (!shell.profile?.id || !shell.storeSettings) {
+    return null;
+  }
+
+  return shell as ShellState;
+}
 
 async function DashboardLayoutInner({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const session = await getDashboardSession();
-  const supabase = await createClient();
-  const { data: claimsData } = await supabase.auth.getClaims();
-  const email =
-    typeof claimsData?.claims?.email === "string"
-      ? claimsData.claims.email
-      : null;
-  const live = await loadLiveShellState(supabase, session.profile.id, email);
-
-  return (
-    <AppSyncProvider
-      initialStoreSettings={live.storeSettings}
-      initialProfile={
-        live.profile ?? {
-          id: session.profile.id,
-          full_name: session.profile.full_name,
-          username: email?.split("@")[0] || "user",
-          email,
-          role: session.profile.role,
-          is_active: session.profile.is_active,
-        }
-      }
-      initialShift={live.activeShift}
-    >
-      <HardwareProvider>
-        <DashboardChrome session={session}>{children}</DashboardChrome>
-      </HardwareProvider>
-    </AppSyncProvider>
+  const cookieStore = await cookies();
+  const initialShell = asShellState(
+    parseShellCookie(cookieStore.get(SHELL_COOKIE)?.value),
   );
-}
 
-function DashboardLayoutFallback() {
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-background p-6 text-foreground">
-      <p className="text-sm text-muted">جارٍ تحميل لوحة التحكم...</p>
-    </div>
+    <DashboardShell initialShell={initialShell}>
+      <Suspense fallback={null}>{children}</Suspense>
+    </DashboardShell>
   );
 }
 
@@ -57,7 +49,13 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   return (
-    <Suspense fallback={<DashboardLayoutFallback />}>
+    <Suspense
+      fallback={
+        <DashboardShell>
+          <Suspense fallback={null}>{children}</Suspense>
+        </DashboardShell>
+      }
+    >
       <DashboardLayoutInner>{children}</DashboardLayoutInner>
     </Suspense>
   );

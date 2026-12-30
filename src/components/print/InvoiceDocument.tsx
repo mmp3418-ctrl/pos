@@ -1,18 +1,17 @@
 "use client";
 
 import { formatCurrency, formatDateTime, getPaymentMethodLabel } from "@/lib/format";
-import type { CartItem, CompletedReceipt, PosStore } from "@/lib/pos/types";
+import type { CompletedReceipt, PosStore } from "@/lib/pos/types";
+import {
+  assertInvoiceParity,
+  buildInvoiceLines,
+  invoiceTaxMinor,
+  receiptItemLineMinor,
+} from "@/lib/print/invoice-math";
 import { formatQty, qtyToMilli } from "@/lib/qty";
-import { refundLineTotalMinor } from "@/lib/sales/refund-math";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
-export function receiptItemLineMinor(item: CartItem): number {
-  if (Number.isInteger(item.line_total_minor)) {
-    return item.line_total_minor as number;
-  }
-
-  return refundLineTotalMinor(item.unit_price_minor, qtyToMilli(item.qty));
-}
+export { receiptItemLineMinor };
 
 export function resolveLiveStore(store: PosStore, storeSettings: {
   store_name: string;
@@ -48,48 +47,186 @@ type InvoiceDocumentProps = {
 export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProps) {
   const { storeSettings } = useAppSync();
   const liveStore = resolveLiveStore(store, storeSettings);
+  const lines = buildInvoiceLines(receipt);
+  const parity = assertInvoiceParity(receipt);
+  const taxMinor = invoiceTaxMinor(receipt, storeSettings.tax_rate);
+  const invoiceHeader = storeSettings.invoice_header || liveStore.receipt_header;
+  const invoiceFooter =
+    storeSettings.invoice_footer || liveStore.receipt_footer;
   const articleClass =
     variant === "a4"
-      ? "large-invoice rounded-lg border border-border bg-white p-8 text-black"
+      ? "large-invoice bg-white text-black"
       : "thermal-receipt rounded-lg border border-border bg-white p-4 text-black";
+
+  if (variant === "a4") {
+    return (
+      <article className={articleClass} dir="rtl">
+        <header className="large-invoice-header">
+          <div className="flex items-start gap-4">
+            {liveStore.logo_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={liveStore.logo_url}
+                alt={liveStore.store_name}
+                width={72}
+                height={72}
+                className="size-[72px] object-contain"
+              />
+            ) : null}
+            <div className="min-w-0">
+              <p className="text-sm">فاتورة بيع</p>
+              <h2 className="text-2xl font-bold">{liveStore.store_name}</h2>
+              {invoiceHeader ? (
+                <p className="text-sm">{invoiceHeader}</p>
+              ) : null}
+              {liveStore.phone ? <p className="text-sm">{liveStore.phone}</p> : null}
+              {liveStore.address ? <p className="text-sm">{liveStore.address}</p> : null}
+            </div>
+          </div>
+          <dl className="large-invoice-meta">
+            <div>
+              <dt>رقم الفاتورة</dt>
+              <dd dir="ltr">{receipt.invoice_number}</dd>
+            </div>
+            <div>
+              <dt>التاريخ</dt>
+              <dd>
+                {formatDateTime(receipt.created_at, {
+                  locale: liveStore.locale,
+                  timeZone: liveStore.timezone,
+                })}
+              </dd>
+            </div>
+          </dl>
+        </header>
+
+        <section className="large-invoice-party">
+          {receipt.customer_name ? (
+            <div>
+              <p className="font-semibold">بيانات العميل</p>
+              <p>{receipt.customer_name}</p>
+            </div>
+          ) : null}
+          <div>
+            <p className="font-semibold">الكاشير</p>
+            <p>{receipt.cashier_name}</p>
+          </div>
+          <div>
+            <p className="font-semibold">طريقة الدفع</p>
+            <p>{getPaymentMethodLabel(receipt.payment_method)}</p>
+          </div>
+        </section>
+
+        <table className="large-invoice-table">
+          <thead>
+            <tr>
+              <th>الصنف</th>
+              <th>الكمية</th>
+              <th>سعر الوحدة</th>
+              {storeSettings.show_discount_on_invoice ? <th>الخصم</th> : null}
+              <th>الإجمالي</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((item) => (
+              <tr key={`${item.product_id}-${item.name}`}>
+                <td>{item.name}</td>
+                <td className="tabular-nums">{formatQty(qtyToMilli(item.qty))}</td>
+                <td className="tabular-nums">
+                  {formatCurrency(item.unit_price_minor, liveStore.currency_code, liveStore.locale)}
+                </td>
+                {storeSettings.show_discount_on_invoice ? (
+                  <td className="tabular-nums">
+                    {formatCurrency(item.discount_minor, liveStore.currency_code, liveStore.locale)}
+                  </td>
+                ) : null}
+                <td className="tabular-nums">
+                  {formatCurrency(item.line_total_minor, liveStore.currency_code, liveStore.locale)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <dl className="receipt-total large-invoice-summary">
+          <div>
+            <dt>المجموع الفرعي</dt>
+            <dd className="tabular-nums">
+              {formatCurrency(receipt.subtotal_minor, liveStore.currency_code, liveStore.locale)}
+            </dd>
+          </div>
+          {storeSettings.show_discount_on_invoice ? (
+            <div>
+              <dt>الخصم</dt>
+              <dd className="tabular-nums">
+                {formatCurrency(receipt.discount_minor, liveStore.currency_code, liveStore.locale)}
+              </dd>
+            </div>
+          ) : null}
+          {storeSettings.show_tax_on_invoice ? (
+            <div>
+              <dt>الضريبة</dt>
+              <dd className="tabular-nums">
+                {formatCurrency(taxMinor, liveStore.currency_code, liveStore.locale)}
+              </dd>
+            </div>
+          ) : null}
+          <div className="font-bold">
+            <dt>الإجمالي</dt>
+            <dd className="tabular-nums">
+              {formatCurrency(receipt.total_minor, liveStore.currency_code, liveStore.locale)}
+            </dd>
+          </div>
+          <div>
+            <dt>المدفوع</dt>
+            <dd className="tabular-nums">
+              {formatCurrency(receipt.paid_minor, liveStore.currency_code, liveStore.locale)}
+            </dd>
+          </div>
+          <div>
+            <dt>المتبقي</dt>
+            <dd className="tabular-nums">
+              {formatCurrency(receipt.remaining_minor, liveStore.currency_code, liveStore.locale)}
+            </dd>
+          </div>
+        </dl>
+
+        {!parity.ok ? (
+          <p className="no-print mt-3 text-sm">{parity.error}</p>
+        ) : null}
+
+        {invoiceFooter ? (
+          <footer className="large-invoice-footer">{invoiceFooter}</footer>
+        ) : null}
+      </article>
+    );
+  }
 
   return (
     <article className={articleClass}>
-      <header className={variant === "a4" ? "flex items-start justify-between gap-6 border-b border-black/20 pb-4" : "text-center"}>
-        <div className={variant === "a4" ? "space-y-1" : undefined}>
-          {liveStore.logo_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={liveStore.logo_url}
-              alt={liveStore.store_name}
-              width={variant === "a4" ? 64 : 48}
-              height={variant === "a4" ? 64 : 48}
-              className={variant === "a4" ? "mb-2 size-16 object-contain" : "mx-auto mb-2 size-12 object-contain"}
-            />
-          ) : null}
-          <h2 className={variant === "a4" ? "text-2xl font-bold" : "text-lg font-bold"}>
-            {liveStore.receipt_header || liveStore.store_name}
-          </h2>
-          {liveStore.phone ? <p className="text-sm">{liveStore.phone}</p> : null}
-          {liveStore.address ? <p className="text-sm">{liveStore.address}</p> : null}
-        </div>
-        {variant === "a4" ? (
-          <div className="text-end text-sm">
-            <p className="font-semibold">فاتورة بيع</p>
-            <p dir="ltr">
-              {receipt.invoice_number}
-            </p>
-          </div>
+      <header className="text-center">
+        {liveStore.logo_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={liveStore.logo_url}
+            alt={liveStore.store_name}
+            width={48}
+            height={48}
+            className="mx-auto mb-2 size-12 object-contain"
+          />
         ) : null}
+        <h2 className="text-lg font-bold">
+          {liveStore.receipt_header || liveStore.store_name}
+        </h2>
+        {liveStore.phone ? <p className="text-sm">{liveStore.phone}</p> : null}
+        {liveStore.address ? <p className="text-sm">{liveStore.address}</p> : null}
       </header>
 
-      <dl className={variant === "a4" ? "mt-4 grid gap-2 text-sm sm:grid-cols-2" : "mt-3 space-y-1 text-sm"}>
-        {variant === "thermal" ? (
-          <div className="flex justify-between gap-2">
-            <dt>رقم الفاتورة</dt>
-            <dd dir="ltr">{receipt.invoice_number}</dd>
-          </div>
-        ) : null}
+      <dl className="mt-3 space-y-1 text-sm">
+        <div className="flex justify-between gap-2">
+          <dt>رقم الفاتورة</dt>
+          <dd dir="ltr">{receipt.invoice_number}</dd>
+        </div>
         <div className="flex justify-between gap-2">
           <dt>التاريخ</dt>
           <dd>{formatDateTime(receipt.created_at, { locale: liveStore.locale, timeZone: liveStore.timezone })}</dd>
@@ -115,9 +252,6 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
           <tr className="border-b border-black/30">
             <th className="py-1 text-start font-semibold">الصنف</th>
             <th className="py-1 text-center font-semibold">الكمية</th>
-            {variant === "a4" ? (
-              <th className="py-1 text-end font-semibold">سعر الوحدة</th>
-            ) : null}
             <th className="py-1 text-end font-semibold">الإجمالي</th>
           </tr>
         </thead>
@@ -126,11 +260,6 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
             <tr key={`${item.product_id}-${item.name}`} className="border-b border-black/10">
               <td className="py-1">{item.name}</td>
               <td className="py-1 text-center tabular-nums">{formatQty(qtyToMilli(item.qty))}</td>
-              {variant === "a4" ? (
-                <td className="py-1 text-end tabular-nums">
-                  {formatCurrency(item.unit_price_minor, liveStore.currency_code, liveStore.locale)}
-                </td>
-              ) : null}
               <td className="py-1 text-end tabular-nums">
                 {formatCurrency(
                   receiptItemLineMinor(item),
@@ -150,12 +279,22 @@ export function InvoiceDocument({ store, receipt, variant }: InvoiceDocumentProp
             {formatCurrency(receipt.subtotal_minor, liveStore.currency_code, liveStore.locale)}
           </dd>
         </div>
-        <div className="flex justify-between gap-2">
-          <dt>الخصم</dt>
-          <dd className="tabular-nums">
-            {formatCurrency(receipt.discount_minor, liveStore.currency_code, liveStore.locale)}
-          </dd>
-        </div>
+        {storeSettings.show_discount_on_invoice ? (
+          <div className="flex justify-between gap-2">
+            <dt>الخصم</dt>
+            <dd className="tabular-nums">
+              {formatCurrency(receipt.discount_minor, liveStore.currency_code, liveStore.locale)}
+            </dd>
+          </div>
+        ) : null}
+        {storeSettings.show_tax_on_invoice ? (
+          <div className="flex justify-between gap-2">
+            <dt>الضريبة</dt>
+            <dd className="tabular-nums">
+              {formatCurrency(taxMinor, liveStore.currency_code, liveStore.locale)}
+            </dd>
+          </div>
+        ) : null}
         <div className="flex justify-between gap-2 font-bold">
           <dt>الإجمالي</dt>
           <dd className="tabular-nums">

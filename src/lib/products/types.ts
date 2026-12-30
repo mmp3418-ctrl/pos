@@ -11,6 +11,7 @@ export type CatalogProduct = {
   barcode: string | null;
   cost_price_minor: number;
   sale_price_minor: number;
+  wholesale_price_minor: number;
   stock_qty_milli: number;
   min_stock_alert_milli: number;
   is_active: boolean;

@@ -1,10 +1,9 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useState } from "react";
 
-import { CategoryDonut } from "@/components/dashboard/CategoryDonut";
-import { RevenueChart } from "@/components/dashboard/RevenueChart";
 import { Sparkline } from "@/components/dashboard/Sparkline";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { printLargeDocument } from "@/lib/hardware/printerManager";
@@ -13,10 +12,26 @@ import { formatCurrency } from "@/lib/format";
 import { createClient } from "@/lib/supabase/client";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
 
+const RevenueChart = dynamic(
+  () =>
+    import("@/components/dashboard/RevenueChart").then((mod) => mod.RevenueChart),
+  {
+    loading: () => <div className="h-[220px] rounded-lg bg-surface-raised" />,
+  },
+);
+
+const CategoryDonut = dynamic(
+  () =>
+    import("@/components/dashboard/CategoryDonut").then((mod) => mod.CategoryDonut),
+  {
+    loading: () => <div className="mx-auto size-36 rounded-full bg-surface-raised" />,
+  },
+);
+
 export function DashboardWorkspace({
   initialKpis,
   title = "لوحة المبيعات",
-  description = "متابعة أداء المتجر من المبيعات والمخزون والذمم.",
+  description,
 }: {
   initialKpis: StoreKpis;
   title?: string;
@@ -98,7 +113,6 @@ export function DashboardWorkspace({
       <section className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(18rem,0.8fr)]">
         <article className="app-card">
           <h2 className="text-lg font-semibold">نظرة الإيراد</h2>
-          <p className="mt-1 text-sm text-muted">إجمالي المبيعات خلال آخر أربعة عشر يومًا.</p>
           <div className="mt-4">
             <RevenueChart series={kpis.revenue_series} currency={currency} locale={locale} />
           </div>
@@ -115,7 +129,7 @@ export function DashboardWorkspace({
         <article className="app-card">
           <div className="mb-4 flex items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">الأصناف الأكثر مبيعًا</h2>
-            <Link href="/products" className="text-sm text-muted">
+            <Link href="/products" prefetch={true} className="text-sm text-muted">
               عرض الكل
             </Link>
           </div>
@@ -150,7 +164,7 @@ export function DashboardWorkspace({
         <article className="app-card">
           <div className="mb-4 flex items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">أحدث الفواتير</h2>
-            <Link href="/sales" className="text-sm text-muted">
+            <Link href="/sales" prefetch={true} className="text-sm text-muted">
               عرض الكل
             </Link>
           </div>

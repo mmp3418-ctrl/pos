@@ -83,7 +83,9 @@ export async function updateSession(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const isAuthenticated = Boolean(data?.claims?.sub);
 
-  if (!isAuthenticated && !isPublicPath(pathname)) {
+  const isApiPath = pathname.startsWith("/api/");
+
+  if (!isAuthenticated && !isPublicPath(pathname) && !isApiPath) {
     return redirectWithSession(request, supabaseResponse, LOGIN_PATH);
   }
 

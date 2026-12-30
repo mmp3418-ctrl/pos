@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { InvoiceDocument } from "@/components/print/InvoiceDocument";
-import { printLargeDocument, printThermalReceipt } from "@/lib/hardware/printerManager";
+import { LargeInvoicePrint } from "@/components/print/LargeInvoicePrint";
+import { printThermalReceipt } from "@/lib/hardware/printerManager";
 import { formatCurrency } from "@/lib/format";
 import type { CompletedReceipt, PosStore } from "@/lib/pos/types";
 import { useAppSync } from "@/providers/AppSyncProvider";
@@ -15,6 +16,7 @@ type ThermalReceiptProps = {
   onNewSale?: () => void;
   onClose?: () => void;
   secondaryLabel?: string;
+  autoPrint?: boolean;
 };
 
 export function ThermalReceipt({
@@ -24,10 +26,12 @@ export function ThermalReceipt({
   onNewSale,
   onClose,
   secondaryLabel = "بيع جديد",
+  autoPrint = false,
 }: ThermalReceiptProps) {
   const { storeSettings } = useAppSync();
   const secondaryAction = onNewSale ?? onClose;
   const [preview, setPreview] = useState<"thermal" | "a4">("thermal");
+  const printedRef = useRef(false);
 
   async function handleThermalPrint() {
     if (onPrint) {
@@ -42,13 +46,47 @@ export function ThermalReceipt({
     ]);
   }
 
+  useEffect(() => {
+    if (!autoPrint || printedRef.current) {
+      return;
+    }
+
+    printedRef.current = true;
+    if (onPrint) {
+      onPrint();
+      return;
+    }
+
+    void printThermalReceipt([
+      storeSettings.store_name,
+      receipt.invoice_number,
+      formatCurrency(receipt.total_minor, storeSettings.currency_code, storeSettings.locale),
+    ]);
+  }, [
+    autoPrint,
+    onPrint,
+    receipt.invoice_number,
+    receipt.total_minor,
+    storeSettings.currency_code,
+    storeSettings.locale,
+    storeSettings.store_name,
+  ]);
+
+  if (preview === "a4") {
+    return (
+      <LargeInvoicePrint
+        store={store}
+        receipt={receipt}
+        onClose={() => setPreview("thermal")}
+      />
+    );
+  }
+
   return (
     <div className="pos-receipt-layer fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
-      <div className={`w-full space-y-4 ${preview === "a4" ? "max-w-3xl" : "max-w-md"}`}>
-        <div className={preview === "a4" ? "hidden print:hidden" : undefined}>
-          <InvoiceDocument store={store} receipt={receipt} variant="thermal" />
-        </div>
-        <div className={preview === "thermal" ? "hidden print:block" : undefined}>
+      <div className="w-full max-w-md space-y-4">
+        <InvoiceDocument store={store} receipt={receipt} variant="thermal" />
+        <div className="hidden print:block">
           <InvoiceDocument store={store} receipt={receipt} variant="a4" />
         </div>
 
@@ -56,7 +94,6 @@ export function ThermalReceipt({
           <button
             type="button"
             onClick={() => {
-              setPreview("thermal");
               void handleThermalPrint();
             }}
             className="inline-flex min-h-11 flex-1 items-center justify-center rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground"
@@ -65,13 +102,10 @@ export function ThermalReceipt({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setPreview("a4");
-              void printLargeDocument();
-            }}
+            onClick={() => setPreview("a4")}
             className="inline-flex min-h-11 flex-1 items-center justify-center rounded-md border border-border bg-surface px-4 text-sm font-semibold text-foreground"
           >
-            طباعة مستند
+            معاينة فاتورة A4
           </button>
           {secondaryAction ? (
             <button

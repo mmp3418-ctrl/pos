@@ -1,4 +1,5 @@
 import type { AppDb } from "@/lib/data/db";
+import { loadStoreSettings } from "@/lib/data/settings";
 import { getCurrencyScale, majorToMinor } from "@/lib/money";
 import { qtyToMilli } from "@/lib/qty";
 import type { UserRole } from "@/types/database";
@@ -18,7 +19,15 @@ function asNumber(value: string | number | null | undefined): number {
 }
 
 function isMissingColumn(message: string | undefined, column: string): boolean {
-  return Boolean(message?.includes(column) && message.includes("does not exist"));
+  if (!message?.includes(column)) {
+    return false;
+  }
+
+  return (
+    message.includes("does not exist") ||
+    message.includes("Could not find") ||
+    message.includes("schema cache")
+  );
 }
 
 export async function loadProductsModule(
@@ -31,25 +40,7 @@ export async function loadProductsModule(
 }> {
   const isAdmin = role === "admin";
 
-  const storeWithLogo = await supabase
-    .from("store_settings")
-    .select("store_name, logo_url, currency_code, locale")
-    .eq("id", true)
-    .maybeSingle();
-
-  const storeFallback = storeWithLogo.error
-    ? await supabase
-        .from("store_settings")
-        .select("store_name, currency_code, locale")
-        .eq("id", true)
-        .maybeSingle()
-    : null;
-
-  const storeRow = storeWithLogo.data
-    ? storeWithLogo.data
-    : storeFallback?.data
-      ? { ...storeFallback.data, logo_url: null }
-      : null;
+  const storeSettings = await loadStoreSettings(supabase);
 
   const categoriesWithStatus = await supabase
     .from("categories")
@@ -77,7 +68,7 @@ export async function loadProductsModule(
   let productsQuery = supabase
     .from("products")
     .select(
-      "id, category_id, name, barcode, cost_price, sale_price, stock_qty, min_stock_alert, is_active",
+      "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, stock_qty, min_stock_alert, is_active",
     )
     .order("name")
     .limit(1000);
@@ -87,17 +78,48 @@ export async function loadProductsModule(
   }
 
   const productsResult = await productsQuery;
+  let productRows: Array<{
+    id: string;
+    category_id: string | null;
+    name: string;
+    barcode: string | null;
+    cost_price: number | string;
+    sale_price: number | string;
+    wholesale_price?: number | string | null;
+    stock_qty: number | string;
+    min_stock_alert: number | string;
+    is_active: boolean;
+  }> = productsResult.data ?? [];
+  let productsError = productsResult.error;
 
-  if (categoriesError || productsResult.error) {
+  if (isMissingColumn(productsResult.error?.message, "wholesale_price")) {
+    let fallbackQuery = supabase
+      .from("products")
+      .select(
+        "id, category_id, name, barcode, cost_price, sale_price, stock_qty, min_stock_alert, is_active",
+      )
+      .order("name")
+      .limit(1000);
+
+    if (!isAdmin) {
+      fallbackQuery = fallbackQuery.eq("is_active", true);
+    }
+
+    const fallbackResult = await fallbackQuery;
+    productRows = fallbackResult.data ?? [];
+    productsError = fallbackResult.error;
+  }
+
+  if (categoriesError || productsError) {
     throw new Error(
       categoriesError?.message ||
-        productsResult.error?.message ||
+        productsError?.message ||
         "تعذر تحميل الأصناف والتصنيفات.",
     );
   }
 
-  const currency = storeRow?.currency_code ?? "LYD";
-  const locale = storeRow?.locale ?? "ar-LY";
+  const currency = storeSettings.currency_code;
+  const locale = storeSettings.locale;
   const scale = getCurrencyScale(currency, locale);
   const categories: CatalogCategory[] = isAdmin
     ? categoryRows
@@ -105,19 +127,22 @@ export async function loadProductsModule(
 
   return {
     store: {
-      store_name: storeRow?.store_name ?? "متجر المنظومة",
-      logo_url: storeRow?.logo_url ?? null,
+      store_name: storeSettings.store_name,
+      logo_url: storeSettings.logo_url,
       currency_code: currency,
       locale,
     },
     categories,
-    products: (productsResult.data ?? []).map((product) => ({
+    products: productRows.map((product) => ({
       id: product.id,
       category_id: product.category_id,
       name: product.name,
       barcode: product.barcode,
       cost_price_minor: isAdmin ? majorToMinor(asNumber(product.cost_price), scale) : 0,
       sale_price_minor: majorToMinor(asNumber(product.sale_price), scale),
+      wholesale_price_minor: isAdmin
+        ? majorToMinor(asNumber(product.wholesale_price ?? 0), scale)
+        : 0,
       stock_qty_milli: qtyToMilli(asNumber(product.stock_qty)),
       min_stock_alert_milli: qtyToMilli(asNumber(product.min_stock_alert)),
       is_active: product.is_active,

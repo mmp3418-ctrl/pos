@@ -1,5 +1,6 @@
 import { majorToMinor, getCurrencyScale } from "@/lib/money";
 import type { AppDb } from "@/lib/data/db";
+import { loadStoreSettings } from "@/lib/data/settings";
 import type { PosCategory, PosCustomer, PosProduct, PosStore } from "@/lib/pos/types";
 
 function asNumber(value: string | number | null | undefined): number {
@@ -21,15 +22,9 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
   customers: PosCustomer[];
 }> {
 
-  const [storeWithLogo, categoriesResult, productsResult, customersResult] =
+  const [storeSettings, categoriesResult, productsResult, customersResult] =
     await Promise.all([
-      supabase
-        .from("store_settings")
-        .select(
-          "store_name, logo_url, currency_code, locale, timezone, phone, address, receipt_header, receipt_footer",
-        )
-        .eq("id", true)
-        .maybeSingle(),
+      loadStoreSettings(supabase),
       supabase.from("categories").select("id, name").order("name"),
       supabase
         .from("products")
@@ -39,23 +34,8 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
       supabase.from("customers").select("id, name, phone, balance").order("name"),
     ]);
 
-  const storeFallback = storeWithLogo.error
-    ? await supabase
-        .from("store_settings")
-        .select(
-          "store_name, currency_code, locale, timezone, phone, address, receipt_header, receipt_footer",
-        )
-        .eq("id", true)
-        .maybeSingle()
-    : null;
-
-  const storeRow = storeWithLogo.data
-    ? storeWithLogo.data
-    : storeFallback?.data
-      ? { ...storeFallback.data, logo_url: null }
-      : null;
-  const currency = storeRow?.currency_code ?? "LYD";
-  const locale = storeRow?.locale ?? "ar-LY";
+  const currency = storeSettings.currency_code;
+  const locale = storeSettings.locale;
   const scale = getCurrencyScale(currency, locale);
 
   const categoriesWithStatus = categoriesResult.error
@@ -94,15 +74,15 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
   }
 
   const store: PosStore = {
-    store_name: storeRow?.store_name ?? "متجر المنظومة",
-    logo_url: storeRow?.logo_url ?? null,
+    store_name: storeSettings.store_name,
+    logo_url: storeSettings.logo_url,
     currency_code: currency,
     locale,
-    timezone: storeRow?.timezone ?? "Africa/Tripoli",
-    phone: storeRow?.phone ?? null,
-    address: storeRow?.address ?? null,
-    receipt_header: storeRow?.receipt_header ?? null,
-    receipt_footer: storeRow?.receipt_footer ?? null,
+    timezone: storeSettings.timezone,
+    phone: storeSettings.phone,
+    address: storeSettings.address,
+    receipt_header: storeSettings.receipt_header,
+    receipt_footer: storeSettings.receipt_footer,
   };
 
   return {

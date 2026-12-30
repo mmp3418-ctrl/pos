@@ -21,12 +21,14 @@ export function Topbar({ session, onOpenMenu }: TopbarProps) {
     profile.full_name?.trim() ||
     session.profile.full_name?.trim() ||
     profile.username ||
-    "مستخدم";
+    "";
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = query.trim();
-    router.push(value ? `/products?q=${encodeURIComponent(value)}` : "/products");
+    const href = value ? `/products?q=${encodeURIComponent(value)}` : "/products";
+    router.prefetch(href, { kind: "full" });
+    router.push(href);
   }
 
   return (
@@ -54,7 +56,19 @@ export function Topbar({ session, onOpenMenu }: TopbarProps) {
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <p className="text-sm text-muted">{storeSettings.store_name}</p>
+        <div className="flex min-w-0 items-center gap-2">
+          {storeSettings.logo_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={storeSettings.logo_url}
+              alt=""
+              width={28}
+              height={28}
+              className="size-7 object-contain"
+            />
+          ) : null}
+          <p className="truncate text-sm text-muted">{storeSettings.store_name}</p>
+        </div>
         <p className="max-w-36 truncate text-sm font-medium text-foreground">{displayName}</p>
         <SignOutButton />
       </div>

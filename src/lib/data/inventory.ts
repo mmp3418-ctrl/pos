@@ -14,6 +14,7 @@ export type ProductWritePayload = {
   sale_price: string;
   min_stock_alert: string;
   is_active: boolean;
+  wholesale_price?: string;
 };
 
 export async function saveProduct(
@@ -24,29 +25,61 @@ export async function saveProduct(
     payload: ProductWritePayload;
     openingStock?: string;
   },
-): Promise<{ error: string | null }> {
+): Promise<{ error: string | null; productId?: string }> {
+  const writePayload = { ...input.payload };
+
+  async function persistUpdate() {
+    const first = await db.from("products").update(writePayload).eq("id", input.productId as string);
+    if (
+      first.error &&
+      writePayload.wholesale_price &&
+      first.error.message.includes("wholesale_price")
+    ) {
+      const withoutWholesale = { ...writePayload };
+      delete withoutWholesale.wholesale_price;
+      return db.from("products").update(withoutWholesale).eq("id", input.productId as string);
+    }
+    return first;
+  }
+
   if (input.productId) {
-    const { error } = await db
-      .from("products")
-      .update(input.payload)
-      .eq("id", input.productId);
+    const { error } = await persistUpdate();
 
     if (error) {
       return { error: getProductErrorMessage(error, "تعذر حفظ الصنف.") };
     }
 
     await afterSuccessfulMutation("save_product");
-    return { error: null };
+    return { error: null, productId: input.productId };
   }
 
-  const { data, error } = await db
+  let insertResult = await db
     .from("products")
     .insert({
-      ...input.payload,
+      ...writePayload,
       stock_qty: input.openingStock ?? "0",
     })
     .select("id")
     .single();
+
+  if (
+    insertResult.error &&
+    writePayload.wholesale_price &&
+    insertResult.error.message.includes("wholesale_price")
+  ) {
+    const withoutWholesale = { ...writePayload };
+    delete withoutWholesale.wholesale_price;
+    insertResult = await db
+      .from("products")
+      .insert({
+        ...withoutWholesale,
+        stock_qty: input.openingStock ?? "0",
+      })
+      .select("id")
+      .single();
+  }
+
+  const { data, error } = insertResult;
 
   if (error || !data) {
     return { error: getProductErrorMessage(error, "تعذر إنشاء الصنف.") };
@@ -65,12 +98,15 @@ export async function saveProduct(
 
     if (movementError) {
       await afterSuccessfulMutation("save_product");
-      return { error: "تم إنشاء الصنف، لكن تعذر تسجيل حركة المخزون الافتتاحية." };
+      return {
+        error: "تم إنشاء الصنف، لكن تعذر تسجيل حركة المخزون الافتتاحية.",
+        productId: data.id,
+      };
     }
   }
 
   await afterSuccessfulMutation("save_product");
-  return { error: null };
+  return { error: null, productId: data.id };
 }
 
 export async function setProductActive(

@@ -82,8 +82,9 @@ export function LoginForm({ isConfigured, showDevCredentials }: LoginFormProps) 
         return;
       }
 
-      router.replace(getHomePathForRole(profile.role));
-      router.refresh();
+      const homePath = getHomePathForRole(profile.role);
+      router.prefetch(homePath, { kind: "full" });
+      router.replace(homePath);
     } catch {
       setError("تعذر الاتصال بخدمة المصادقة. حاول مرة أخرى.");
     } finally {

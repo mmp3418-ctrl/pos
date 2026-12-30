@@ -8,7 +8,7 @@ export function ReportsWorkspace({ initialKpis }: { initialKpis: StoreKpis }) {
     <DashboardWorkspace
       initialKpis={initialKpis}
       title="التقارير"
-      description="ملخص تشغيلي للمبيعات والمرتجعات والمصروفات والذمم."
+      description=""
     />
   );
 }

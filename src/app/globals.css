@@ -114,6 +114,89 @@ body {
   color: var(--foreground);
 }
 
+.large-invoice {
+  border: 1px solid #cfd3da;
+  background: #ffffff;
+  color: #111318;
+  padding: 1.5rem;
+}
+
+.large-invoice-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5rem;
+  border-bottom: 1px solid #cfd3da;
+  background: #f4f5f7;
+  padding: 1rem;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.large-invoice-meta {
+  min-width: 12rem;
+  text-align: end;
+  font-size: 0.875rem;
+}
+
+.large-invoice-meta div,
+.large-invoice-summary div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.large-invoice-party {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+  border-bottom: 1px solid #cfd3da;
+  padding-bottom: 1rem;
+  font-size: 0.875rem;
+}
+
+.large-invoice-table {
+  width: 100%;
+  margin-top: 1rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.large-invoice-table th,
+.large-invoice-table td {
+  border: 1px solid #cfd3da;
+  padding: 0.5rem 0.6rem;
+  text-align: start;
+}
+
+.large-invoice-table th:nth-child(n + 2),
+.large-invoice-table td:nth-child(n + 2) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.large-invoice-summary {
+  margin-inline-start: auto;
+  margin-top: 1rem;
+  width: min(100%, 18rem);
+  border: 1px solid #cfd3da;
+  padding: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.large-invoice-footer {
+  margin-top: 1.5rem;
+  border-top: 1px solid #cfd3da;
+  padding-top: 0.75rem;
+  text-align: center;
+  font-size: 0.875rem;
+}
+
+@media (min-width: 640px) {
+  .large-invoice-party {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .table-scroll {
   overflow-x: auto;
   max-width: 100%;
@@ -198,6 +281,7 @@ body {
     max-width: 186mm;
     margin: 0 auto;
     padding: 0;
+    border: 0;
   }
 
   .thermal-receipt table,
@@ -210,8 +294,14 @@ body {
   .thermal-receipt td,
   .large-invoice th,
   .large-invoice td {
-    padding: 2px 0;
+    padding: 4px 6px;
     vertical-align: top;
+  }
+
+  .large-invoice-header,
+  .large-invoice-summary,
+  .large-invoice-footer {
+    break-inside: avoid;
   }
 
   .thermal-receipt .receipt-total,
@@ -265,20 +355,28 @@ body {
   }
 }
 
-@page {
+@page thermal80 {
   size: 80mm auto;
   margin: 4mm;
 }
 
-@page {
+@page a4doc {
   size: A4 portrait;
   margin: 12mm;
 }
 
 @media print {
+  html {
+    page: thermal80;
+  }
+
+  html[data-print-profile="large_a4"] {
+    page: a4doc;
+  }
+
   html[data-print-profile="large_a4"] .large-invoice,
   html[data-print-profile="large_a4"] .report-print {
-    page: auto;
+    page: a4doc;
   }
 
   html[data-print-profile="large_a4"],

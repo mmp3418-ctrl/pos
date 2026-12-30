@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { HardwareTestPanel } from "@/components/hardware/HardwareTestPanel";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import type { DashboardSession } from "@/lib/auth/session";
+import { DASHBOARD_ROUTES } from "@/lib/navigation/routes";
 
 export function DashboardChrome({
   session,
@@ -14,7 +16,14 @@ export function DashboardChrome({
   session: DashboardSession;
   children: React.ReactNode;
 }) {
+  const router = useRouter();
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    for (const href of DASHBOARD_ROUTES) {
+      router.prefetch(href, { kind: "full" });
+    }
+  }, [router]);
 
   return (
     <div className="flex min-h-dvh overflow-x-hidden bg-background text-foreground">

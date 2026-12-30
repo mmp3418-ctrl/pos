@@ -8,10 +8,7 @@ export const metadata = {
 export default function HardwarePage() {
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="الأجهزة"
-        description="اقتران الطابعات والدرج وقارئ الباركود متاح للكاشير والمدير."
-      />
+      <PageHeader title="الأجهزة" />
       <HardwareSettingsTab />
     </div>
   );

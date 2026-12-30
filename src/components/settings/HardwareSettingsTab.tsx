@@ -88,7 +88,7 @@ export function HardwareSettingsTab() {
   return (
     <section className="space-y-4">
       <div>
-        <h2 className="text-xl font-semibold text-foreground">الأجهزة والطابعات</h2>
+        <h2 className="text-xl font-semibold text-foreground">إعدادات الأجهزة والطابعات</h2>
         <p className="text-sm text-muted">
           اربط الطابعات والدرج والقارئ، واحفظ النقل المفضل على هذا الجهاز. إن غاب دعم المتصفح يُستخدم المسار الاحتياطي.
         </p>

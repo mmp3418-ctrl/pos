@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 
+import { clearSessionCache } from "@/lib/cache/session-cache";
 import { getSupabasePublicConfig } from "@/lib/env";
 import { createClient } from "@/lib/supabase/client";
 
@@ -22,8 +23,8 @@ export function SignOutButton() {
 
     try {
       if (!getSupabasePublicConfig()) {
+        clearSessionCache();
         router.replace("/login");
-        router.refresh();
         return;
       }
 
@@ -35,8 +36,8 @@ export function SignOutButton() {
         return;
       }
 
+      clearSessionCache();
       router.replace("/login");
-      router.refresh();
     } catch {
       setError("تعذر تسجيل الخروج. حاول مرة أخرى.");
     } finally {

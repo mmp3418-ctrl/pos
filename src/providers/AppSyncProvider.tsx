@@ -11,10 +11,12 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 
+import { writeShellCache } from "@/lib/cache/session-cache";
 import { loadLiveShellState } from "@/lib/data/session";
 import type { LiveProfile } from "@/lib/data/session";
 import type { LiveStoreSettings } from "@/lib/data/settings";
 import type { LiveShift } from "@/lib/data/shifts";
+import { DASHBOARD_ROUTES } from "@/lib/navigation/routes";
 import { createClient } from "@/lib/supabase/client";
 import { domainsOverlap, emitSyncEvent, subscribeSync } from "@/lib/sync/bus";
 import { tableToDomains, type SyncDomain } from "@/lib/sync/domains";
@@ -61,6 +63,20 @@ export function AppSyncProvider({
   const [activeShift, setActiveShift] = useState(initialShift);
   const refreshTimer = useRef<number | null>(null);
 
+  useEffect(() => {
+    if (!profile.id) {
+      return;
+    }
+
+    writeShellCache({ storeSettings, profile, activeShift });
+  }, [activeShift, profile, storeSettings]);
+
+  useEffect(() => {
+    for (const href of DASHBOARD_ROUTES) {
+      router.prefetch(href, { kind: "full" });
+    }
+  }, [router]);
+
   const refreshShell = useCallback(async () => {
     const supabase = createClient();
     const next = await loadLiveShellState(
@@ -83,9 +99,8 @@ export function AppSyncProvider({
 
     refreshTimer.current = window.setTimeout(() => {
       void refreshShell();
-      router.refresh();
     }, 250);
-  }, [refreshShell, router]);
+  }, [refreshShell]);
 
   useEffect(() => {
     return subscribeSync((domains) => {

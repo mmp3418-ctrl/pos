@@ -143,12 +143,7 @@ export function ProductsWorkspace({
   return (
     <div className="products-workspace space-y-4">
       <PageHeader
-        title="المنتجات والمخزون"
-        description={
-          isAdmin
-            ? "إدارة الأصناف والتصنيفات وتسوية المخزون وطباعة الملصقات."
-            : "عرض الأصناف النشطة وطباعة ملصقات الباركود."
-        }
+        title="المنتجات"
         action={
           <div className="flex flex-wrap gap-2">
           {isAdmin ? (
@@ -390,6 +385,8 @@ export function ProductsWorkspace({
             categories={liveCategories}
             product={formProduct ?? null}
             userId={userId}
+            barcodePrefix={storeSettings.barcode_prefix}
+            defaultMinStock={String(storeSettings.low_stock_threshold)}
             onClose={() => setFormProduct(undefined)}
             onSaved={refresh}
           />

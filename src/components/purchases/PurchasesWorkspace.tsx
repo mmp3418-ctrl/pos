@@ -134,7 +134,6 @@ export function PurchasesWorkspace({
     <div className="purchases-workspace space-y-4">
       <PageHeader
         title="المشتريات"
-        description="توريد المخزون وسداد أرصدة الموردين."
       />
 
       <form className="grid gap-3 app-card md:grid-cols-3" onSubmit={handleSupplier} noValidate>
