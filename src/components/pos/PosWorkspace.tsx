@@ -8,6 +8,8 @@ import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { BarcodeField } from "@/components/pos/BarcodeField";
 import { CartPanel } from "@/components/pos/CartPanel";
+import { PinnedEditor } from "@/components/pos/PinnedEditor";
+import { PinnedRail } from "@/components/pos/PinnedRail";
 import { ProductCatalog } from "@/components/pos/ProductCatalog";
 import { ShiftGate, type OpenShift } from "@/components/pos/ShiftGate";
 import { SplitBillSheet } from "@/components/pos/SplitBillSheet";
@@ -61,6 +63,7 @@ import type {
 } from "@/lib/pos/types";
 import { createClient } from "@/lib/supabase/client";
 import { normalizeBarcodeInput } from "@/lib/utils";
+import { usePinnedItems } from "@/lib/pos/use-pinned-items";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
 import { useHardware } from "@/providers/HardwareProvider";
 import { useOfflineSync } from "@/providers/OfflineSyncProvider";
@@ -160,6 +163,8 @@ export function PosWorkspace({
   const [lastReceiptReady, setLastReceiptReady] = useState(false);
   const [reprintLast, setReprintLast] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const [pinnedEditorOpen, setPinnedEditorOpen] = useState(false);
+  const pinned = usePinnedItems();
   const [splitOpen, setSplitOpen] = useState(false);
   const [hardwareMessage, setHardwareMessage] = useState<string | null>(null);
   const checkoutLock = useRef(false);
@@ -851,29 +856,44 @@ export function PosWorkspace({
           }
         />
 
-        <div className="grid min-h-0 flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(25rem,1fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(28rem,34rem)]">
-          <ProductCatalog
-            barcodeField={
-              <BarcodeField
-                value={barcode}
-                disabled={workspaceDisabled}
-                feedback={barcodeFeedback}
-                onChange={setBarcode}
-                onScan={handleScan}
-              />
-            }
-            categories={liveCategories}
-            products={filteredProducts}
-            selectedCategoryId={categoryId}
-            search={search}
+        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-stretch">
+          <PinnedRail
+            items={pinned.items}
+            products={products}
             currency={liveStore.currency_code}
             locale={liveStore.locale}
+            lowStockThreshold={storeSettings.low_stock_threshold}
             disabled={workspaceDisabled}
-            onCategoryChange={setCategoryId}
-            onSearchChange={setSearch}
-            onAddProduct={addProduct}
+            onAdd={addProduct}
+            onEdit={() => setPinnedEditorOpen(true)}
           />
-          <div className="hidden min-h-0 lg:flex">{renderCart()}</div>
+          <div className="grid min-h-0 min-w-0 flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(25rem,1fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(28rem,34rem)]">
+            <ProductCatalog
+              barcodeField={
+                <BarcodeField
+                  value={barcode}
+                  disabled={workspaceDisabled}
+                  feedback={barcodeFeedback}
+                  onChange={setBarcode}
+                  onScan={handleScan}
+                />
+              }
+              categories={liveCategories}
+              products={filteredProducts}
+              selectedCategoryId={categoryId}
+              search={search}
+              currency={liveStore.currency_code}
+              locale={liveStore.locale}
+              disabled={workspaceDisabled}
+              onCategoryChange={setCategoryId}
+              onSearchChange={setSearch}
+              onAddProduct={addProduct}
+              pinnedIds={pinned.pinnedIds}
+              onTogglePin={pinned.toggle}
+              pinNotice={pinned.notice}
+            />
+            <div className="hidden min-h-0 lg:flex">{renderCart()}</div>
+          </div>
         </div>
       </div>
 
@@ -913,6 +933,16 @@ export function PosWorkspace({
           </div>
         </div>
       ) : null}
+
+      <PinnedEditor
+        open={pinnedEditorOpen}
+        products={products}
+        items={pinned.items}
+        notice={pinned.notice}
+        onClose={() => setPinnedEditorOpen(false)}
+        onToggle={pinned.toggle}
+        onMove={pinned.move}
+      />
 
       <SplitBillSheet
         key={splitOpen ? `split-${totals.totalMinor}` : "split-closed"}

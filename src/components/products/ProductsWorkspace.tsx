@@ -27,6 +27,7 @@ import { BarcodeLabelsModal } from "@/components/products/BarcodeLabelsModal";
 import { CategoriesModal } from "@/components/products/CategoriesModal";
 import { ProductFormModal } from "@/components/products/ProductFormModal";
 import { StockAdjustmentModal } from "@/components/products/StockAdjustmentModal";
+import { PinToggle } from "@/components/pos/PinToggle";
 import { Icon } from "@/components/ui/Icon";
 import { loadProductsModule, setProductActive } from "@/lib/data/inventory";
 import { formatCurrency, normalizeBarcodeInput } from "@/lib/format";
@@ -37,6 +38,7 @@ import { openAddProduct, openBarcodePreview } from "@/lib/products/add-product-u
 import type { CatalogCategory, CatalogProduct, CatalogStore } from "@/lib/products/types";
 import { formatQty, milliToQtyString, qtyToMilli } from "@/lib/qty";
 import { createClient } from "@/lib/supabase/client";
+import { usePinnedItems } from "@/lib/pos/use-pinned-items";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
 import type { UserRole } from "@/types/database";
 
@@ -90,6 +92,7 @@ export function ProductsWorkspace({
   initialLowStockOnly = false,
 }: ProductsWorkspaceProps) {
   const { storeSettings, profile } = useAppSync();
+  const pinned = usePinnedItems();
   const isAdmin = (profile.role || role) === "admin";
   const liveStore = useMemo(
     () => ({
@@ -332,6 +335,11 @@ export function ProductsWorkspace({
     <div className="products-workspace space-y-4">
       {toolbarSlot ? createPortal(toolbar, toolbarSlot) : null}
 
+      {pinned.notice ? (
+        <p role="status" className="text-sm font-medium text-zinc-900">
+          {pinned.notice}
+        </p>
+      ) : null}
       {actionError ? (
         <p role="alert" className="flex items-start gap-2 text-sm font-medium text-zinc-900">
           <Icon icon={CircleAlert} size="sm" className="mt-0.5" />
@@ -500,6 +508,11 @@ export function ProductsWorkspace({
                                 <RowAction icon={ArrowUpDown} label="تسوية المخزون" name={product.name} onClick={() => setAdjustProduct(product)} />
                               </>
                             ) : null}
+                            <PinToggle
+                              pinned={pinned.pinnedIds.has(product.id)}
+                              name={product.name}
+                              onToggle={() => pinned.toggle(product.id)}
+                            />
                             <RowAction icon={Barcode} label="ملصق" name={product.name} onClick={() => previewLabel(product)} />
                             {isAdmin ? (
                               <RowAction

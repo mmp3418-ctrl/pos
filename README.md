@@ -87,6 +87,8 @@ supabase/rollback/019_pos_user_sessions_rollback.sql        التراجع عن 
 supabase/rollback/020_cross_device_sync_rollback.sql        التراجع عن الترحيل 020
 supabase/migrations/021_offline_sync.sql                    مفاتيح ودوال مزامنة العمليات دون تكرار
 supabase/rollback/021_offline_sync_rollback.sql             التراجع عن الترحيل 021
+supabase/migrations/022_pinned_pos_items.sql                 أصناف نقطة البيع المثبتة
+supabase/rollback/022_pinned_pos_items_rollback.sql          التراجع عن الترحيل 022
 supabase/compat/pos2_compat.sql                             ترقية المخطط المختصر (sell_price وopened_by)
 supabase/compat/pos2_compat_rollback.sql                    التراجع عن ترقية المخطط المختصر
 public/manifest.webmanifest                                بيان تطبيق الويب القابل للتثبيت
