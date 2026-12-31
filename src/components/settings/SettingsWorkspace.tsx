@@ -1,7 +1,7 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { FormEvent, useCallback, useRef, useState } from "react";
+import { navigate } from "@/lib/navigation/client";
 import {
   Check,
   DatabaseBackup,
@@ -25,6 +25,7 @@ import {
 } from "@/components/settings/SettingsSection";
 import { SyncStatusBar } from "@/components/offline/SyncStatusBar";
 import { BackupPanel } from "@/components/settings/BackupPanel";
+import { OfflineQueuePanel } from "@/components/settings/OfflineQueuePanel";
 import { EnvironmentSelfCheck } from "@/components/settings/EnvironmentSelfCheck";
 import { HardwareSettingsTab } from "@/components/settings/HardwareSettingsTab";
 import { InvoicePreviewPanel } from "@/components/settings/InvoicePreviewPanel";
@@ -35,6 +36,7 @@ import { ThemeSwitcher } from "@/components/settings/ThemeSwitcher";
 import { UsersSettingsPanel } from "@/components/settings/UsersSettingsPanel";
 import {
   loadStoreSettings,
+  validateStoreSettings,
   withSettingsDefaults,
   type DiscountMode,
   type LiveStoreSettings,
@@ -42,6 +44,7 @@ import {
 } from "@/lib/data/settings";
 import { describeDualWrite, saveStoreAndAdminDualWrite } from "@/lib/dual-write-settings";
 import { MAX_ACTIVITY_LENGTH, MAX_RECEIPT_COPIES } from "@/lib/settings/options";
+import { changedSettings, mergeSettingsForm } from "@/lib/settings/reconcile";
 import { uploadStoreLogo } from "@/lib/uploads/upload-logo";
 import { createClient } from "@/lib/supabase/client";
 import { writeModuleCache } from "@/lib/cache/session-cache";
@@ -99,51 +102,87 @@ export function SettingsWorkspace({
   initial: LiveStoreSettings;
   initialTab?: string;
 }) {
-  const router = useRouter();
   const { profile } = useAppSync();
   const [tab, setTab] = useState<SettingsTab>(() => resolveSettingsTab(initialTab));
+  const [shownTab, setShownTab] = useState(initialTab);
+  if (shownTab !== initialTab) {
+    setShownTab(initialTab);
+    setTab(resolveSettingsTab(initialTab));
+  }
   const [form, setForm] = useState(() => withSettingsDefaults(initial));
+  const loaded = useRef(form);
+  const saving = useRef(false);
+  const refreshTicket = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [logoPending, setLogoPending] = useState(false);
 
   const refresh = useCallback(async () => {
+    const ticket = ++refreshTicket.current;
     try {
       const next = await loadStoreSettings(createClient());
+      const before = loaded.current;
+      const known = Boolean(before.store_name) && !before.uninitialized;
+      if (ticket !== refreshTicket.current || (next.uninitialized && known)) {
+        return;
+      }
       writeModuleCache("settings", next);
-      setForm(next);
+      loaded.current = next;
+      // Input typed since the last load survives a background refresh.
+      setForm((current) => (known ? mergeSettingsForm(current, before, next) : next));
     } catch {
       setError("تعذر تحديث إعدادات المتجر.");
     }
   }, []);
 
-  useEffect(() => {
-    setTab(resolveSettingsTab(initialTab));
-  }, [initialTab]);
-
   useDomainSync(["settings"], refresh);
 
   async function persist(settings: StoreSettingsUpdate) {
-    const feedback = describeDualWrite(await saveStoreAndAdminDualWrite({ settings }));
+    const result = await saveStoreAndAdminDualWrite({ settings });
+    if (result.status !== "failed") {
+      loaded.current = { ...loaded.current, ...settings } as LiveStoreSettings;
+      setForm((current) => ({ ...current, ...settings }));
+      // A read that began before this save would bring the old values back.
+      void refresh();
+    }
+    const feedback = describeDualWrite(result);
     setError(feedback.error ?? null);
     setSuccess(feedback.success ?? null);
   }
 
   async function save(event: FormEvent<HTMLFormElement>, settings: StoreSettingsUpdate) {
     event.preventDefault();
-    if (pending) {
+    if (saving.current) {
       return;
     }
 
-    setPending(true);
     setError(null);
     setSuccess(null);
+    if (!loaded.current.store_name || loaded.current.uninitialized) {
+      setError("لم تُحمَّل إعدادات المتجر بعد. تحقق من الاتصال ثم أعد المحاولة.");
+      void refresh();
+      return;
+    }
+    const { changes, error: erased } = changedSettings(settings, loaded.current);
+    const invalid = validateStoreSettings(changes);
+    if (invalid || erased) {
+      setError(invalid ?? erased);
+      return;
+    }
+    if (Object.keys(changes).length === 0) {
+      setSuccess("لا توجد تغييرات للحفظ.");
+      return;
+    }
+
+    saving.current = true;
+    setPending(true);
     try {
-      await persist(settings);
+      await persist(changes);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذر حفظ الإعدادات.");
     } finally {
+      saving.current = false;
       setPending(false);
     }
   }
@@ -245,7 +284,7 @@ export function SettingsWorkspace({
               setTab(item.id);
               setError(null);
               setSuccess(null);
-              router.replace(settingsTabHref(item.id));
+              navigate(settingsTabHref(item.id), { replace: true });
             }}
             className={`inline-flex min-h-12 shrink-0 items-center gap-2.5 border-b-2 text-sm font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-900/15 ${
               tab === item.id
@@ -446,6 +485,7 @@ export function SettingsWorkspace({
       ) : null}
       {tab === "system" ? (
         <>
+          <OfflineQueuePanel />
           <BackupPanel />
           <EnvironmentSelfCheck />
           <SystemResetPanel />

@@ -12,15 +12,18 @@ import {
   type PosSession,
   type PosUser,
 } from "@/lib/auth/pos-user";
+import { describeAuthError, envelopeToken, envelopeUser, readAuthEnvelope, type Envelope } from "@/lib/auth/rpc-envelope";
 import type { AppDb } from "@/lib/data/db";
 import type { Database, UserRole } from "@/types/database";
 
-const RPC_TIMEOUT_MS = 15_000;
+const RPC_TIMEOUT_MS = 10_000;
+const LIST_TIMEOUT_MS = 6000;
 const NETWORK_ERROR = "تعذر الاتصال بالخادم. تحقق من الشبكة ثم أعد المحاولة.";
 const MISSING_FUNCTION_ERROR = "دوال تسجيل الدخول غير مثبتة في قاعدة البيانات.";
 
 type RpcError = { code?: string; message?: string };
-type Failure = { ok: false; error: string };
+/** `unreachable` marks a failure in which the database gave no answer. */
+type Failure = { ok: false; error: string; unreachable?: boolean };
 type UpdateArgs = Database["public"]["Functions"]["update_pos_user"]["Args"];
 
 export type StoreUserRow = PosUser & { last_login_at: string | null };
@@ -42,24 +45,24 @@ function describeRpcError(scope: string, error: RpcError, fallback: string): str
   return error.code ? fallback : NETWORK_ERROR;
 }
 
-/** Reads the `{ ok, error }` envelope the user functions return. */
+/** Reads the envelope the user functions return. */
 function readEnvelope(
   scope: string,
   result: { data: unknown; error: RpcError | null },
   fallback: string,
-): { ok: true; body: Record<string, unknown> } | Failure {
+): Envelope {
   if (result.error) {
-    return { ok: false, error: describeRpcError(scope, result.error, fallback) };
+    const described = describeRpcError(scope, result.error, fallback);
+    return { ok: false, error: described === fallback ? describeAuthError(result.error.message, fallback) : described };
   }
-  const body = asRecord(Array.isArray(result.data) ? result.data[0] : result.data);
-  if (!body || body.ok !== true) {
-    const message = typeof body?.error === "string" ? body.error.trim() : "";
-    return { ok: false, error: message || fallback };
-  }
-  return { ok: true, body };
+  return readAuthEnvelope(result.data, fallback);
 }
 
 const timeout = () => AbortSignal.timeout(RPC_TIMEOUT_MS);
+
+function isUnreachable({ error, status }: { error: RpcError | null; status: number }): boolean {
+  return Boolean(error) && (!error?.code || status === 0 || status === 408 || status >= 500);
+}
 
 export async function authenticatePosUser(
   db: AppDb,
@@ -75,12 +78,12 @@ export async function authenticatePosUser(
     "اسم المستخدم أو كلمة المرور غير صحيحة.",
   );
   if (!outcome.ok) {
-    return outcome;
+    return isUnreachable(result) ? { ok: false, error: NETWORK_ERROR, unreachable: true } : outcome;
   }
 
   const session = parsePosSession({
-    user: outcome.body.user,
-    token: outcome.body.session_token,
+    user: envelopeUser(outcome.body),
+    token: envelopeToken(outcome.body),
     signed_in_at: new Date().toISOString(),
   });
   if (!session) {
@@ -95,17 +98,19 @@ export async function authenticatePosUser(
 export async function listPosUsers(
   db: AppDb,
 ): Promise<{ ok: true; users: StoreUserRow[] } | Failure> {
-  const { data, error } = await db.rpc("list_pos_users").abortSignal(timeout());
+  const response = await db.rpc("list_pos_users").abortSignal(AbortSignal.timeout(LIST_TIMEOUT_MS));
+  const { data, error } = response;
   if (error) {
-    return { ok: false, error: describeRpcError("list_pos_users", error, "تعذر تحميل المستخدمين.") };
+    const described = describeRpcError("list_pos_users", error, "تعذر تحميل المستخدمين.");
+    return isUnreachable(response) ? { ok: false, error: NETWORK_ERROR, unreachable: true } : { ok: false, error: described };
   }
   const body = asRecord(data);
   const rows = body && body.ok !== false && Array.isArray(body.users) ? body.users : data;
-  if (rows !== null && !Array.isArray(rows)) {
-    return { ok: false, error: "تعذر تحميل المستخدمين." };
+  if (!Array.isArray(rows)) {
+    return { ok: false, error: "تعذر تحميل المستخدمين.", unreachable: data === null };
   }
 
-  const users = (rows ?? []).flatMap((row) => {
+  const users = rows.flatMap((row) => {
     const user = parsePosUser(row);
     const lastLogin = asRecord(row)?.last_login_at;
     return user ? [{ ...user, last_login_at: typeof lastLogin === "string" ? lastLogin : null }] : [];
@@ -135,14 +140,15 @@ export async function createPosUser(
       p_password: input.password,
       p_full_name: cleanFullName(input.fullName),
       p_role: input.role,
-      p_permissions: input.permissions ? normalizePermissions(input.permissions, input.role) : null,
+      p_permissions: normalizePermissions(input.permissions, input.role),
     })
     .abortSignal(timeout());
   const outcome = readEnvelope("create_pos_user", result, "تعذر إنشاء المستخدم.");
   if (!outcome.ok) {
     return outcome;
   }
-  return { ok: true, id: typeof outcome.body.id === "string" ? outcome.body.id : "" };
+  const { id } = envelopeUser(outcome.body);
+  return { ok: true, id: typeof id === "string" ? id : "" };
 }
 
 export async function updatePosUser(

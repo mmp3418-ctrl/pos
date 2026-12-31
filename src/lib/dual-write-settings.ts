@@ -1,7 +1,9 @@
 import { signIn } from "@/lib/auth/pos-auth";
 import { readPosSession } from "@/lib/auth/pos-session";
-import { asRecord, cleanFullName, normalizeUsername } from "@/lib/auth/pos-user";
+import { ADMIN_PERMISSIONS, asRecord, cleanFullName, normalizeUsername } from "@/lib/auth/pos-user";
+import { readAuthEnvelope } from "@/lib/auth/rpc-envelope";
 import { readModuleCache, readShellCache, writeModuleCache, writeShellCache } from "@/lib/cache/session-cache";
+import { isMissingFunction } from "@/lib/data/pos-users";
 import {
   mapSettingsRow,
   readSettingsRow,
@@ -9,18 +11,30 @@ import {
   type LiveStoreSettings,
   type StoreSettingsUpdate,
 } from "@/lib/data/settings";
+import { instanceScoped } from "@/lib/instance";
+import { ensureOnline, isOnline } from "@/lib/offline/connectivity";
+import { scheduleBackgroundSync } from "@/lib/offline/durable/background-sync";
+import { isBackingOff, nextRetry } from "@/lib/offline/durable/backoff";
+import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
+import { forgetSettingsRow } from "@/lib/offline/reader";
+import { isTransient, timeoutSignal, type RemoteResponse } from "@/lib/offline/remote";
+import { fetchSettingsRow, settingsRowId } from "@/lib/settings/canonical-row";
+import { settingsSnapshot } from "@/lib/settings/columns";
 import {
   hydrateLocalSettings,
   isAbandonedSetup,
-  mergeRemoteSettings,
-  toSettingsPayload,
+  newSettingsSync,
+  readLocalSettings,
   writeLocalSettings,
   type LocalSessionSnapshot,
   type LocalSettingsRecord,
   type SettingsPatch,
 } from "@/lib/settings/local-store";
+import { guardSettingsPatch, nextSettingsTime, reconcileSettings, sameSetting, settingsTime } from "@/lib/settings/reconcile";
+import { writeRemoteSettings, type SettingsRemote, type SettingsWriteResult, type WriteOutcome } from "@/lib/settings/remote-write";
+import { describeSettingsError } from "@/lib/settings/write-errors";
 import { markLocalSetupFlag } from "@/lib/setup/state";
-import { createClient } from "@/lib/supabase/client";
+import { createClient, createSyncClient } from "@/lib/supabase/client";
 import { emitSyncEvent } from "@/lib/sync/bus";
 import { uploadStoreLogo } from "@/lib/uploads/upload-logo";
 import type { Json } from "@/types/database";
@@ -28,6 +42,7 @@ import type { Json } from "@/types/database";
 export const DUAL_WRITE_SUCCESS = "تم الحفظ في الجهاز وقاعدة البيانات بنجاح";
 export const DUAL_WRITE_RETRY_MS = 30_000;
 const RPC_TIMEOUT_MS = 15_000;
+const SYNC_ATTEMPTS = 3;
 
 export type DualWriteAdmin = { username: string; password: string; full_name: string };
 
@@ -37,12 +52,8 @@ export type DualWriteResult =
   | { status: "db_only"; localError: string }
   | { status: "failed"; error: string; adminPending: boolean };
 
-// The database client puts a stack trace in the details of these failures.
-const NETWORK_FAILURE = /failed to fetch|networkerror|network request failed|fetch failed|load failed|timeouterror|aborterror/i;
-const NETWORK_FAILURE_TEXT = "لا يوجد اتصال بالخادم، وستُعاد المحاولة تلقائيًا";
-
 export function localOnlyMessage(dbError: string): string {
-  const reason = NETWORK_FAILURE.test(dbError) ? NETWORK_FAILURE_TEXT : dbError;
+  const reason = describeSettingsError(dbError);
   return `تم الحفظ في الجهاز؛ تعذر الحفظ في قاعدة البيانات: ${reason}`;
 }
 
@@ -60,28 +71,42 @@ export function describeDualWrite(result: DualWriteResult): { error?: string; su
 }
 
 function errorText(cause: unknown): string {
-  const record = asRecord(cause);
-  const message = cause instanceof Error ? cause.message : record?.message;
-  if (typeof message === "string" && message.trim()) {
-    if (!record?.code && NETWORK_FAILURE.test(message)) {
-      return NETWORK_FAILURE_TEXT;
-    }
-    const details = typeof record?.details === "string" && record.details ? ` (${record.details})` : "";
-    return `${message}${details}`;
+  const code = asRecord(cause)?.code;
+  if (typeof code === "string" && code) {
+    console.warn("settings write rejected", code);
   }
-  return typeof cause === "string" && cause ? cause : JSON.stringify(cause) ?? "unknown error";
+  return describeSettingsError(cause);
 }
 
 function envelopeError(data: unknown): string {
   const body = asRecord(data);
-  const message = body?.error ?? body?.message;
-  return typeof message === "string" && message ? message : `unexpected response: ${JSON.stringify(data)}`;
+  return describeSettingsError(body?.error ?? body?.message);
 }
 
-// Saves and retries run one at a time so an older write cannot land last.
+const LOCK = instanceScoped("manzuma-settings-sync");
+
+// Saves and retries run one at a time, across tabs, so an older write cannot land last.
 let queue: Promise<unknown> = Promise.resolve();
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
-  const run = queue.then(task, task);
+  const locked = async (): Promise<T> => {
+    if (typeof navigator === "undefined" || !navigator.locks) {
+      return task();
+    }
+    let granted = false;
+    try {
+      return (await navigator.locks.request(LOCK, () => {
+        granted = true;
+        return task();
+      })) as T;
+    } catch (cause) {
+      if (granted) {
+        throw cause;
+      }
+      console.warn("settings lock unavailable", cause);
+      return task();
+    }
+  };
+  const run = queue.then(locked, locked);
   queue = run.catch(() => undefined);
   return run;
 }
@@ -106,15 +131,16 @@ async function createAdmin(entry: { admin: DualWriteAdmin; attempted: boolean })
       p_password: admin.password,
       p_full_name: cleanFullName(admin.full_name),
       p_role: "admin",
-      p_permissions: null,
+      p_permissions: { ...ADMIN_PERMISSIONS },
     })
-    .abortSignal(AbortSignal.timeout(RPC_TIMEOUT_MS));
+    .abortSignal(timeoutSignal(RPC_TIMEOUT_MS));
   if (error) {
-    throw new Error(errorText(error));
+    throw new Error(isMissingFunction(error) ? "دالة إنشاء المستخدمين غير مثبتة في قاعدة البيانات." : errorText(error));
   }
-  if (asRecord(data)?.ok !== true) {
+  const created = readAuthEnvelope(data, "تعذر إنشاء حساب المدير. تحقق من البيانات ثم أعد المحاولة.");
+  if (!created.ok) {
     entry.attempted = false;
-    throw new Error(envelopeError(data));
+    throw new Error(created.error);
   }
 
   const signedIn = await signIn(username, admin.password);
@@ -123,25 +149,71 @@ async function createAdmin(entry: { admin: DualWriteAdmin; attempted: boolean })
   }
 }
 
-async function upsertSettings(patch: SettingsPatch): Promise<void> {
-  const supabase = createClient();
-  const { data, error } = await supabase
-    .rpc("upsert_store_settings_sync", { p_payload: toSettingsPayload(patch) as Json })
-    .abortSignal(AbortSignal.timeout(RPC_TIMEOUT_MS));
-  if (error) {
-    throw new Error(errorText(error));
-  }
-  const body = asRecord(Array.isArray(data) ? data[0] : data);
-  if (data === false || body?.ok === false || body?.success === false || (body?.error && body.ok !== true)) {
-    throw new Error(envelopeError(body ?? data));
-  }
+const deadline = () => timeoutSignal(RPC_TIMEOUT_MS);
+
+function failure(response: RemoteResponse): WriteOutcome {
+  return {
+    ok: false,
+    error: errorText(response.error),
+    missing: response.error?.code === "PGRST202",
+    transient: isTransient(response),
+  };
 }
+
+const remoteSettings: SettingsRemote = {
+  async read() {
+    const result = await fetchSettingsRow(createSyncClient(), "*", { signal: deadline() });
+    if (result.error && isTransient(result)) {
+      throw new Error(errorText(result.error));
+    }
+    return result.error ? null : result.data;
+  },
+  async sync(payload) {
+    let timedOut = false;
+    const call = async (): Promise<WriteOutcome> => {
+      const signal = deadline();
+      const response = await createClient()
+        .rpc("upsert_store_settings_sync", { p_payload: payload as Json })
+        .abortSignal(signal);
+      timedOut = signal.aborted;
+      if (response.error) {
+        return failure(response);
+      }
+      const data = response.data;
+      const body = asRecord(Array.isArray(data) ? data[0] : data);
+      if (data === false || body?.ok === false || body?.success === false || (body?.error && body.ok !== true)) {
+        return { ok: false, error: envelopeError(body ?? data) };
+      }
+      return { ok: true };
+    };
+    // Sending the same values again is safe.
+    let outcome = await call();
+    for (let attempt = 1; attempt < SYNC_ATTEMPTS && !outcome.ok && outcome.transient && isOnline() && !timedOut; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 400 * 2 ** (attempt - 1)));
+      outcome = await call();
+    }
+    return outcome;
+  },
+  async update(row, columns) {
+    const values = "updated_at" in row ? { ...columns, updated_at: nextSettingsTime(row.updated_at) } : columns;
+    const write = (next: SettingsPatch) =>
+      createSyncClient().from("store_settings").update(next).eq("id", settingsRowId(row)).select("id").abortSignal(deadline());
+    let result = await write(values);
+    if (result.error?.code === "23502") {
+      result = await write(Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value ?? ""])));
+    }
+    if (result.error) {
+      return failure(result);
+    }
+    return result.data?.length ? { ok: true } : { ok: false, error: describeSettingsError({ code: "42501" }) };
+  },
+};
 
 // A logo chosen during onboarding is uploaded once the admin session exists.
 let pendingLogo: File | null = null;
 let uploadedLogo: string | null = null;
 
-async function writeDatabase(patch: SettingsPatch): Promise<void> {
+async function writeDatabase(patch: SettingsPatch, record: LocalSettingsRecord): Promise<SettingsWriteResult> {
   if (pendingAdmin) {
     await createAdmin(pendingAdmin);
     pendingAdmin = null;
@@ -155,7 +227,15 @@ async function writeDatabase(patch: SettingsPatch): Promise<void> {
     uploadedLogo = uploaded.url;
     patch.logo_url = uploaded.url;
   }
-  await upsertSettings(patch);
+  try {
+    return await writeRemoteSettings(remoteSettings, patch, {
+      saved: record.settings,
+      completed: record.setup_completed && readPosSession()?.user.role === "admin",
+      key: record.sync?.idempotency_key,
+    });
+  } finally {
+    forgetSettingsRow();
+  }
 }
 
 function withUploadedLogo(record: LocalSettingsRecord): LocalSettingsRecord {
@@ -193,16 +273,48 @@ function refreshCaches(patch: SettingsPatch): void {
   }
 }
 
-async function settle(saved: LocalSettingsRecord, dbError: string | null): Promise<void> {
+const remoteTime = (row: SettingsPatch | null) => (typeof row?.updated_at === "string" ? row.updated_at : null);
+
+/** Changes another tab queued after `record` was read. */
+function queuedSince(record: LocalSettingsRecord): SettingsPatch {
+  const latest = readLocalSettings();
+  if (!latest?.pending_db_sync || (settingsTime(latest.updated_at) ?? 0) <= (settingsTime(record.updated_at) ?? 0)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(latest.pending).filter(([key, value]) => !(key in record.pending) || !sameSetting(key, value, record.pending[key])),
+  );
+}
+
+async function settle(saved: LocalSettingsRecord, dbError: string | null, written?: SettingsWriteResult): Promise<void> {
   const record = withUploadedLogo(saved);
+  const later = queuedSince(record);
+  const pending = { ...(dbError === null ? {} : record.pending), ...later };
+  const hasLater = Object.keys(later).length > 0;
+  const row = written?.row ?? null;
+  const retained = { ...record.retained };
+  if (written) {
+    for (const key of Object.keys(record.pending)) {
+      delete retained[key];
+    }
+    Object.assign(retained, written.retained);
+  }
+  const kept = Object.fromEntries(Object.entries(retained).map(([key, entry]) => [key, entry.value]));
+  const syncedAt = remoteTime(row);
+  const sync = record.sync ?? newSettingsSync();
   try {
     await writeLocalSettings({
       ...record,
-      pending: dbError === null ? {} : record.pending,
-      pending_db_sync: dbError !== null,
+      settings: { ...record.settings, ...(row ? { ...settingsSnapshot(row), ...kept } : {}), ...later },
+      pending,
+      setup_completed: record.setup_completed || row?.setup_completed === true || (dbError === null && record.pending.setup_completed === true),
+      pending_db_sync: dbError !== null || hasLater,
       db_error: dbError,
       session: sessionSnapshot() ?? record.session,
-      updated_at: new Date().toISOString(),
+      updated_at: hasLater ? nextSettingsTime(syncedAt, record.updated_at) : (syncedAt ?? record.updated_at),
+      remote_updated_at: syncedAt ?? record.remote_updated_at ?? null,
+      retained,
+      sync: dbError === null ? newSettingsSync() : { ...sync, ...nextRetry(sync, new Date().toISOString(), Math.random()) },
     });
   } catch (cause) {
     // A stale pending flag only causes the same values to be sent again.
@@ -229,7 +341,6 @@ export function saveStoreAndAdminDualWrite({
   }
 
   return enqueue(async (): Promise<DualWriteResult> => {
-    const patch = compact(settings);
     if (adminUser) {
       const same =
         pendingAdmin?.attempted &&
@@ -244,34 +355,44 @@ export function saveStoreAndAdminDualWrite({
 
     const stored = await hydrateLocalSettings();
     const previous = stored && !adminUser && isAbandonedSetup(stored) ? null : stored;
+    const patch = guardSettingsPatch(compact(settings), previous?.settings ?? {});
     const pending = { ...(previous?.pending_db_sync ? previous.pending : {}), ...patch };
     const record: LocalSettingsRecord = {
       settings: { ...previous?.settings, ...patch },
       pending,
       pending_db_sync: true,
       db_error: null,
-      setup_completed: patch.setup_completed === true || previous?.setup_completed === true || !adminUser,
+      setup_completed: previous?.setup_completed === true || (!adminUser && patch.setup_completed !== true),
       session: sessionSnapshot(),
-      updated_at: new Date().toISOString(),
+      updated_at: nextSettingsTime(previous?.updated_at, previous?.remote_updated_at),
+      remote_updated_at: previous?.remote_updated_at ?? null,
+      retained: previous?.retained ?? {},
+      sync: newSettingsSync(),
     };
+    void requestPersistentStorage();
 
     const writeLocal = async () => {
       const writing = writeLocalSettings(record);
-      refreshCaches(patch);
+      refreshCaches({ ...patch, updated_at: record.updated_at });
       await writing;
     };
 
-    const [local, db] = await Promise.allSettled([writeLocal(), writeDatabase({ ...pending })]);
+    const [local] = await Promise.allSettled([writeLocal()]);
+    if (adminUser) {
+      await ensureOnline();
+    }
+    const [db] = await Promise.allSettled([writeDatabase({ ...pending }, record)]);
     const adminPending = pendingAdmin !== null;
-    if (patch.setup_completed === true && !adminPending && (local.status === "fulfilled" || db.status === "fulfilled")) {
+    if (patch.setup_completed === true && db.status === "fulfilled") {
       markLocalSetupFlag(true);
     }
 
     const dbError = db.status === "rejected" ? errorText(db.reason) : null;
     if (dbError !== null) {
       console.warn("settings database write failed", dbError);
+      void scheduleBackgroundSync();
     }
-    await settle(record, dbError);
+    await settle(record, dbError, db.status === "fulfilled" ? db.value : undefined);
     if (!adminUser || !adminPending) {
       emitSyncEvent("settings");
     }
@@ -291,23 +412,59 @@ export function saveStoreAndAdminDualWrite({
   });
 }
 
-/** Reads the settings from the database and brings this device's copy in line. */
+/** Brings this device's copy in line with `row`, keeping whichever is newer. */
+async function reconcileLocal(row: SettingsPatch, record: LocalSettingsRecord | null): Promise<LocalSettingsRecord> {
+  const session = sessionSnapshot();
+  const base: LocalSettingsRecord =
+    record && !isAbandonedSetup(record)
+      ? record
+      : {
+          settings: {},
+          pending: {},
+          pending_db_sync: false,
+          db_error: null,
+          setup_completed: false,
+          session,
+          updated_at: remoteTime(row) ?? new Date(0).toISOString(),
+          remote_updated_at: null,
+        };
+  const merged = reconcileSettings(row, base, session?.role === "admin");
+  const pendingSync = Object.keys(merged.pending).length > 0;
+  const next: LocalSettingsRecord = {
+    settings: merged.settings,
+    pending: merged.pending,
+    pending_db_sync: pendingSync,
+    db_error: pendingSync ? base.db_error : null,
+    setup_completed: merged.setup_completed,
+    session: session ?? base.session,
+    updated_at: merged.updated_at,
+    remote_updated_at: remoteTime(row),
+    retained: merged.retained,
+    ...(pendingSync ? { sync: base.sync ?? newSettingsSync() } : {}),
+  };
+  const strip = (value: LocalSettingsRecord | null) =>
+    JSON.stringify(value && { ...value, retained: value.retained ?? {}, instance: undefined, rev: undefined });
+  if (strip(next) !== strip(record)) {
+    try {
+      await writeLocalSettings(next);
+    } catch (cause) {
+      console.warn("settings copy not refreshed", errorText(cause));
+    }
+  }
+  return next;
+}
+
+/** Reads the settings from the database and merges them with this device's copy. */
 export function pullStoreSettings(): Promise<LiveStoreSettings | null> {
   return enqueue(async () => {
     const [row, record] = await Promise.all([readSettingsRow(createClient()), hydrateLocalSettings()]);
     if (!row) {
       return null;
     }
-    if (record && !pendingAdmin) {
-      const next: LocalSettingsRecord = isAbandonedSetup(record)
-        ? { ...record, settings: {}, pending: {}, pending_db_sync: false, db_error: null, session: sessionSnapshot() }
-        : { ...record, settings: { ...mergeRemoteSettings(record.settings, row), ...record.pending } };
-      if (JSON.stringify(next) !== JSON.stringify(record)) {
-        try {
-          await writeLocalSettings({ ...next, updated_at: new Date().toISOString() });
-        } catch (cause) {
-          console.warn("settings copy not refreshed", errorText(cause));
-        }
+    if (!pendingAdmin) {
+      const next = await reconcileLocal(row, record);
+      if (next.pending_db_sync && !record?.pending_db_sync) {
+        void flushPendingSettings().catch((cause: unknown) => console.warn("settings repair failed", errorText(cause)));
       }
     }
     return mapSettingsRow(row);
@@ -322,12 +479,59 @@ export function discardPendingLogo(): void {
   pendingLogo = null;
 }
 
+/**
+ * Queues settings changes recovered from a backup file. Changes already
+ * waiting on this device win. Resolves with the number of queued values.
+ */
+export function importPendingSettings(values: SettingsPatch, key?: string): Promise<number> {
+  return enqueue(async () => {
+    const user = readPosSession()?.user;
+    if (user?.role !== "admin") {
+      return 0;
+    }
+    const stored = await hydrateLocalSettings();
+    const previous = stored && !isAbandonedSetup(stored) ? stored : null;
+    const waiting = previous?.pending_db_sync ? previous.pending : {};
+    const patch = Object.fromEntries(Object.entries(guardSettingsPatch(values, previous?.settings ?? {})).filter(([name]) => !(name in waiting)));
+    const added = Object.keys(patch).length;
+    if (added === 0) {
+      return 0;
+    }
+    const invalid = validateStoreSettings(patch as StoreSettingsUpdate);
+    if (invalid) {
+      throw new Error(invalid);
+    }
+    const at = nextSettingsTime(previous?.updated_at, previous?.remote_updated_at);
+    await writeLocalSettings({
+      settings: { ...previous?.settings, ...patch },
+      pending: { ...patch, ...waiting },
+      pending_db_sync: true,
+      db_error: previous?.db_error ?? "تعديلات مستوردة بانتظار الإرسال",
+      setup_completed: previous?.setup_completed ?? true,
+      session: sessionSnapshot(),
+      updated_at: at,
+      remote_updated_at: previous?.remote_updated_at ?? null,
+      retained: previous?.retained ?? {},
+      sync: newSettingsSync(Object.keys(waiting).length === 0 ? key : undefined),
+    });
+    refreshCaches({ ...patch, updated_at: at });
+    emitSyncEvent("settings");
+    return added;
+  });
+}
+
 let flushing: Promise<DualWriteResult | null> | null = null;
 
-/** Sends unsynced changes. Resolves to null when there was nothing to send. */
-export function flushPendingSettings(): Promise<DualWriteResult | null> {
+/**
+ * Sends unsynced changes. Resolves to null when there was nothing to send.
+ * `auto` respects the backoff after a failed attempt.
+ */
+export function flushPendingSettings(options?: { auto?: boolean }): Promise<DualWriteResult | null> {
+  if (options?.auto && isBackingOff(readLocalSettings()?.sync)) {
+    return Promise.resolve(null);
+  }
   flushing ??= enqueue(async (): Promise<DualWriteResult | null> => {
-    const record = await hydrateLocalSettings();
+    let record = await hydrateLocalSettings();
     if (!record?.pending_db_sync) {
       return null;
     }
@@ -336,17 +540,26 @@ export function flushPendingSettings(): Promise<DualWriteResult | null> {
       return null;
     }
 
+    let written: SettingsWriteResult;
     try {
-      await writeDatabase({ ...record.pending });
+      if (!pendingAdmin) {
+        const row = await remoteSettings.read();
+        if (row) {
+          record = await reconcileLocal(row, record);
+        }
+        if (!record.pending_db_sync && !pendingLogo) {
+          emitSyncEvent("settings");
+          return null;
+        }
+      }
+      written = await writeDatabase({ ...record.pending }, record);
     } catch (cause) {
       const dbError = errorText(cause);
-      if (dbError !== record.db_error || uploadedLogo || record.session?.id === null) {
-        await settle(record, dbError);
-      }
+      await settle(record, dbError);
       return { status: "local_only", dbError, adminPending: pendingAdmin !== null };
     }
 
-    await settle(record, null);
+    await settle(record, null, written);
     if (record.pending.setup_completed === true) {
       markLocalSetupFlag(true);
     }

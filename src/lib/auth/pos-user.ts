@@ -1,3 +1,5 @@
+import { instanceCookie } from "@/lib/instance";
+import { canonicalPath } from "@/lib/navigation/routes";
 import {
   TOGGLEABLE_ROUTES,
   firstEnabledHomePath,
@@ -62,7 +64,7 @@ export type PosSession = {
   signed_in_at: string;
 };
 
-export const POS_SESSION_COOKIE = "manzuma_pos";
+export const POS_SESSION_COOKIE = instanceCookie("manzuma_pos");
 export const POS_SESSION_HEADER = "x-pos-session";
 
 export const MIN_USERNAME_LENGTH = 2;
@@ -77,11 +79,40 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+export type SessionVerdict = { status: "active"; user: PosUser } | { status: "revoked" } | { status: "unknown" };
+
+/**
+ * What a successful user list says about the signed-in account. Databases
+ * answer an expired or revoked token with a placeholder or an empty list.
+ */
+export function judgeSession(users: readonly PosUser[], userId: string): SessionVerdict {
+  const found = parsePosUser(users.find((user) => user.id === userId && user.username));
+  if (found) {
+    return found.is_active ? { status: "active", user: found } : { status: "revoked" };
+  }
+  return users.length > 0 ? { status: "revoked" } : { status: "unknown" };
+}
+
+/** Accepts a map of flags, a list of granted keys, or either as JSON text. */
+function permissionFlags(value: unknown): Record<string, unknown> {
+  if (typeof value === "string") {
+    try {
+      return permissionFlags(JSON.parse(value) as unknown);
+    } catch {
+      return {};
+    }
+  }
+  if (Array.isArray(value)) {
+    return value.length === 0 ? {} : Object.fromEntries(PERMISSION_KEYS.map((key) => [key, value.includes(key)]));
+  }
+  return asRecord(value) ?? {};
+}
+
 export function normalizePermissions(value: unknown, role: UserRole): PosPermissions {
   if (role === "admin") {
     return { ...ADMIN_PERMISSIONS };
   }
-  const source = asRecord(value) ?? {};
+  const source = permissionFlags(value);
   return Object.fromEntries(
     PERMISSION_KEYS.map((key) => [
       key,
@@ -189,10 +220,11 @@ function isWithin(pathname: string, route: string): boolean {
   return pathname === route || pathname.startsWith(`${route}/`);
 }
 
-export function canAccessPath(subject: AccessSubject, pathname: string): boolean {
+export function canAccessPath(subject: AccessSubject, requested: string): boolean {
   if (subject.role === "admin") {
     return true;
   }
+  const pathname = canonicalPath(requested);
   if (ADMIN_ONLY_ROUTES.some((route) => isWithin(pathname, route))) {
     return false;
   }

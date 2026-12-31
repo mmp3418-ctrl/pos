@@ -6,23 +6,36 @@ export type RemoteResponse<T = unknown> = { data: T | null; error: RemoteError |
 
 const TIMEOUT_MS = 15_000;
 
-export const deadline = () => AbortSignal.timeout(TIMEOUT_MS);
+/** AbortSignal.timeout is missing before Safari 16. */
+export function timeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal.timeout === "function") {
+    return AbortSignal.timeout(ms);
+  }
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
+
+export const deadline = () => timeoutSignal(TIMEOUT_MS);
+
+// Serialization failures, deadlocks and lock timeouts.
+const ROLLED_BACK = ["40001", "40P01", "55P03", "57014"];
 
 export function isTransient({ error, status }: RemoteResponse): boolean {
   if (!error) {
     return false;
   }
-  if (status === 0 || status === 408 || status === 429 || status >= 500) {
+  if (status === 0 || status === 408 || status === 425 || status === 429 || status >= 500) {
     return true;
   }
-  // Serialization failures, deadlocks and lock timeouts.
-  return ["40001", "40P01", "55P03", "57014"].includes(error.code ?? "") ||
-    (!error.code && (isNetworkCheckoutFailure(error.message) || /abort/i.test(error.message ?? "")));
+  const code = error.code ?? "";
+  return ROLLED_BACK.includes(code) || code.startsWith("08") || ["53300", "57P01", "57P02", "57P03", "PGRST000", "PGRST001", "PGRST002", "PGRST003"].includes(code) ||
+    (!code && (isNetworkCheckoutFailure(error.message) || /abort|load failed|network connection was lost|internet connection appears|bad gateway|gateway time|service unavailable|internal server error|unexpected token|not valid json|did not match the expected pattern/i.test(error.message ?? "")));
 }
 
 /** Whether the database may have applied a request that ended this way. */
 export function mayHaveApplied(response: RemoteResponse): boolean {
-  return isTransient(response) && response.status !== 429 && !["40001", "40P01", "55P03", "57014"].includes(response.error?.code ?? "");
+  return isTransient(response) && response.status !== 429 && !ROLLED_BACK.includes(response.error?.code ?? "");
 }
 
 export function isMissingFunction({ error }: RemoteResponse): boolean {
@@ -50,6 +63,9 @@ export function describeRemoteError(error: RemoteError | null, fallback: string)
   }
   switch (error?.code) {
     case "23505":
+      if (/sku/i.test(`${message} ${error?.details ?? ""}`)) {
+        return "رمز الصنف (SKU) مستخدم لصنف آخر.";
+      }
       return /barcode/i.test(`${message} ${error?.details ?? ""}`) ? "هذا الباركود مستخدم لصنف آخر." : "السجل موجود مسبقًا في قاعدة البيانات.";
     case "23503":
       return "سجل مرتبط بهذه العملية غير موجود في قاعدة البيانات.";
@@ -59,8 +75,10 @@ export function describeRemoteError(error: RemoteError | null, fallback: string)
       return "بيانات العملية لا تطابق قواعد قاعدة البيانات.";
     case "42501":
       return "ليست لديك صلاحية تنفيذ هذه العملية في قاعدة البيانات.";
+    case "42703":
+    case "42883":
     case "PGRST202":
-      return "هذه العملية غير متاحة في قاعدة البيانات. يلزم تحديثها (021).";
+      return "هذه العملية غير متاحة في قاعدة البيانات. يلزم تحديث قاعدة البيانات.";
     default:
       return fallback;
   }

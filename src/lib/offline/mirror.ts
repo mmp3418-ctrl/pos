@@ -1,8 +1,9 @@
 import { readPosSession } from "@/lib/auth/pos-session";
 import { isBrowserOffline } from "@/lib/offline/connectivity";
+import { remapIds, remapItem } from "@/lib/offline/ids";
 import { deriveRefunds, normalizeRow } from "@/lib/offline/normalize";
 import type { SyncItem } from "@/lib/offline/operations";
-import { isUnsynced, rebase } from "@/lib/offline/queue";
+import { isUnsynced, rebase, recordedRoot, rootTable } from "@/lib/offline/queue";
 import { deadline, isMissingTable, isTransient, observe, type RemoteResponse } from "@/lib/offline/remote";
 import { localStoreAvailable, mutateState, readState, type LocalState, type MirrorMeta } from "@/lib/offline/store";
 import { MIRRORED_TABLES, emptyTables, type MirroredTable, type Row } from "@/lib/offline/tables";
@@ -24,6 +25,7 @@ const LIMITS: Partial<Record<MirroredTable, Limit>> = {
   payments: { max: 3000, order: "created_at" },
   expenses: { max: 2000, order: "created_at" },
   stock_movements: { max: 1000, order: "created_at" },
+  purchases: { max: 1000, order: "created_at" },
 };
 
 const CHILDREN: Partial<Record<MirroredTable, { parent: MirroredTable; key: string }>> = {
@@ -34,12 +36,17 @@ const PARENTS_PER_REQUEST = 100;
 
 const pulledAt = new Map<MirroredTable, number>();
 const inflight = new Map<MirroredTable, Promise<boolean>>();
+/** Tables changed while a pull of them was already reading. */
+const outdated = new Set<MirroredTable>();
 let batch: { tables: Set<MirroredTable>; done: Promise<boolean> } | null = null;
 let watching = false;
 
 export function invalidateMirror(tables: readonly MirroredTable[] = MIRRORED_TABLES): void {
   for (const table of tables) {
     pulledAt.delete(table);
+    if (inflight.has(table) && !batch?.tables.has(table)) {
+      outdated.add(table);
+    }
   }
 }
 
@@ -55,7 +62,19 @@ function watchChanges(): void {
   });
 }
 
-class PullError extends Error {}
+class PullError extends Error {
+  readonly transient: boolean;
+  constructor(message: string, transient = true) {
+    super(message);
+    this.transient = transient;
+  }
+}
+
+const pullError = (table: string, response: RemoteResponse) =>
+  new PullError(`${table}: ${response.error?.code || response.error?.message}`, isTransient(response));
+
+// Without these the local copy cannot run the point of sale.
+const CORE_TABLES: readonly MirroredTable[] = ["products", "categories", "shifts", "sales", "sale_items"];
 
 async function fetchTable(table: MirroredTable): Promise<Row[] | null> {
   const { max, order } = LIMITS[table] ?? { max: 5000 };
@@ -71,7 +90,7 @@ async function fetchTable(table: MirroredTable): Promise<Row[] | null> {
       if (isMissingTable(response)) {
         return null;
       }
-      throw new PullError(`${table}: ${response.error.code || response.error.message}`);
+      throw pullError(table, response);
     }
     const page = response.data ?? [];
     rows.push(...page);
@@ -91,7 +110,7 @@ async function fetchChildren(table: MirroredTable, key: string, parents: string[
     for (let offset = 0; ; offset += PAGE) {
       const response = observe((await createSyncClient().from(table).select("*").in(key, ids).order("id").range(offset, offset + PAGE - 1).abortSignal(deadline())) as RemoteResponse<Row[]>);
       if (response.error) {
-        throw new PullError(`${table}: ${response.error.code || response.error.message}`);
+        throw pullError(table, response);
       }
       const page = response.data ?? [];
       rows.push(...page);
@@ -138,25 +157,44 @@ async function attachSnapshots(fresh: Partial<Record<MirroredTable, Row[]>>): Pr
   }
 }
 
-/** Replaces local ids with database ids inside any JSON-like value. */
-export function remapIds<T>(value: T, ids: Record<string, string>): T {
-  if (typeof value === "string") {
-    return (Object.hasOwn(ids, value) ? ids[value] : value) as T;
-  }
-  if (Array.isArray(value)) {
-    return value.map((entry) => remapIds(entry, ids)) as T;
-  }
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, remapIds(entry, ids)])) as T;
-  }
-  return value;
-}
+export { remapIds, remapItem };
 
-export function remapItem(item: SyncItem, ids: Record<string, string>): SyncItem {
-  if (Object.keys(ids).length === 0) {
-    return item;
+/**
+ * Operations sent earlier whose result the database already holds although
+ * their confirmation has not arrived. Their root row is looked up when its
+ * table is not part of this read.
+ */
+async function recordedOperations(items: SyncItem[], fresh: Partial<Record<MirroredTable, Row[]>>): Promise<Set<string>> {
+  const recorded = new Set<string>();
+  const missing = new Map<MirroredTable, SyncItem[]>();
+  for (const item of items) {
+    const table = rootTable(item);
+    if (!table || fresh[table] || (isUnsynced(item) && item.attempts === 0)) {
+      continue;
+    }
+    if (item.effects.some((e) => fresh[e.table])) {
+      missing.set(table, [...(missing.get(table) ?? []), item]);
+    }
   }
-  return { ...item, payload: remapIds(item.payload, ids), creates: remapIds(item.creates, ids), refs: remapIds(item.refs, ids), effects: remapIds(item.effects, ids) } as SyncItem;
+  for (const [table, group] of missing) {
+    const ids = group.slice(0, PARENTS_PER_REQUEST).flatMap((item) => item.effects.filter((e) => e.table === table && e.insert).map((e) => e.id));
+    if (ids.length === 0) {
+      continue;
+    }
+    const response = observe((await createSyncClient().from(table).select("*").in("id", ids).abortSignal(deadline())) as RemoteResponse<Row[]>);
+    if (response.error) {
+      if (isTransient(response)) {
+        throw new PullError(`${table}: ${response.error.code || response.error.message}`);
+      }
+      continue;
+    }
+    for (const item of group) {
+      if (recordedRoot(item, response.data ?? [])) {
+        recorded.add(item.id);
+      }
+    }
+  }
+  return recorded;
 }
 
 /** Drops another account's copy. Unsynced operations stay queued for their author. */
@@ -168,7 +206,7 @@ export function claimMirror(state: LocalState, owner: string): void {
   rebase(tables, Object.fromEntries(MIRRORED_TABLES.map((t) => [t, []])), state.queue.filter((i) => isUnsynced(i) && i.actor_id === owner), new Set());
   state.tables = tables;
   state.queue = state.queue.filter(isUnsynced);
-  state.meta = { ...state.meta, owner, pulled_at: null };
+  state.meta = { ...state.meta, owner, pulled_at: null, local_only: false, read_at: {} };
 }
 
 async function pull(requested: MirroredTable[]): Promise<boolean> {
@@ -177,6 +215,7 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
     return false;
   }
   try {
+    const startedAt = Date.now();
     const before = await readState([]);
     const confirmed = new Set(before.queue.filter((i) => !isUnsynced(i)).map((i) => i.id));
     const tables = new Set(requested);
@@ -188,10 +227,22 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
     const fresh: Partial<Record<MirroredTable, Row[]>> = {};
     const columns: MirrorMeta["columns"] = {};
     const truncated = new Map<MirroredTable, boolean>();
+    const skipped: MirroredTable[] = [];
     const load = (list: MirroredTable[]) =>
       Promise.all(
         list.map(async (table) => {
-          const rows = await fetchTable(table);
+          let rows: Row[] | null;
+          try {
+            rows = await fetchTable(table);
+          } catch (error) {
+            // One table the database refuses must not keep the rest offline.
+            if (error instanceof PullError && !error.transient && !CORE_TABLES.includes(table)) {
+              console.warn("table skipped", error.message);
+              skipped.push(table);
+              return;
+            }
+            throw error;
+          }
           truncated.set(table, (rows?.length ?? 0) >= (LIMITS[table]?.max ?? 5000));
           fresh[table] = (rows ?? []).map((row) => normalizeRow(table, row));
           if (rows === null) {
@@ -204,6 +255,9 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
         }),
       );
     await load([...tables]);
+    if (Object.keys(fresh).length === 0) {
+      return false;
+    }
     if (columns.sale_refunds === null) {
       await load((["sales", "sale_items"] as MirroredTable[]).filter((t) => !fresh[t]));
     }
@@ -224,6 +278,8 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
       fresh.sale_refund_items = built.refundItems;
     }
     await attachSnapshots(fresh);
+    const unconfirmed = before.queue.filter((i) => !confirmed.has(i.id)).map((i) => remapItem(i, before.meta.ids));
+    const recorded = await recordedOperations(unconfirmed, fresh);
     if (readPosSession()?.user.id !== owner) {
       return false;
     }
@@ -232,12 +288,25 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
       claimMirror(state, owner);
       const admin = readPosSession()?.user.role === "admin";
       const mine = state.queue.filter((i) => admin || i.actor_id === owner).map((i) => remapItem(i, state.meta.ids));
-      rebase(state.tables, fresh, mine, confirmed);
+      const readAt = { ...state.meta.read_at };
+      const current = { ...fresh };
+      for (const table of Object.keys(current) as MirroredTable[]) {
+        // Another tab has already stored a later read of this table.
+        const stored = readAt[table] ?? 0;
+        if (stored > startedAt && stored <= Date.now()) {
+          delete current[table];
+        } else {
+          readAt[table] = startedAt;
+        }
+      }
+      rebase(state.tables, current, mine, confirmed, recorded);
       const capped = MIRRORED_TABLES.filter((t) => truncated.get(t) ?? state.meta.truncated?.includes(t));
-      state.meta = { ...state.meta, pulled_at: new Date().toISOString(), columns: { ...state.meta.columns, ...columns }, truncated: capped };
+      state.meta = { ...state.meta, pulled_at: new Date().toISOString(), local_only: false, columns: { ...state.meta.columns, ...columns }, truncated: capped, read_at: readAt };
     });
-    for (const table of Object.keys(fresh) as MirroredTable[]) {
-      pulledAt.set(table, Date.now());
+    for (const table of [...(Object.keys(fresh) as MirroredTable[]), ...skipped]) {
+      if (!outdated.has(table)) {
+        pulledAt.set(table, Date.now());
+      }
     }
     return true;
   } catch (error) {
@@ -253,7 +322,7 @@ export function refreshMirror(tables: readonly MirroredTable[]): Promise<boolean
   for (const table of tables) {
     const running = inflight.get(table);
     if (running) {
-      waits.add(running);
+      waits.add(running.then((ok) => (ok && !pulledAt.has(table) ? refreshMirror([table]) : ok)));
       continue;
     }
     if (Date.now() - (pulledAt.get(table) ?? 0) < FRESH_MS) {
@@ -266,7 +335,12 @@ export function refreshMirror(tables: readonly MirroredTable[]): Promise<boolean
           batch = null;
           return pull([...current.tables]);
         })
-        .finally(() => current.tables.forEach((t) => inflight.delete(t)));
+        .finally(() =>
+          current.tables.forEach((t) => {
+            inflight.delete(t);
+            outdated.delete(t);
+          }),
+        );
       batch = current;
     }
     batch.tables.add(table);
@@ -299,7 +373,25 @@ export async function ensureMirror(): Promise<boolean> {
     if (meta.pulled_at) {
       return true;
     }
-    return !isBrowserOffline() && (await refreshMirror(MIRRORED_TABLES));
+    if (!isBrowserOffline() && (await refreshMirror(MIRRORED_TABLES))) {
+      return true;
+    }
+    return meta.local_only === true;
+  } catch (error) {
+    console.warn("local data unavailable", error);
+    return false;
+  }
+}
+
+/** Whether a copy of the database is already on this device. Never touches the network. */
+export async function hasMirror(): Promise<boolean> {
+  const owner = readPosSession()?.user.id;
+  if (!owner || !localStoreAvailable()) {
+    return false;
+  }
+  try {
+    const { meta } = await readState([]);
+    return meta.owner === owner && Boolean(meta.pulled_at || meta.local_only);
   } catch (error) {
     console.warn("local data unavailable", error);
     return false;

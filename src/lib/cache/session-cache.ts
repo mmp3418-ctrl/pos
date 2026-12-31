@@ -1,6 +1,10 @@
-const SHELL_KEY = "manzuma.shell.v1";
-const SHELL_COOKIE = "manzuma_shell";
-const MODULE_PREFIX = "manzuma.module.v1.";
+import { idbSet, IDB_KEYS } from "@/lib/cache/idb";
+import { instanceCookie, instanceScoped, clearInstanceStorage } from "@/lib/instance";
+import { persistOfflineStoreSettings } from "@/lib/offline-db";
+
+const SHELL_KEY = instanceScoped("manzuma.shell.v1");
+const SHELL_COOKIE = instanceCookie("manzuma_shell");
+const MODULE_PREFIX = instanceScoped("manzuma.module.v1.");
 
 const snapshotMemo = new Map<string, { raw: string; value: unknown }>();
 let cacheFrozen = false;
@@ -19,7 +23,7 @@ export function wipeSessionCache(): void {
   clearShellCookie();
   snapshotMemo.clear();
   cacheFrozen = true;
-  window.sessionStorage.clear();
+  clearInstanceStorage(window.sessionStorage);
 }
 
 function readRaw(key: string): string {
@@ -30,7 +34,8 @@ function readRaw(key: string): string {
   return window.sessionStorage.getItem(key) ?? "";
 }
 
-export function readSessionCache<T>(key: string): T | null {
+export function readSessionCache<T>(rawKey: string): T | null {
+  const key = instanceScoped(rawKey);
   const raw = readRaw(key);
   const memo = snapshotMemo.get(key);
   if (memo && memo.raw === raw) {
@@ -52,7 +57,8 @@ export function readSessionCache<T>(key: string): T | null {
   }
 }
 
-export function writeSessionCache(key: string, value: unknown): void {
+export function writeSessionCache(rawKey: string, value: unknown): void {
+  const key = instanceScoped(rawKey);
   if (!canUseSessionStorage()) {
     return;
   }
@@ -82,9 +88,7 @@ export function readShellCache<T>(): T | null {
 export function writeShellCache(value: unknown): void {
   writeSessionCache(SHELL_KEY, value);
   writeShellCookie(value);
-  void import("@/lib/cache/idb").then(({ idbSet, IDB_KEYS }) => {
-    void idbSet(IDB_KEYS.shell, value);
-  });
+  void idbSet(IDB_KEYS.shell, value);
 }
 
 export function parseShellCookie(raw: string | undefined): unknown {
@@ -143,13 +147,9 @@ export function readModuleCache<T>(moduleKey: string): T | null {
 
 export function writeModuleCache(moduleKey: string, value: unknown): void {
   writeSessionCache(`${MODULE_PREFIX}${moduleKey}`, value);
-  void import("@/lib/cache/idb").then(({ idbSet }) => {
-    void idbSet(`module.${moduleKey}`, value);
-  });
+  void idbSet(`module.${moduleKey}`, value);
   if (moduleKey === "settings" && value && typeof value === "object") {
-    void import("@/lib/offline-db").then(({ persistOfflineStoreSettings }) => {
-      void persistOfflineStoreSettings(value as Record<string, unknown>);
-    });
+    void persistOfflineStoreSettings(value as Record<string, unknown>);
   }
 }
 

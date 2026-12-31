@@ -3,16 +3,24 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
-import { readPosSession } from "@/lib/auth/pos-session";
-import { canAccessPath } from "@/lib/auth/pos-user";
+import { restorePosSession } from "@/lib/auth/pos-session";
+import { SERVICE_WORKER_URL, isInstanceWorker } from "@/lib/instance";
 import { DASHBOARD_ROUTES } from "@/lib/navigation/routes";
+import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 
 const REWARM_MS = 10 * 60_000;
 let warmed: { user: string; at: number } | null = null;
 
 async function activeWorker(): Promise<ServiceWorker | null> {
   const registration = await navigator.serviceWorker.ready;
-  return registration.active ?? navigator.serviceWorker.controller;
+  const worker = registration.active ?? navigator.serviceWorker.controller;
+  if (isInstanceWorker(worker)) {
+    return worker;
+  }
+  // A worker left by another deployment is replaced once this one takes control.
+  await new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }));
+  const next = navigator.serviceWorker.controller;
+  return isInstanceWorker(next) ? next : null;
 }
 
 async function warmAppShell(): Promise<void> {
@@ -20,12 +28,10 @@ async function warmAppShell(): Promise<void> {
     return;
   }
   const worker = await activeWorker();
-  const user = readPosSession()?.user;
+  const user = (await restorePosSession())?.user;
   if (user && (warmed?.user !== user.id || Date.now() - warmed.at > REWARM_MS)) {
     warmed = { user: user.id, at: Date.now() };
-    worker?.postMessage({ type: "CACHE_SHELLS", urls: DASHBOARD_ROUTES.filter((route) => canAccessPath(user, route)) });
-    // Charts load on demand, so fetch them while online.
-    await Promise.all([import("@/components/dashboard/RevenueChart"), import("@/components/dashboard/CategoryDonut")]);
+    worker?.postMessage({ type: "CACHE_SHELLS", urls: DASHBOARD_ROUTES });
   }
   // Files loaded before the worker took control bypassed its cache.
   const assets = performance
@@ -43,11 +49,13 @@ export function ServiceWorkerRegister() {
   const pathname = usePathname();
 
   useEffect(() => {
+    // Asks the browser not to evict queued operations under storage pressure.
+    void requestPersistentStorage();
     if (!("serviceWorker" in navigator)) {
       return;
     }
     navigator.serviceWorker
-      .register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .register(SERVICE_WORKER_URL, { scope: "/", updateViaCache: "none" })
       .catch((error: unknown) => console.warn("service worker registration failed", error));
     window.addEventListener("online", warm);
     return () => window.removeEventListener("online", warm);

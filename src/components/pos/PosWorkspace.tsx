@@ -26,6 +26,7 @@ import { includedTaxMinor, roundingAdjustmentMinor } from "@/lib/pricing";
 import { effectiveTaxRate } from "@/lib/settings/options";
 import { computeCartTotals, sumCartSubtotal } from "@/lib/pos/cart-math";
 import { checkoutSale, completeSaleInstant, loadPosCatalog } from "@/lib/data/pos";
+import { isOnline } from "@/lib/offline/connectivity";
 import { newId } from "@/lib/offline/engine";
 import { snapshotFromStore } from "@/lib/data/invoice-snapshot";
 import { playBarcodeBeep, unlockBarcodeAudio } from "@/lib/pos/barcode-beep";
@@ -162,6 +163,8 @@ export function PosWorkspace({
   const [splitOpen, setSplitOpen] = useState(false);
   const [hardwareMessage, setHardwareMessage] = useState<string | null>(null);
   const checkoutLock = useRef(false);
+  // Retrying the same cart after an unclear failure reuses its key.
+  const checkoutAttempt = useRef<{ cart: string; key: string } | null>(null);
   const sync = useOfflineSync();
   const offlineCount = sync.items.filter((item) => item.kind === "sale_complete").length + sync.legacySales;
   const offlineError = sync.items.find((item) => item.kind === "sale_complete" && item.error)?.error ?? null;
@@ -271,6 +274,7 @@ export function PosWorkspace({
   }
 
   const resetSaleFields = useCallback(() => {
+    checkoutAttempt.current = null;
     setItems([]);
     setDiscountInput("0");
     setDiscountMode(storeSettings.default_discount_type);
@@ -551,7 +555,11 @@ export function PosWorkspace({
       qty: item.qty,
       unit_price: minorToDecimalString(item.unit_price_minor, scale),
     }));
-    const idempotencyKey = newId();
+    const cart = JSON.stringify([shiftId, discountDecimal, paidDecimal, paymentMethod, saleItems]);
+    if (checkoutAttempt.current?.cart !== cart) {
+      checkoutAttempt.current = { cart, key: newId() };
+    }
+    const idempotencyKey = checkoutAttempt.current.key;
     const localReceipt: CompletedReceipt = {
       invoice_number: `محلي-${idempotencyKey.slice(0, 8)}`,
       created_at: new Date().toISOString(),
@@ -570,8 +578,8 @@ export function PosWorkspace({
       pending_sync: true,
     };
 
-    function queueLocalSale(message: string | null) {
-      const queued = enqueueOfflineSale({
+    async function queueLocalSale(message: string | null) {
+      const queued = await enqueueOfflineSale({
         id: idempotencyKey,
         idempotency_key: idempotencyKey,
         queued_at: new Date().toISOString(),
@@ -620,8 +628,8 @@ export function PosWorkspace({
       };
       const options = { idempotencyKey, snapshot: identitySnapshot };
       const local = await checkoutSale(saleArgs, options);
-      if (!local && navigator.onLine === false) {
-        queueLocalSale(null);
+      if (!local && !isOnline()) {
+        await queueLocalSale(null);
         return;
       }
       const { data: sale, error } =
@@ -641,7 +649,7 @@ export function PosWorkspace({
 
       if (error || !sale) {
         if (!local && isNetworkCheckoutFailure(error)) {
-          queueLocalSale(error);
+          await queueLocalSale(error);
           return;
         }
 
@@ -683,7 +691,7 @@ export function PosWorkspace({
           ? checkoutFailure.message
           : "تعذر إتمام البيع. حاول مرة أخرى.";
       if (isNetworkCheckoutFailure(message)) {
-        queueLocalSale(message);
+        await queueLocalSale(message);
         return;
       }
       setCheckoutError("تعذر إتمام البيع. حاول مرة أخرى.");

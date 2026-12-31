@@ -3,7 +3,9 @@ import { readPosSession } from "@/lib/auth/pos-session";
 import { clearSessionCache, wipeSessionCache } from "@/lib/cache/session-cache";
 import { isMissingFunction } from "@/lib/data/pos-users";
 import { saveStoreAndAdminDualWrite } from "@/lib/dual-write-settings";
+import { clearInstanceStorage, isInstanceScoped } from "@/lib/instance";
 import { clearCachedShells, clearOfflineDb } from "@/lib/offline-db";
+import { ensureOnline } from "@/lib/offline/connectivity";
 import type { SetupAccess } from "@/lib/setup/access";
 import type { ResetResponse, SetupResult } from "@/lib/setup/contract";
 import { checkStoreConfigured } from "@/lib/setup/guard";
@@ -19,6 +21,7 @@ import { createClient } from "@/lib/supabase/client";
 import { validateLogoFile } from "@/lib/uploads/logo";
 
 export async function fetchSetupStatus(): Promise<SetupAccess> {
+  await ensureOnline();
   const { configured, remote } = await checkStoreConfigured();
   if (configured === true) {
     return "done";
@@ -40,7 +43,7 @@ export async function submitSetup(
 ): Promise<SetupResult> {
   try {
     // Another device may have finished setup while this form was open.
-    if (navigator.onLine && (await readRemoteConfigured(createClient())) === true) {
+    if ((await ensureOnline()) && (await readRemoteConfigured(createClient())) === true) {
       return { ok: false, error: "تم إعداد المنظومة من جهاز آخر.", step: "done" };
     }
 
@@ -63,7 +66,7 @@ export async function submitSetup(
     console.warn("setup submit failed", cause);
     return {
       ok: false,
-      error: cause instanceof Error ? cause.message : "تعذر إكمال الإعداد. أعد المحاولة.",
+      error: cause instanceof Error && /[\u0600-\u06FF]/.test(cause.message) ? cause.message : "تعذر إكمال الإعداد. أعد المحاولة.",
       step: null,
     };
   }
@@ -80,6 +83,9 @@ export async function requestSystemReset(
     return { ok: false, error: "هذه العملية متاحة للمدير فقط." };
   }
 
+  if (!(await ensureOnline())) {
+    return { ok: false, error: "تصفير المنظومة يحتاج اتصالًا بالإنترنت." };
+  }
   const { error } = await createClient()
     .rpc("reset_system", { p_confirmation: RESET_CONFIRMATION, p_keep_profiles: keepProfiles })
     .abortSignal(AbortSignal.timeout(60_000));
@@ -104,10 +110,10 @@ export async function clearDeviceDataAndRestart(needsSetup: boolean): Promise<vo
   await signOut();
   wipeSessionCache();
   await clearOfflineDb();
-  window.localStorage.clear();
+  clearInstanceStorage(window.localStorage);
   if ("caches" in window) {
     const keys = await caches.keys();
-    await Promise.all(keys.map((key) => caches.delete(key)));
+    await Promise.all(keys.filter(isInstanceScoped).map((key) => caches.delete(key)));
   }
   markLocalSetupFlag(!needsSetup);
   window.location.replace(needsSetup ? SETUP_PATH : "/login");

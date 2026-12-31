@@ -1,15 +1,22 @@
 import type { AppDb } from "@/lib/data/db";
-import { readOfflineStoreSettings } from "@/lib/offline-db";
+import { kvGet, readOfflineStoreSettings } from "@/lib/offline-db";
+import { isOnline } from "@/lib/offline/connectivity";
 import {
   DEFAULT_ENABLED_ROUTES,
   resolveEnabledRoutes,
   type EnabledRoutes,
 } from "@/lib/settings/enabled-routes";
+import { fetchSettingsRow } from "@/lib/settings/canonical-row";
 import {
-  SETTINGS_COLUMN_ALIASES,
+  hydrateLocalSettings,
+  isAbandonedSetup,
   localSettingsOverlay,
   readLocalSettings,
+  readSetting,
+  settingsColumn,
 } from "@/lib/settings/local-store";
+import { guardSettingsPatch, settingsTime } from "@/lib/settings/reconcile";
+import { normalizeCurrencyCode } from "@/lib/settings/currency";
 import {
   DEFAULT_STORE_OPTIONS,
   normalizeStoreOptions,
@@ -42,6 +49,9 @@ export type LiveStoreSettings = StoreOptions & {
   /** Whether the database stores color_mode for every device. */
   color_mode_shared?: boolean;
   id: string | boolean;
+  updated_at?: string | null;
+  /** Built-in defaults shown because no saved settings could be read. */
+  uninitialized?: boolean;
   store_name: string;
   logo_url: string | null;
   currency_code: string;
@@ -99,7 +109,7 @@ export const DEFAULT_STORE_SETTINGS: LiveStoreSettings = {
 };
 
 function asString(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
+  return typeof value === "string" && value.trim() ? value : null;
 }
 
 function asNumber(value: unknown, fallback: number): number {
@@ -129,6 +139,7 @@ export function withSettingsDefaults(settings: LiveStoreSettings): LiveStoreSett
     ...DEFAULT_STORE_SETTINGS,
     ...settings,
     ...normalizeStoreOptions(settings),
+    currency_code: normalizeCurrencyCode(settings.currency_code),
     color_mode: isColorMode(settings.color_mode) ? settings.color_mode : DEFAULT_COLOR_MODE,
   };
 }
@@ -138,9 +149,9 @@ export function mapSettingsRow(source: Record<string, unknown>): LiveStoreSettin
   const tracked =
     parseSetupFlag(source.setup_completed) !== null && "setup_recreate_admin" in source;
   const row: Record<string, unknown> = { ...source };
-  for (const [key, alias] of Object.entries(SETTINGS_COLUMN_ALIASES)) {
-    if (!(key in row) && alias in row) {
-      row[key] = row[alias];
+  for (const key of Object.keys(DEFAULT_STORE_SETTINGS)) {
+    if (!(key in row) && settingsColumn(key, source)) {
+      row[key] = readSetting(key, source);
     }
   }
   const overlay = localSettingsOverlay(source, readLocalSettings());
@@ -161,15 +172,13 @@ export function mapSettingsRow(source: Record<string, unknown>): LiveStoreSettin
     color_mode: isColorMode(row.color_mode) ? row.color_mode : DEFAULT_COLOR_MODE,
     color_mode_shared: isColorMode(source.color_mode),
     id: typeof row.id === "string" || typeof row.id === "boolean" ? row.id : true,
+    updated_at: asString(row.updated_at),
     store_name:
       asString(row.store_name)?.trim() ||
       asString(row.name)?.trim() ||
       DEFAULT_STORE_SETTINGS.store_name,
     logo_url: asString(row.logo_url),
-    currency_code:
-      asString(row.currency_code)?.trim() ||
-      asString(row.currency)?.trim() ||
-      DEFAULT_STORE_SETTINGS.currency_code,
+    currency_code: normalizeCurrencyCode(asString(row.currency_code) ?? asString(row.currency)),
     locale: asString(row.locale)?.trim() || DEFAULT_STORE_SETTINGS.locale,
     timezone: asString(row.timezone)?.trim() || DEFAULT_STORE_SETTINGS.timezone,
     phone: asString(row.phone),
@@ -192,33 +201,72 @@ export function mapSettingsRow(source: Record<string, unknown>): LiveStoreSettin
   };
 }
 
+/** Settings saved on this device, or null when it holds none. */
+export async function loadSavedSettings(): Promise<LiveStoreSettings | null> {
+  const [cached, stored] = await Promise.all([readOfflineStoreSettings<LiveStoreSettings>(), hydrateLocalSettings()]);
+  const record = stored && !isAbandonedSetup(stored) ? stored : null;
+  if (cached?.store_name && !cached.uninitialized) {
+    const newer = record && (settingsTime(record.updated_at) ?? 0) > (settingsTime(cached.updated_at) ?? 0);
+    const edits = record ? { ...(newer ? guardSettingsPatch(record.settings, cached) : {}), ...localSettingsOverlay(cached, record) } : {};
+    return withSettingsDefaults({
+      ...cached,
+      ...edits,
+      updated_at: newer ? record.updated_at : (cached.updated_at ?? null),
+      setup_completed: cached.setup_completed || record?.setup_completed === true,
+    });
+  }
+  const mirrored = await kvGet<Record<string, unknown>>("mirror.settings");
+  if (mirrored && typeof mirrored === "object" && (asString(mirrored.store_name) || asString(mirrored.name))) {
+    return mapSettingsRow(mirrored);
+  }
+  if (record && asString(record.settings.store_name)) {
+    return {
+      ...mapSettingsRow({ ...record.settings, updated_at: record.updated_at }),
+      color_mode_shared: false,
+      setup_completed: record.setup_completed || resolveSetupCompleted(undefined, loadLocalSetupFlag()),
+      setup_tracked: false,
+    };
+  }
+  return null;
+}
+
+/** Keeps loaded settings when a later read produced only defaults. */
+export function preferSavedSettings(current: LiveStoreSettings, next: LiveStoreSettings): LiveStoreSettings {
+  return next.uninitialized && current.store_name && !current.uninitialized ? current : next;
+}
+
 export async function loadStoreSettings(db: AppDb): Promise<LiveStoreSettings> {
-  const result = await db.from("store_settings").select("*").limit(1).maybeSingle();
+  if (typeof window !== "undefined" && !isOnline()) {
+    const saved = await loadSavedSettings();
+    if (saved) {
+      return saved;
+    }
+  }
+  const [result, record] = await Promise.all([fetchSettingsRow(db), hydrateLocalSettings()]);
 
   if (!result.error && result.data) {
-    return mapSettingsRow(result.data as unknown as Record<string, unknown>);
+    return mapSettingsRow(result.data);
   }
   if (result.error) {
     console.warn("store settings read failed", result.error.message);
-    const cached = await readOfflineStoreSettings<LiveStoreSettings>();
-    if (cached?.store_name) {
-      return withSettingsDefaults({ ...cached, ...localSettingsOverlay(cached, readLocalSettings()) });
-    }
+  }
+  const saved = await loadSavedSettings();
+  if (saved) {
+    return saved;
   }
 
   return {
-    ...mapSettingsRow(readLocalSettings()?.settings ?? {}),
+    ...mapSettingsRow(record && !isAbandonedSetup(record) ? record.settings : {}),
     setup_completed: resolveSetupCompleted(undefined, loadLocalSetupFlag()),
     setup_tracked: false,
+    uninitialized: true,
   };
 }
 
-type Row = Record<string, unknown>;
-
 /** Returns null when the database cannot be read. */
-export async function readSettingsRow(db: AppDb): Promise<Row | null> {
-  const result = await db.from("store_settings").select("*").limit(1).maybeSingle();
-  return result.error || !result.data ? null : (result.data as unknown as Row);
+export async function readSettingsRow(db: AppDb): Promise<Record<string, unknown> | null> {
+  const result = await fetchSettingsRow(db);
+  return result.error ? null : result.data;
 }
 
 export type StoreSettingsUpdate = Partial<StoreOptions> & {
@@ -247,6 +295,7 @@ export type StoreSettingsUpdate = Partial<StoreOptions> & {
   enabled_routes?: EnabledRoutes;
   theme_palette?: ThemePalette;
   theme_accent?: string;
+  hardware_config?: Record<string, unknown>;
 };
 
 /** Returns a message for the first invalid value, or null. */

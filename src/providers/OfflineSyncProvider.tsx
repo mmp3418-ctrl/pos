@@ -17,12 +17,13 @@ import {
   pingSupabaseReachability,
   reportConnectivity,
 } from "@/lib/offline/connectivity";
+import { onBackgroundSync, scheduleBackgroundSync, schedulePeriodicSync } from "@/lib/offline/durable/background-sync";
 import { discardOperation, retryOperation } from "@/lib/offline/engine";
 import { ensureMirror } from "@/lib/offline/mirror";
 import type { SyncItem } from "@/lib/offline/operations";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
 import {
-  flushPendingOperations,
+  flushEverything,
   getReconnectSyncStatus,
   RECONNECT_SYNC_EVENT,
   runReconnectSync,
@@ -34,6 +35,7 @@ import { isAbandonedSetup, readLocalSettings, subscribeLocalSettings } from "@/l
 import { useAppSync } from "@/providers/AppSyncProvider";
 
 const FLUSH_INTERVAL_MS = 20_000;
+const OFFLINE_PROBE_MS = 8000;
 
 type OfflineSyncContextValue = {
   online: boolean;
@@ -91,16 +93,17 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     if (!profile.id) {
       return;
     }
-    let wasOffline = false;
+    let wasOffline = isBrowserOffline();
 
     const flush = () => {
-      flushPendingOperations().catch((error: unknown) => console.warn("sync failed", error));
+      flushEverything().catch((error: unknown) => console.warn("sync failed", error));
     };
 
     async function check() {
       const reachable = await pingSupabaseReachability();
       if (!reachable) {
         wasOffline = true;
+        void scheduleBackgroundSync();
         return;
       }
       if (wasOffline) {
@@ -113,8 +116,13 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     }
 
     function onConnectivity() {
-      wasOffline ||= isBrowserOffline();
       refreshLocalState();
+      if (isBrowserOffline()) {
+        wasOffline = true;
+      } else if (wasOffline) {
+        wasOffline = false;
+        void syncNow();
+      }
     }
     function onOffline() {
       wasOffline = true;
@@ -130,12 +138,29 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
         void check();
       }
     }
+    function onVisibility() {
+      if (document.visibilityState === "visible") {
+        void check();
+      } else {
+        // The browser may freeze this page; let the service worker carry on.
+        void scheduleBackgroundSync();
+      }
+    }
+    function onPageShow() {
+      refreshLocalState();
+      void check();
+    }
+    const stopBackground = onBackgroundSync(async () => (await pingSupabaseReachability()) && flushEverything({ force: true }));
+    void schedulePeriodicSync();
 
     void hydrateHeldCarts();
-    void hydrateOfflineSales().then(() => {
-      refreshLocalState();
-      return check();
-    });
+    void hydrateOfflineSales()
+      .catch((error: unknown) => console.warn("reading saved sales failed", error))
+      .then(() => {
+        refreshLocalState();
+        return check();
+      })
+      .catch((error: unknown) => console.warn("connection check failed", error));
 
     const stopQueue = subscribeQueue(refreshLocalState);
     const stopSettings = subscribeLocalSettings(refreshLocalState);
@@ -145,20 +170,33 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    const interval = window.setInterval(() => void check(), FLUSH_INTERVAL_MS);
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibility);
+    const interval = window.setInterval(() => {
+      if (navigator.onLine !== false) {
+        void check();
+      }
+    }, FLUSH_INTERVAL_MS);
+    const probe = window.setInterval(() => {
+      if (isBrowserOffline() && navigator.onLine) {
+        void check();
+      }
+    }, OFFLINE_PROBE_MS);
 
     return () => {
       stopQueue();
       stopSettings();
+      stopBackground();
       window.removeEventListener(OFFLINE_QUEUE_EVENT, refreshLocalState);
       window.removeEventListener(CONNECTIVITY_EVENT, onConnectivity);
       window.removeEventListener(RECONNECT_SYNC_EVENT, refreshLocalState);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(interval);
+      window.clearInterval(probe);
     };
   }, [profile.id, refreshLocalState, syncNow]);
 
