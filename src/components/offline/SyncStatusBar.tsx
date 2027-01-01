@@ -100,7 +100,7 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
   const close = useCallback(() => setOpen(false), []);
 
   const parts = [
-    !online ? "غير متصل" : syncing ? "جارٍ المزامنة..." : pending + failed === 0 ? "متصل" : null,
+    !online ? "غير متصل" : syncing ? "جارٍ المزامنة" : pending + failed === 0 ? "متزامن" : null,
     pending > 0 ? `${pending} بالانتظار` : null,
     failed > 0 ? `${failed} فشلت` : null,
   ].filter(Boolean);

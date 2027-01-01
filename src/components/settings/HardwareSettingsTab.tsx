@@ -22,6 +22,12 @@ import {
   pairHardwareRole,
 } from "@/lib/hardware/pairing";
 import { persistHardwareConfig } from "@/lib/hardware/persist";
+import {
+  DEFAULT_PRINT_AGENT_URL,
+  loadPrintAgentSettings,
+  probePrintAgent,
+  savePrintAgentSettings,
+} from "@/lib/hardware/print-agent";
 import { printBarcodeLabel, printLargeDocument, printThermalReceipt } from "@/lib/hardware/printerManager";
 import { simulateBarcodeScan } from "@/lib/hardware/barcodeScanner";
 import {
@@ -61,6 +67,8 @@ export function HardwareSettingsTab() {
   const { registry, capabilities, refresh } = useHardware();
   const [message, setMessage] = useState<string | null>(null);
   const [pendingRole, setPendingRole] = useState<HardwareRole | null>(null);
+  const [printAgentUrl, setPrintAgentUrl] = useState(() => loadPrintAgentSettings().url);
+  const [qzEnabled, setQzEnabled] = useState(() => loadPrintAgentSettings().qz);
   const badges = capabilityBadges(capabilities);
   const log = loadHardwareLog();
 
@@ -110,7 +118,7 @@ export function HardwareSettingsTab() {
     <div className="space-y-6">
       <SettingsSection
         title="الأجهزة والطابعات"
-        description="تُحفظ طريقة الاتصال على هذا الجهاز، وعند تعذّرها تُستخدم طباعة المتصفح."
+        description="تُحفظ طريقة الاتصال على هذا الجهاز. بعد البيع تُجرَّب الطباعة الصامتة دون نافذة معاينة."
         flush
       >
         <div className="table-scroll">
@@ -208,6 +216,47 @@ export function HardwareSettingsTab() {
             <SettingsFeedback success={message} />
           </div>
         ) : null}
+      </SettingsSection>
+
+      <SettingsSection
+        title="الطباعة الصامتة"
+        description={`الجسر المحلي الافتراضي ${DEFAULT_PRINT_AGENT_URL}. إن تعذّر الإرسال يُحفظ الإيصال لإعادة الطباعة من السجل.`}
+      >
+        <label className="block space-y-2">
+          <span className="text-sm font-medium text-zinc-900">عنوان جسر الطباعة</span>
+          <input
+            className="app-field w-full"
+            dir="ltr"
+            value={printAgentUrl}
+            onChange={(event) => setPrintAgentUrl(event.target.value)}
+            onBlur={() => savePrintAgentSettings({ url: printAgentUrl, qz: qzEnabled })}
+            placeholder={DEFAULT_PRINT_AGENT_URL}
+          />
+        </label>
+        <label className="mt-4 flex items-center gap-3 text-sm text-zinc-900">
+          <input
+            type="checkbox"
+            checked={qzEnabled}
+            onChange={(event) => {
+              const next = event.target.checked;
+              setQzEnabled(next);
+              savePrintAgentSettings({ url: printAgentUrl, qz: next });
+            }}
+          />
+          استخدام QZ Tray إن وُجد على هذا الجهاز
+        </label>
+        <button
+          type="button"
+          className="btn-secondary mt-4"
+          onClick={() => {
+            savePrintAgentSettings({ url: printAgentUrl, qz: qzEnabled });
+            void probePrintAgent(printAgentUrl).then((ok) => {
+              setMessage(ok ? "جسر الطباعة متصل." : "جسر الطباعة غير متاح. شغّل سكربت الجسر ثم أعد الفحص.");
+            });
+          }}
+        >
+          فحص جسر الطباعة
+        </button>
       </SettingsSection>
 
       <div className="grid items-start gap-6 lg:grid-cols-2">

@@ -63,83 +63,112 @@ export type DrainHandlers = {
 };
 
 const MAX_ATTEMPTS = 3;
+export const DRAIN_CONCURRENCY = 5;
 
 /**
- * Sends operations oldest first. A rejected or delayed operation holds back
- * later ones that touch the same records. Unrelated operations keep going.
+ * Sends independent operations in small concurrent batches. A rejected or
+ * delayed operation holds back later ones that touch the same records only.
  */
 export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Promise<{ synced: number; interrupted: boolean }> {
   const held = new Set<string>();
+  const inflight = new Set<string>();
   const hold = (item: SyncItem) => guarded(item).forEach((id) => held.add(id));
+  const blocked = (item: SyncItem) => needs(item).some((id) => held.has(id) || inflight.has(id));
   let synced = 0;
   let interrupted = false;
+  let saveChain = Promise.resolve();
+  const save = (item: SyncItem) => {
+    saveChain = saveChain.then(() => handlers.save(item));
+    return saveChain;
+  };
 
-  for (const original of inOrder(items)) {
-    if (!isUnsynced(original)) {
-      continue;
-    }
-    if (isFailed(original) || !handlers.allowed(original) || needs(original).some((id) => held.has(id))) {
-      hold(original);
-      continue;
-    }
+  const sendOne = async (original: SyncItem) => {
+    guarded(original).forEach((id) => inflight.add(id));
+    try {
+      if (original.status === "syncing" && handlers.repeatable && !handlers.repeatable(original)) {
+        await save({ ...original, status: "conflict", uncertain: true, error: "توقّف الإرسال في منتصفه وقد تكون العملية سُجّلت. راجع السجل قبل إعادة المحاولة." });
+        hold(original);
+        return;
+      }
 
-    if (handlers.offline?.()) {
-      return { synced, interrupted: true };
-    }
-    if (handlers.respectBackoff && isBackingOff(original, Date.parse(handlers.now()))) {
-      interrupted = true;
-      hold(original);
-      continue;
-    }
-
-    // Left mid-send by a closed tab.
-    if (original.status === "syncing" && handlers.repeatable && !handlers.repeatable(original)) {
-      await handlers.save({ ...original, status: "conflict", uncertain: true, error: "توقّف الإرسال في منتصفه وقد تكون العملية سُجّلت. راجع السجل قبل إعادة المحاولة." });
-      hold(original);
-      continue;
-    }
-
-    let item: SyncItem = { ...original, status: "syncing", error: null };
-    await handlers.save(item);
-    let outcome: Outcome = { status: "retry", error: "" };
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-      if (attempt > 0) {
-        await handlers.wait(400 * 2 ** (attempt - 1));
-        if (handlers.offline?.()) {
+      let item: SyncItem = { ...original, status: "syncing", error: null };
+      await save(item);
+      let outcome: Outcome = { status: "retry", error: "" };
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+        if (attempt > 0) {
+          await handlers.wait(400 * 2 ** (attempt - 1));
+          if (handlers.offline?.()) {
+            break;
+          }
+        }
+        item = { ...item, attempts: item.attempts + 1 };
+        try {
+          outcome = await handlers.send(item);
+        } catch (error) {
+          console.error("sending a queued operation failed", item.kind, error);
+          const safe = handlers.repeatable?.(item) ?? false;
+          outcome = { status: "retry", error: "تعذر إكمال الإرسال. ستتم إعادة المحاولة تلقائيًا.", uncertain: !safe };
+        }
+        if (outcome.status !== "retry" || outcome.uncertain || outcome.final) {
           break;
         }
       }
-      item = { ...item, attempts: item.attempts + 1 };
-      try {
-        outcome = await handlers.send(item);
-      } catch (error) {
-        console.error("sending a queued operation failed", item.kind, error);
-        const safe = handlers.repeatable?.(item) ?? false;
-        outcome = { status: "retry", error: "تعذر إكمال الإرسال. ستتم إعادة المحاولة تلقائيًا.", uncertain: !safe };
+
+      if (outcome.status === "synced") {
+        synced += 1;
+        await save({ ...item, status: "synced", error: null, uncertain: false, next_retry_at: null, synced_at: handlers.now(), result: outcome.result ?? null });
+      } else if (outcome.status === "retry") {
+        await save({
+          ...item,
+          ...nextRetry(item, handlers.now(), handlers.jitter?.() ?? 0),
+          status: outcome.uncertain ? "conflict" : "pending",
+          error: outcome.error,
+          uncertain: outcome.uncertain === true,
+        });
+        interrupted = true;
+        hold(item);
+      } else {
+        await save({ ...item, status: outcome.status, error: outcome.error, uncertain: outcome.uncertain === true, next_retry_at: null });
+        hold(item);
       }
-      if (outcome.status !== "retry" || outcome.uncertain || outcome.final) {
-        break;
-      }
+    } finally {
+      guarded(original).forEach((id) => inflight.delete(id));
+    }
+  };
+
+  const remaining = inOrder(items).filter(isUnsynced);
+  while (remaining.length > 0) {
+    if (handlers.offline?.()) {
+      return { synced, interrupted: true };
     }
 
-    if (outcome.status === "synced") {
-      synced += 1;
-      await handlers.save({ ...item, status: "synced", error: null, uncertain: false, next_retry_at: null, synced_at: handlers.now(), result: outcome.result ?? null });
-    } else if (outcome.status === "retry") {
-      await handlers.save({
-        ...item,
-        ...nextRetry(item, handlers.now(), handlers.jitter?.() ?? 0),
-        status: outcome.uncertain ? "conflict" : "pending",
-        error: outcome.error,
-        uncertain: outcome.uncertain === true,
-      });
-      interrupted = true;
-      hold(item);
-    } else {
-      await handlers.save({ ...item, status: outcome.status, error: outcome.error, uncertain: outcome.uncertain === true, next_retry_at: null });
-      hold(item);
+    const batch: SyncItem[] = [];
+    for (let index = 0; index < remaining.length && batch.length < DRAIN_CONCURRENCY; ) {
+      const original = remaining[index];
+      if (isFailed(original) || !handlers.allowed(original) || blocked(original)) {
+        hold(original);
+        remaining.splice(index, 1);
+        continue;
+      }
+      if (handlers.respectBackoff && isBackingOff(original, Date.parse(handlers.now()))) {
+        interrupted = true;
+        hold(original);
+        remaining.splice(index, 1);
+        continue;
+      }
+      batch.push(original);
+      remaining.splice(index, 1);
+      guarded(original).forEach((id) => inflight.add(id));
     }
+
+    if (batch.length === 0) {
+      break;
+    }
+    batch.forEach((item) => guarded(item).forEach((id) => inflight.delete(id)));
+    await Promise.all(batch.map((item) => sendOne(item)));
   }
+
+  await saveChain;
   return { synced, interrupted };
 }
 

@@ -90,7 +90,7 @@ const INVOICE_TOGGLES: Array<[ToggleKey, string]> = [
   ["show_discount_on_invoice", "إظهار سطر الخصم"],
   ["show_tax_on_invoice", "إظهار سطر الضريبة"],
   ["show_sku_on_receipt", "إظهار رمز الصنف أو الباركود"],
-  ["auto_print_receipt", "طباعة الإيصال تلقائيًا بعد البيع"],
+  ["auto_print_receipt", "طباعة الإيصال صامتًا بعد البيع"],
 ];
 
 const COPY_CHOICES = Array.from({ length: MAX_RECEIPT_COPIES }, (_, index) => index + 1);

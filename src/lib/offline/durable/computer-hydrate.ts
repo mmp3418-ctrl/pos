@@ -1,5 +1,6 @@
 import { persistOfflinePosUsers, persistOfflineStoreSettings, readOfflinePosUsers, readOfflineStoreSettings } from "@/lib/offline-db";
 import { readComputerSnapshot, type ComputerSnapshot } from "@/lib/offline/durable/computer-store";
+import { readOutboxReplica } from "@/lib/offline/outbox";
 import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 import { localStoreAvailable, mutateState, readState } from "@/lib/offline/store";
 import { MIRRORED_TABLES, type MirroredTable, type Row } from "@/lib/offline/tables";
@@ -43,9 +44,11 @@ async function restoreMirror(snapshot: ComputerSnapshot): Promise<void> {
         }
       }
     }
-    if (emptyQueue && snapshot.outbox.length > 0) {
-      next.queue = snapshot.outbox.filter(
-        (item): item is (typeof next.queue)[number] => Boolean(item && typeof item === "object" && "id" in item && "kind" in item),
+    if (emptyQueue) {
+      const source = snapshot.outbox.length > 0 ? snapshot.outbox : readOutboxReplica();
+      next.queue = source.filter(
+        (item): item is (typeof next.queue)[number] =>
+          Boolean(item && typeof item === "object" && "id" in item && "kind" in item && "effects" in item),
       );
     }
   });

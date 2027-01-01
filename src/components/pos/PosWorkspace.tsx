@@ -6,6 +6,7 @@ import { RefreshCw, ShoppingBag } from "lucide-react";
 
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Toast } from "@/components/ui/Toast";
 import { BarcodeField } from "@/components/pos/BarcodeField";
 import { CartPanel } from "@/components/pos/CartPanel";
 import { PinnedEditor } from "@/components/pos/PinnedEditor";
@@ -13,7 +14,6 @@ import { PinnedRail } from "@/components/pos/PinnedRail";
 import { ProductCatalog } from "@/components/pos/ProductCatalog";
 import { ShiftGate, type OpenShift } from "@/components/pos/ShiftGate";
 import { SplitBillSheet } from "@/components/pos/SplitBillSheet";
-import { ThermalReceipt } from "@/components/pos/ThermalReceipt";
 import { formatCurrency } from "@/lib/format";
 import { startHidScannerListener, startSerialScanner } from "@/lib/hardware/barcodeScanner";
 import { openCashDrawer } from "@/lib/hardware/cashDrawer";
@@ -35,6 +35,7 @@ import { playBarcodeBeep, unlockBarcodeAudio } from "@/lib/pos/barcode-beep";
 import { isNetworkCheckoutFailure } from "@/lib/pos/checkout-network";
 import { resolveDiscountMinor, type DiscountMode } from "@/lib/pos/discount";
 import { enqueueOfflineSale } from "@/lib/pos/offline-queue";
+import { silentPrintReceipt } from "@/lib/print/silent-print";
 import {
   collectPriceFloorWarnings,
   formatPriceFloorWarning,
@@ -159,9 +160,8 @@ export function PosWorkspace({
   );
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkoutPending, setCheckoutPending] = useState(false);
-  const [receipt, setReceipt] = useState<CompletedReceipt | null>(null);
   const [lastReceiptReady, setLastReceiptReady] = useState(false);
-  const [reprintLast, setReprintLast] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [pinnedEditorOpen, setPinnedEditorOpen] = useState(false);
   const pinned = usePinnedItems();
@@ -261,7 +261,7 @@ export function PosWorkspace({
     });
   }, [categoryId, products, search]);
 
-  const workspaceDisabled = !shiftReady || !shift || Boolean(receipt);
+  const workspaceDisabled = !shiftReady || !shift;
   const checkoutDisabled = workspaceDisabled || checkoutPending;
 
   const handleShiftChange = useCallback((nextShift: OpenShift | null) => {
@@ -583,6 +583,24 @@ export function PosWorkspace({
       pending_sync: true,
     };
 
+    function finishSale(completed: CompletedReceipt) {
+      saveLastReceipt({ receipt: completed, store: liveStore });
+      setLastReceiptReady(true);
+      resetSaleFields();
+      focusBarcodeField();
+      if (openDrawerAfter) {
+        openDrawer();
+      }
+      if (storeSettings.auto_print_receipt) {
+        void silentPrintReceipt(completed, liveStore);
+      }
+      setToast(
+        completed.pending_sync
+          ? `تم حفظ البيع ${completed.invoice_number} على هذا الجهاز.`
+          : `تم إتمام البيع ${completed.invoice_number}.`,
+      );
+    }
+
     async function queueLocalSale(message: string | null) {
       const queued = await enqueueOfflineSale({
         id: idempotencyKey,
@@ -605,9 +623,6 @@ export function PosWorkspace({
         return;
       }
 
-      setReceipt(localReceipt);
-      saveLastReceipt({ receipt: localReceipt, store: liveStore });
-      setLastReceiptReady(true);
       setProducts((current) =>
         current.map((product) => {
           const sold = items.find((item) => item.product_id === product.id);
@@ -616,10 +631,7 @@ export function PosWorkspace({
             : product;
         }),
       );
-      if (openDrawerAfter) {
-        openDrawer();
-      }
-      resetSaleFields();
+      finishSale(localReceipt);
     }
 
     try {
@@ -680,15 +692,7 @@ export function PosWorkspace({
         store_snapshot: identitySnapshot,
         ...(local?.pending ? { pending_sync: true } : {}),
       };
-      setReceipt(completed);
-      saveLastReceipt({ receipt: completed, store: liveStore });
-      setLastReceiptReady(true);
-
-      if (openDrawerAfter) {
-        openDrawer();
-      }
-
-      resetSaleFields();
+      finishSale(completed);
       await refreshCatalog();
     } catch (checkoutFailure: unknown) {
       const message =
@@ -777,8 +781,13 @@ export function PosWorkspace({
           setCheckoutError("لا توجد فاتورة سابقة لإعادة الطباعة.");
           return;
         }
-        setReceipt(last.receipt);
-        setReprintLast(true);
+        void silentPrintReceipt(last.receipt, last.store).then((job) => {
+          setToast(
+            job.status === "printed_local"
+              ? `أُعيدت طباعة ${job.invoice_number}.`
+              : "الطابعة الصامتة غير متاحة. استخدم إعادة الطباعة من سجل المبيعات.",
+          );
+        });
       }}
       onResume={(cartId) => {
         const selected = heldCarts.find((cart) => cart.id === cartId);
@@ -957,19 +966,7 @@ export function PosWorkspace({
         }}
       />
 
-      {receipt ? (
-        <ThermalReceipt
-          store={liveStore}
-          receipt={receipt}
-          autoPrint={storeSettings.auto_print_receipt || reprintLast}
-          onNewSale={() => {
-            setReceipt(null);
-            setReprintLast(false);
-            resetSaleFields();
-            focusBarcodeField();
-          }}
-        />
-      ) : null}
+      <Toast message={toast} onClose={() => setToast(null)} />
     </div>
   );
 }

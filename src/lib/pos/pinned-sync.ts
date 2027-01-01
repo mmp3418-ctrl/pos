@@ -138,5 +138,5 @@ export function schedulePinnedSync(): void {
   timer = setTimeout(() => {
     timer = null;
     void syncPinnedItems();
-  }, 120);
+  }, 80);
 }

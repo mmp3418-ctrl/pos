@@ -1,5 +1,6 @@
 import { idbGet, idbSet } from "@/lib/cache/idb";
 import { instanceScoped } from "@/lib/instance";
+import { persistOutboxExtras } from "@/lib/offline/outbox";
 
 /** References only: price and stock always come from the live catalog. */
 export type PinnedRef = {
@@ -103,11 +104,13 @@ function persist(state: PinnedState): boolean {
 }
 
 export function savePinnedState(state: PinnedState, pending = true): boolean {
-  return persist({
+  const saved = persist({
     items: normalizePinnedItems(state.items),
     updated_at: state.updated_at || new Date().toISOString(),
     pending,
   });
+  persistOutboxExtras();
+  return saved;
 }
 
 export async function hydratePinnedState(): Promise<PinnedState> {

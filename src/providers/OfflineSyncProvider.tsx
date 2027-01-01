@@ -37,6 +37,7 @@ import { useAppSync } from "@/providers/AppSyncProvider";
 
 const FLUSH_INTERVAL_MS = 20_000;
 const OFFLINE_PROBE_MS = 8000;
+const RECONNECT_FLUSH_MS = 80;
 
 type OfflineSyncContextValue = {
   online: boolean;
@@ -96,8 +97,15 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     }
     let wasOffline = isBrowserOffline();
 
+    let flushTimer: number | null = null;
     const flush = () => {
-      flushEverything().catch((error: unknown) => console.warn("sync failed", error));
+      if (flushTimer) {
+        window.clearTimeout(flushTimer);
+      }
+      flushTimer = window.setTimeout(() => {
+        flushTimer = null;
+        flushEverything().catch((error: unknown) => console.warn("sync failed", error));
+      }, RECONNECT_FLUSH_MS);
     };
 
     async function check() {
@@ -132,15 +140,18 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     }
     function onOnline() {
       wasOffline = true;
+      flush();
       void check();
     }
     function onFocus() {
       if (document.visibilityState === "visible") {
+        flush();
         void check();
       }
     }
     function onVisibility() {
       if (document.visibilityState === "visible") {
+        flush();
         void check();
       } else {
         // The browser may freeze this page; let the service worker carry on.
@@ -149,6 +160,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     }
     function onPageShow() {
       refreshLocalState();
+      flush();
       void check();
     }
     const stopBackground = onBackgroundSync(async () => (await pingSupabaseReachability()) && flushEverything({ force: true }));
@@ -161,6 +173,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       .catch((error: unknown) => console.warn("reading saved sales failed", error))
       .then(() => {
         refreshLocalState();
+        flush();
         return check();
       })
       .catch((error: unknown) => console.warn("connection check failed", error));
@@ -194,6 +207,9 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       stopSettings();
       stopRealtime();
       stopBackground();
+      if (flushTimer) {
+        window.clearTimeout(flushTimer);
+      }
       window.removeEventListener(OFFLINE_QUEUE_EVENT, refreshLocalState);
       window.removeEventListener(CONNECTIVITY_EVENT, onConnectivity);
       window.removeEventListener(RECONNECT_SYNC_EVENT, refreshLocalState);

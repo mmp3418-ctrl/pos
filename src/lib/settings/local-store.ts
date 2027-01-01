@@ -2,6 +2,7 @@ import { instanceKey, instanceScoped } from "@/lib/instance";
 import { kvGet, kvSet, offlineWritesFrozen } from "@/lib/offline-db";
 import { newId } from "@/lib/offline/durable/id";
 import { makeEnvelope, newest, nextRev, readLocalReplica, readReplicas, writeReplicas } from "@/lib/offline/durable/replicas";
+import { persistOutboxExtras } from "@/lib/offline/outbox";
 import { readSetting, settingsColumn, type SettingsPatch } from "@/lib/settings/columns";
 import { reconcileSettings, settingsTime, type RetainedSetting } from "@/lib/settings/reconcile";
 
@@ -177,6 +178,7 @@ export async function writeLocalSettings(unsaved: LocalSettingsRecord): Promise<
     webRefused = false;
     throw new Error("تخزين المتصفح غير متاح");
   }
+  persistOutboxExtras();
 }
 
 /** Earlier versions also kept a copy in session storage. */

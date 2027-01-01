@@ -3,7 +3,6 @@
 import { useCallback, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
-import { ThermalReceipt } from "@/components/pos/ThermalReceipt";
 import { LatestRefundPrint } from "@/components/print/RefundPrintActions";
 import { SalePrintButton } from "@/components/print/SalePrintButton";
 import { RefundModal } from "@/components/sales/RefundModal";
@@ -16,7 +15,7 @@ import {
   getSaleStatusLabel,
   PAYMENT_METHOD_LABELS,
 } from "@/lib/format";
-import { milliToQtyString } from "@/lib/qty";
+import { receiptFromSale, silentPrintReceipt } from "@/lib/print/silent-print";
 import {
   isDateRangeInvalid,
   matchesStoreDateRange,
@@ -28,7 +27,6 @@ import type {
   SaleListStatusFilter,
   SalesStore,
 } from "@/lib/sales/types";
-import type { CompletedReceipt } from "@/lib/pos/types";
 import { createClient } from "@/lib/supabase/client";
 import { toWesternDigits } from "@/lib/utils";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
@@ -41,31 +39,6 @@ type SalesWorkspaceProps = {
   sales: SaleListRow[];
   truncated: boolean;
 };
-
-function toReceipt(details: SaleDetails): CompletedReceipt {
-  return {
-    invoice_number: details.sale.invoice_number,
-    created_at: details.sale.created_at,
-    cashier_name: details.sale.cashier_name,
-    customer_name: details.sale.customer_name,
-    items: details.items.map((item) => ({
-      product_id: item.product_id,
-      name: item.name,
-      barcode: null,
-      unit_price_minor: item.unit_price_minor,
-      qty: Number(milliToQtyString(item.qty_milli)),
-      line_total_minor: item.line_total_minor,
-    })),
-    subtotal_minor: details.sale.subtotal_minor,
-    discount_minor: details.sale.discount_minor,
-    total_minor: details.sale.total_minor,
-    paid_minor: details.sale.paid_minor,
-    tendered_minor: details.sale.paid_minor,
-    change_minor: 0,
-    remaining_minor: details.sale.remaining_minor,
-    payment_method: details.sale.payment_method,
-  };
-}
 
 export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps) {
   const { storeSettings } = useAppSync();
@@ -94,8 +67,8 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
   const [page, setPage] = useState(1);
   const [detailsSale, setDetailsSale] = useState<SaleListRow | null>(null);
   const [refundDetails, setRefundDetails] = useState<SaleDetails | null>(null);
-  const [reprintDetails, setReprintDetails] = useState<SaleDetails | null>(null);
   const [refundedDetails, setRefundedDetails] = useState<SaleDetails | null>(null);
+  const [reprintNotice, setReprintNotice] = useState<string | null>(null);
 
   const dateRangeInvalid = isDateRangeInvalid(fromDate, toDate);
 
@@ -348,7 +321,7 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
                         >
                           التفاصيل
                         </button>
-                        <SalePrintButton sale={sale} store={liveStore} onReady={setReprintDetails} />
+                        <SalePrintButton sale={sale} store={liveStore} />
                       </div>
                     </td>
                   </tr>
@@ -383,7 +356,7 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
         </div>
 
         <SaleDetailsModal
-          open={Boolean(detailsSale) && !reprintDetails}
+          open={Boolean(detailsSale)}
           sale={detailsSale}
           store={liveStore}
           onClose={() => setDetailsSale(null)}
@@ -392,7 +365,13 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
             setRefundDetails(details);
           }}
           onReprint={(details) => {
-            setReprintDetails(details);
+            void silentPrintReceipt(receiptFromSale(details), liveStore).then((job) => {
+              setReprintNotice(
+                job.status === "printed_local"
+                  ? `أُعيدت طباعة ${job.invoice_number}.`
+                  : job.error,
+              );
+            });
           }}
         />
         <RefundModal
@@ -416,13 +395,10 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
         />
       ) : null}
 
-      {reprintDetails ? (
-        <ThermalReceipt
-          store={liveStore}
-          receipt={toReceipt(reprintDetails)}
-          onClose={() => setReprintDetails(null)}
-          secondaryLabel="إغلاق المعاينة"
-        />
+      {reprintNotice ? (
+        <p role="status" className="px-1 text-sm text-zinc-900">
+          {reprintNotice}
+        </p>
       ) : null}
     </>
   );

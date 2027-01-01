@@ -134,7 +134,8 @@ test("the queue drains oldest first and holds dependents of a failure", async ()
   const c = run(tables, sale("c", 1, "10"), admin, "c");
   const h = harness([c, b, a], { a: { status: "failed", error: "x" } });
   assert.deepEqual(await drainQueue([c, b, a], h.handlers), { synced: 1, interrupted: false });
-  assert.deepEqual(h.sent, ["a", "c"]);
+  assert.deepEqual([...h.sent].sort(), ["a", "c"]);
+  assert.equal(h.store.get("b")?.status, "pending");
   assert.deepEqual(countQueue([...h.store.values()]), { pending: 1, failed: 1 });
   assert.deepEqual(withDependents([a, b, c], "a").map((i) => i.id), ["a", "b"]);
 });
@@ -145,7 +146,8 @@ test("network failures retry three times, then leave unrelated work running", as
   const b = run(tables, { kind: "expense_create", payload: { id: "e1", shift_id: null, category: "نقل", amount: "5", notes: null, created_at: NOW } }, admin, "b");
   const h = harness([a, b], { a: { status: "retry", error: "net" } });
   assert.equal((await drainQueue([a, b], h.handlers)).interrupted, true);
-  assert.deepEqual(h.sent, ["a", "a", "a", "b"]);
+  assert.equal(h.sent.filter((id) => id === "a").length, 3);
+  assert.ok(h.sent.includes("b"));
   assert.equal(h.store.get("a")?.status, "pending");
   assert.equal(h.store.get("b")?.status, "synced");
 
@@ -153,6 +155,40 @@ test("network failures retry three times, then leave unrelated work running", as
   await drainQueue([a], u.handlers);
   assert.deepEqual(u.sent, ["a"]);
   assert.equal(u.store.get("a")?.status, "conflict");
+});
+
+test("independent operations flush together without waiting on a slow item", async () => {
+  const tables = seed();
+  const a = run(tables, sale("a", 1, "10"), admin, "a");
+  const b = run(tables, { kind: "expense_create", payload: { id: "e1", shift_id: null, category: "نقل", amount: "5", notes: null, created_at: NOW } }, admin, "b");
+  let release: () => void = () => undefined;
+  const slow = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started: string[] = [];
+  const store = new Map<string, SyncItem>([
+    [a.id, a],
+    [b.id, b],
+  ]);
+  const runDrain = drainQueue([a, b], {
+    send: async (item) => {
+      started.push(item.id);
+      if (item.id === "a") {
+        await slow;
+      }
+      return { status: "synced" };
+    },
+    save: async (item) => void store.set(item.id, item),
+    allowed: () => true,
+    wait: async () => undefined,
+    now: () => NOW,
+  });
+  for (let tick = 0; tick < 20 && started.length < 2; tick += 1) {
+    await Promise.resolve();
+  }
+  assert.ok(started.includes("a") && started.includes("b"));
+  release();
+  assert.equal((await runDrain).synced, 2);
 });
 
 test("fresh data keeps unsynced changes", () => {

@@ -9,6 +9,7 @@ import { withSyncKeys } from "@/lib/offline/durable/snapshot";
 import { applyEffect, revertEffect } from "@/lib/offline/effects";
 import { claimMirror, ensureMirror, invalidateMirror, refreshMirror, remapIds } from "@/lib/offline/mirror";
 import { OPERATION_MUTATION, OperationRejected, normalizeProductFields, planOperation, type Operation, type SyncItem } from "@/lib/offline/operations";
+import { persistOutboxReplica, toOutboxRecord } from "@/lib/offline/outbox";
 import { drainQueue, isFailed, isUnsynced, withDependents, type Outcome } from "@/lib/offline/queue";
 import { deadline, isMissingFunction, isTransient, observe, type RemoteResponse } from "@/lib/offline/remote";
 import { UNKEYED_KINDS, hasAtomicSale, sendOperation } from "@/lib/offline/sender";
@@ -161,6 +162,7 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
   }
   let ids = { ...(await readState([])).meta.ids };
   const done: SyncItem[] = [];
+  let idsLock = Promise.resolve();
 
   const result = await drainQueue(queue, {
     wait,
@@ -173,17 +175,20 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
     send: async (item) => {
       const sent = await sendOperation(item, ids, full);
       if (sent.ids) {
-        ids = { ...ids, ...sent.ids };
         const learned = sent.ids;
-        await mutateState((state) => {
-          state.meta = { ...state.meta, ids: Object.fromEntries(Object.entries({ ...state.meta.ids, ...learned }).slice(-KEEP_IDS)) };
-          for (const table of MIRRORED_TABLES) {
-            state.tables[table] = new Map([...state.tables[table].values()].map((row) => {
-              const next = remapIds(row, learned);
-              return [next.id, next];
-            }));
-          }
+        idsLock = idsLock.then(async () => {
+          ids = { ...ids, ...learned };
+          await mutateState((state) => {
+            state.meta = { ...state.meta, ids: Object.fromEntries(Object.entries({ ...state.meta.ids, ...learned }).slice(-KEEP_IDS)) };
+            for (const table of MIRRORED_TABLES) {
+              state.tables[table] = new Map([...state.tables[table].values()].map((row) => {
+                const next = remapIds(row, learned);
+                return [next.id, next];
+              }));
+            }
+          });
         });
+        await idsLock;
       }
       return sent.outcome;
     },
@@ -207,6 +212,7 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
     });
     announce(done);
   }
+  persistOutboxReplica(await readQueue());
   if (result.interrupted) {
     void scheduleBackgroundSync();
   }
@@ -293,7 +299,7 @@ function queued(operation: Operation, plan: ReturnType<typeof planOperation>, id
   return withSyncKeys({ ...operation, ...plan, id, seq, actor_id: actorId, status: "pending", attempts: 0, error: null, created_at: at } as SyncItem);
 }
 
-const FLUSH_DEBOUNCE_MS = 120;
+const FLUSH_DEBOUNCE_MS = 80;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleFlush(): void {
@@ -323,8 +329,9 @@ function afterEnqueue(): void {
         payments: [...state.tables.payments.values()],
         expenses: [...state.tables.expenses.values()],
         sessionUser: readPosSession()?.user ?? null,
-        outbox: state.queue.filter((item) => item.status !== "synced"),
+        outbox: state.queue.filter((item) => item.status !== "synced").map((item) => ({ ...item, ...toOutboxRecord(item) })),
       });
+      persistOutboxReplica(state.queue);
     })
     .catch((error: unknown) => console.warn("computer snapshot skipped", error));
   scheduleFlush();
