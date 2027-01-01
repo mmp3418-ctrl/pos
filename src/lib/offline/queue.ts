@@ -43,7 +43,7 @@ function needs(item: SyncItem): string[] {
 export type Outcome =
   | { status: "synced"; result?: Record<string, unknown> | null }
   /** `final` ends this run without further attempts. */
-  | { status: "retry"; error: string; uncertain?: boolean; final?: boolean }
+  | { status: "retry"; error: string; uncertain?: boolean; final?: boolean; auth?: boolean }
   | { status: "failed" | "conflict"; error: string; uncertain?: boolean };
 
 export type DrainHandlers = {
@@ -60,6 +60,9 @@ export type DrainHandlers = {
   /** Stop at an operation whose backoff has not passed. */
   respectBackoff?: boolean;
   jitter?: () => number;
+  /** True after a 401/403 so the rest of this drain does not keep sending. */
+  authPaused?: () => boolean;
+  onAuthPause?: () => void;
 };
 
 const MAX_ATTEMPTS = 3;
@@ -109,14 +112,26 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
           const safe = handlers.repeatable?.(item) ?? false;
           outcome = { status: "retry", error: "تعذر إكمال الإرسال. ستتم إعادة المحاولة تلقائيًا.", uncertain: !safe };
         }
-        if (outcome.status !== "retry" || outcome.uncertain || outcome.final) {
+        if (outcome.status !== "retry" || outcome.uncertain || outcome.final || outcome.auth) {
           break;
         }
       }
 
       if (outcome.status === "synced") {
         synced += 1;
-        await save({ ...item, status: "synced", error: null, lastError: null, failedAt: null, uncertain: false, next_retry_at: null, synced_at: handlers.now(), result: outcome.result ?? null });
+        await save({ ...item, status: "synced", error: null, lastError: null, failedAt: null, authPaused: false, uncertain: false, next_retry_at: null, synced_at: handlers.now(), result: outcome.result ?? null });
+      } else if (outcome.status === "retry" && outcome.auth) {
+        await save({
+          ...original,
+          status: "pending",
+          error: outcome.error,
+          lastError: outcome.error,
+          authPaused: true,
+          next_retry_at: null,
+        });
+        interrupted = true;
+        hold(original);
+        handlers.onAuthPause?.();
       } else if (outcome.status === "retry") {
         await save({
           ...item,
@@ -146,14 +161,14 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
 
   const remaining = inOrder(items).filter(isUnsynced);
   while (remaining.length > 0) {
-    if (handlers.offline?.()) {
+    if (handlers.offline?.() || handlers.authPaused?.()) {
       return { synced, interrupted: true };
     }
 
     const batch: SyncItem[] = [];
     for (let index = 0; index < remaining.length && batch.length < DRAIN_CONCURRENCY; ) {
       const original = remaining[index];
-      if (isFailed(original) || !handlers.allowed(original) || blocked(original)) {
+      if (isFailed(original) || original.authPaused || !handlers.allowed(original) || blocked(original)) {
         hold(original);
         remaining.splice(index, 1);
         continue;

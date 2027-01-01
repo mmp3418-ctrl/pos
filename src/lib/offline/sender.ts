@@ -4,7 +4,7 @@ import { remapItem } from "@/lib/offline/ids";
 import type { OperationPayloads, SyncItem } from "@/lib/offline/operations";
 import type { Outcome } from "@/lib/offline/queue";
 import { asFields, compactShiftArgs, confirmsWrite, isBrokenFunction, isDuplicateAnswer, rpcBody, rpcRejection, saleAnswer, salePayload, saleStatus, shiftAnswer } from "@/lib/offline/rpc-contracts";
-import { deadline, describeRemoteError, isMissingFunction, isTransient, mayHaveApplied, observe, type RemoteResponse } from "@/lib/offline/remote";
+import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, mayHaveApplied, observe, SESSION_EXPIRED, type RemoteResponse } from "@/lib/offline/remote";
 import type { MirrorMeta } from "@/lib/offline/store";
 import type { MirroredTable } from "@/lib/offline/tables";
 import { createSyncClient } from "@/lib/supabase/client";
@@ -16,7 +16,6 @@ type Sent = { outcome: Outcome; ids?: Record<string, string> };
 const NETWORK = "تعذر الوصول إلى الخادم. ستتم إعادة المحاولة تلقائيًا.";
 const UNCERTAIN = "انقطع الاتصال أثناء الإرسال وقد تكون العملية سُجّلت. راجع السجل قبل إعادة المحاولة.";
 const FAILED = "رفضت قاعدة البيانات هذه العملية.";
-const SESSION_EXPIRED = "انتهت الجلسة. سجّل الدخول مجددًا لإكمال المزامنة.";
 const UNCONFIRMED = "لم يؤكد الخادم استلام العملية. ستتم إعادة المحاولة تلقائيًا.";
 const RELOADING = "دوال المزامنة غير متاحة مؤقتًا في الخادم. ستتم إعادة المحاولة تلقائيًا.";
 
@@ -36,8 +35,8 @@ function failure(response: RemoteResponse, keyed = true): Stop {
       : new Stop({ status: "retry", error: NETWORK });
   }
   const code = response.error?.code ?? "";
-  if (code === "28000" || code === "PGRST301" || code === "PGRST303" || response.status === 401) {
-    return new Stop({ status: "retry", error: SESSION_EXPIRED, final: true });
+  if (isAuthFailure(response)) {
+    return new Stop({ status: "retry", error: SESSION_EXPIRED, final: true, auth: true });
   }
   console.warn("sync rejected", code, response.error?.message);
   return new Stop({ status: code === "23505" ? "conflict" : "failed", error: describeRemoteError(response.error, FAILED) });

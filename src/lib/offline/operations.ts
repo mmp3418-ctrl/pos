@@ -68,6 +68,8 @@ export type SyncItem = Operation & {
   error: string | null;
   lastError?: string | null;
   failedAt?: string | null;
+  /** Automatic retries are paused until the user signs in again. */
+  authPaused?: boolean;
   created_at: string;
   synced_at?: string;
   /** Records this operation creates, and records it relies on. */

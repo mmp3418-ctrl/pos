@@ -27,6 +27,8 @@ export async function signIn(
   await savePosSession(result.session);
   void requestPersistentStorage();
   await rememberUnlock(result.session.user.id, password);
+  const { resumeAuthPausedOutbox } = await import("@/lib/offline/engine");
+  await resumeAuthPausedOutbox().catch((error: unknown) => console.warn("outbox resume after sign-in failed", error));
   return { ok: true, user: result.session.user };
 }
 

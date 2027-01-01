@@ -157,6 +157,26 @@ test("network failures retry three times, then leave unrelated work running", as
   assert.equal(u.store.get("a")?.status, "conflict");
 });
 
+test("an auth failure pauses the item without raising attempts", async () => {
+  const tables = seed();
+  const a = { ...run(tables, sale("a", 1, "10"), admin, "a"), attempts: 4 };
+  const b = run(tables, { kind: "expense_create", payload: { id: "e1", shift_id: null, category: "نقل", amount: "5", notes: null, created_at: NOW } }, admin, "b");
+  let paused = false;
+  const h = harness([a, b], { a: { status: "retry", error: "انتهت الجلسة. سجّل الدخول مجددًا لإكمال المزامنة.", final: true, auth: true } });
+  const result = await drainQueue([a, b], {
+    ...h.handlers,
+    authPaused: () => paused,
+    onAuthPause: () => {
+      paused = true;
+    },
+  });
+  assert.equal(result.interrupted, true);
+  assert.equal(h.sent.filter((id) => id === "a").length, 1);
+  assert.equal(h.store.get("a")?.status, "pending");
+  assert.equal(h.store.get("a")?.attempts, 4);
+  assert.equal(h.store.get("a")?.authPaused, true);
+});
+
 test("independent operations flush together without waiting on a slow item", async () => {
   const tables = seed();
   const a = run(tables, sale("a", 1, "10"), admin, "a");

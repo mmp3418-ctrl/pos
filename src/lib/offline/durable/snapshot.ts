@@ -114,6 +114,7 @@ export function parseSyncItem(value: unknown): SyncItem | null {
     refs: value.refs,
     effects: value.effects,
     ...(value.uncertain === true ? { uncertain: true } : {}),
+    ...(value.authPaused === true ? { authPaused: true } : {}),
   } as SyncItem;
 }
 

@@ -14,7 +14,9 @@ import {
   updateOfflineSale,
   type QueuedOfflineSale,
 } from "@/lib/pos/offline-queue";
+import { isAuthSyncPaused, pauseAuthSync } from "@/lib/offline/auth-pause";
 import { isBrowserOffline, pingSupabaseReachability } from "@/lib/offline/connectivity";
+import { isAuthErrorText, SESSION_EXPIRED } from "@/lib/offline/remote";
 import { flushQueue, sendStandalone } from "@/lib/offline/engine";
 import { pullAllTables } from "@/lib/offline/mirror";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
@@ -95,6 +97,12 @@ async function replaySale(sale: QueuedOfflineSale, actorId: string): Promise<"ok
 
   try {
     const outcome = await sendStandalone(asOperation(sale, actorId));
+    const outcomeError = "error" in outcome ? outcome.error : null;
+    if ((outcome.status === "retry" && outcome.auth) || isAuthErrorText(outcomeError)) {
+      pauseAuthSync();
+      updateOfflineSale(sale.id, { status: "pending", error: SESSION_EXPIRED, next_retry_at: null });
+      return "retry";
+    }
     if (outcome.status === "retry" && !outcome.uncertain) {
       return retry(outcome.error);
     }
@@ -123,7 +131,7 @@ let drainingLegacy: Promise<void> | null = null;
 
 async function drainLegacySales(force: boolean): Promise<void> {
   const actorId = readPosSession()?.user.id;
-  if (!actorId || isBrowserOffline()) {
+  if (!actorId || isBrowserOffline() || isAuthSyncPaused()) {
     return;
   }
   const confirmed = new Set<string>();
@@ -162,7 +170,7 @@ async function drainLegacySales(force: boolean): Promise<void> {
     if (result === "ok") {
       confirmed.add(key);
     }
-    if (result === "retry") {
+    if (result === "retry" || isAuthSyncPaused()) {
       break;
     }
   }

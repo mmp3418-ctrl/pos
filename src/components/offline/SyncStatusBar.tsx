@@ -29,6 +29,8 @@ function QueueRow({ item, dependents }: { item: SyncItem; dependents: number }) 
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const failed = isFailed(item);
+  const local = Boolean(item.id && item.created_at && Array.isArray(item.effects));
+  const actionable = local && item.status !== "synced" && item.status !== "syncing";
 
   async function run(action: (id: string) => Promise<void>) {
     if (busy) {
@@ -57,6 +59,7 @@ function QueueRow({ item, dependents }: { item: SyncItem; dependents: number }) 
         {formatDateTime(item.created_at, { locale: storeSettings.locale, timeZone: storeSettings.timezone })}
         {item.attempts > 0 ? ` · المحاولات: ${item.attempts}` : ""}
       </p>
+      {item.authPaused ? <p className="text-sm text-zinc-900">المزامنة متوقفة حتى تسجيل الدخول مجددًا.</p> : null}
       {item.status === "pending" && item.retry_count && item.next_retry_at ? (
         <p className="text-sm tabular-nums text-zinc-600">
           إعادة المحاولة رقم {item.retry_count} بعد {formatDateTime(item.next_retry_at, { locale: storeSettings.locale, timeZone: storeSettings.timezone })}
@@ -69,20 +72,20 @@ function QueueRow({ item, dependents }: { item: SyncItem; dependents: number }) 
         </p>
       ) : null}
       {error ? <p role="alert" className="text-sm font-medium text-danger">{error}</p> : null}
-      {failed && !confirming ? (
+      {actionable && !confirming ? (
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-secondary" disabled={busy || !online} onClick={() => void run(retry)}>
-            {busy ? "جارٍ الإرسال..." : "إعادة المحاولة"}
+            {busy ? "جارٍ الإرسال..." : "إعادة محاولة"}
           </button>
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirming(true)}>
-            حذف من الجهاز
+            تجاهل/حذف من الطابور
           </button>
         </div>
       ) : null}
       {confirming ? (
         <div className="space-y-2">
           <p className="text-sm text-zinc-900">
-            ستُحذف هذه العملية من الجهاز ويُلغى أثرها المحلي
+            ستُحذف هذه العملية من الطابور ويُلغى أثرها المحلي
             {dependents > 0 ? `، ومعها ${dependents} من العمليات المرتبطة بها` : ""}. هل تريد المتابعة؟
           </p>
           <div className="flex flex-wrap gap-2">
@@ -168,7 +171,7 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
                 {items.length > 0 ? (
                   <ul className="divide-y divide-zinc-200">
                     {items.map((item) => (
-                      <QueueRow key={item.id} item={item} dependents={isFailed(item) ? withDependents(items, item.id).length - 1 : 0} />
+                      <QueueRow key={item.id} item={item} dependents={withDependents(items, item.id).length - 1} />
                     ))}
                   </ul>
                 ) : total === 0 ? (

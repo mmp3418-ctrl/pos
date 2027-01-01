@@ -14,10 +14,11 @@ import {
 import { instanceScoped } from "@/lib/instance";
 import { ensureOnline, isOnline } from "@/lib/offline/connectivity";
 import { scheduleBackgroundSync } from "@/lib/offline/durable/background-sync";
+import { isAuthSyncPaused, pauseAuthSync } from "@/lib/offline/auth-pause";
 import { isBackingOff, nextRetry } from "@/lib/offline/durable/backoff";
 import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 import { forgetSettingsRow } from "@/lib/offline/reader";
-import { isTransient, timeoutSignal, type RemoteResponse } from "@/lib/offline/remote";
+import { isAuthErrorText, isTransient, timeoutSignal, type RemoteResponse } from "@/lib/offline/remote";
 import { fetchSettingsRow, settingsRowId } from "@/lib/settings/canonical-row";
 import { settingsSnapshot } from "@/lib/settings/columns";
 import {
@@ -536,6 +537,9 @@ let flushing: Promise<DualWriteResult | null> | null = null;
  * `auto` respects the backoff after a failed attempt.
  */
 export function flushPendingSettings(options?: { auto?: boolean }): Promise<DualWriteResult | null> {
+  if (isAuthSyncPaused()) {
+    return Promise.resolve(null);
+  }
   if (options?.auto && (isBackingOff(readLocalSettings()?.sync) || readLocalSettings()?.sync?.status === "failed")) {
     return Promise.resolve(null);
   }
@@ -564,6 +568,9 @@ export function flushPendingSettings(options?: { auto?: boolean }): Promise<Dual
       written = await writeDatabase({ ...record.pending }, record);
     } catch (cause) {
       const dbError = errorText(cause);
+      if (isAuthErrorText(dbError) || /انتهت الجلسة|يجب تسجيل الدخول/i.test(dbError)) {
+        pauseAuthSync();
+      }
       await settle(record, dbError);
       return { status: "local_only", dbError, adminPending: pendingAdmin !== null };
     }

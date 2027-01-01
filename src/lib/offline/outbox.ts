@@ -18,6 +18,7 @@ export type OutboxRecord = {
   error: string | null;
   lastError?: string | null;
   failedAt?: string | null;
+  authPaused?: boolean;
 };
 
 const ENTITY: Record<OperationKind, string> = {
@@ -56,6 +57,7 @@ export function toOutboxRecord(item: SyncItem): OutboxRecord {
     error: item.error,
     lastError: item.lastError ?? item.error,
     failedAt: item.failedAt ?? null,
+    ...(item.authPaused === true ? { authPaused: true } : {}),
   };
 }
 

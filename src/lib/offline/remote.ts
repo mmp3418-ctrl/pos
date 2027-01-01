@@ -33,6 +33,20 @@ export function isTransient({ error, status }: RemoteResponse): boolean {
     (!code && (isNetworkCheckoutFailure(error.message) || /abort|load failed|network connection was lost|internet connection appears|bad gateway|gateway time|service unavailable|internal server error|unexpected token|not valid json|did not match the expected pattern/i.test(error.message ?? "")));
 }
 
+export const SESSION_EXPIRED = "انتهت الجلسة. سجّل الدخول مجددًا لإكمال المزامنة.";
+
+/** Session or permission failures must pause the outbox until the next sign-in. */
+export function isAuthFailure(response: { status?: number; error?: { code?: string; message?: string } | null }): boolean {
+  const status = response.status ?? 0;
+  const code = response.error?.code ?? "";
+  const message = response.error?.message ?? "";
+  return status === 401 || status === 403 || code === "28000" || code === "PGRST301" || code === "PGRST303" || code === "42501" || /session expired|jwt expired|invalid jwt|انتهت الجلسة/i.test(message);
+}
+
+export function isAuthErrorText(error: string | null | undefined): boolean {
+  return Boolean(error && /انتهت الجلسة|session expired|jwt expired|ليست لديك صلاحية/i.test(error));
+}
+
 /** Whether the database may have applied a request that ended this way. */
 export function mayHaveApplied(response: RemoteResponse): boolean {
   return isTransient(response) && response.status !== 429 && !ROLLED_BACK.includes(response.error?.code ?? "");
