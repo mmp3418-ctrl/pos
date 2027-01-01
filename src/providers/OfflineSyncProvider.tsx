@@ -18,7 +18,7 @@ import {
   reportConnectivity,
 } from "@/lib/offline/connectivity";
 import { onBackgroundSync, scheduleBackgroundSync, schedulePeriodicSync } from "@/lib/offline/durable/background-sync";
-import { discardOperation, retryOperation } from "@/lib/offline/engine";
+import { discardOperation, retryFailedOperations, retryOperation } from "@/lib/offline/engine";
 import { ensureMirror } from "@/lib/offline/mirror";
 import type { SyncItem } from "@/lib/offline/operations";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
@@ -45,11 +45,14 @@ type OfflineSyncContextValue = {
   failed: number;
   items: SyncItem[];
   legacySales: number;
+  legacyFailed: number;
   settingsPending: boolean;
+  settingsFailed: boolean;
   syncing: boolean;
   message: string | null;
   syncNow: () => Promise<void>;
   retry: (id: string) => Promise<void>;
+  retryFailed: () => Promise<void>;
   discard: (id: string) => Promise<void>;
 };
 
@@ -60,7 +63,9 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
   const [online, setOnline] = useState(true);
   const [items, setItems] = useState<SyncItem[]>([]);
   const [legacySales, setLegacySales] = useState(0);
+  const [legacyFailed, setLegacyFailed] = useState(0);
   const [settingsPending, setSettingsPending] = useState(false);
+  const [settingsFailed, setSettingsFailed] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const readTicket = useRef(0);
@@ -70,10 +75,13 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     setOnline(!isBrowserOffline());
     setSyncing(sync.running);
     setMessage(sync.message);
-    setLegacySales(pendingOfflineSales().length);
+    const sales = pendingOfflineSales();
+    setLegacySales(sales.filter((sale) => sale.status !== "failed").length);
+    setLegacyFailed(sales.filter((sale) => sale.status === "failed").length);
     const settings = readLocalSettings();
     // The flag is also raised while an ordinary save is in flight.
-    setSettingsPending(Boolean(settings?.pending_db_sync && settings.db_error && !isAbandonedSetup(settings)));
+    setSettingsPending(Boolean(settings?.pending_db_sync && settings.db_error && settings.sync?.status !== "failed" && !isAbandonedSetup(settings)));
+    setSettingsFailed(Boolean(settings?.pending_db_sync && settings.sync?.status === "failed" && !isAbandonedSetup(settings)));
     const ticket = ++readTicket.current;
     readQueue()
       .then((queue) => {
@@ -228,17 +236,23 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     return {
       online,
       pending: counts.pending + legacySales + (settingsPending ? 1 : 0),
-      failed: counts.failed,
+      failed: counts.failed + legacyFailed + (settingsFailed ? 1 : 0),
       items,
       legacySales,
+      legacyFailed,
       settingsPending,
+      settingsFailed,
       syncing: syncing || items.some((item) => item.status === "syncing"),
       message,
       syncNow,
       retry: retryOperation,
+      retryFailed: async () => {
+        await retryFailedOperations();
+        await flushEverything({ force: true });
+      },
       discard: discardOperation,
     };
-  }, [items, legacySales, message, online, settingsPending, syncNow, syncing]);
+  }, [items, legacyFailed, legacySales, message, online, settingsFailed, settingsPending, syncNow, syncing]);
 
   return (
     <OfflineSyncContext.Provider value={value}>{children}</OfflineSyncContext.Provider>

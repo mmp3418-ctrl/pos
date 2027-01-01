@@ -116,7 +116,7 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
 
       if (outcome.status === "synced") {
         synced += 1;
-        await save({ ...item, status: "synced", error: null, uncertain: false, next_retry_at: null, synced_at: handlers.now(), result: outcome.result ?? null });
+        await save({ ...item, status: "synced", error: null, lastError: null, failedAt: null, uncertain: false, next_retry_at: null, synced_at: handlers.now(), result: outcome.result ?? null });
       } else if (outcome.status === "retry") {
         await save({
           ...item,
@@ -128,7 +128,15 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
         interrupted = true;
         hold(item);
       } else {
-        await save({ ...item, status: outcome.status, error: outcome.error, uncertain: outcome.uncertain === true, next_retry_at: null });
+        await save({
+          ...item,
+          status: outcome.status,
+          error: outcome.error,
+          lastError: outcome.error,
+          failedAt: handlers.now(),
+          uncertain: outcome.uncertain === true,
+          next_retry_at: null,
+        });
         hold(item);
       }
     } finally {

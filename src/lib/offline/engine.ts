@@ -1,14 +1,18 @@
 import { readPosSession } from "@/lib/auth/pos-session";
 import { instanceScoped } from "@/lib/instance";
+import { isBackingOff } from "@/lib/offline/durable/backoff";
+import { pendingOfflineSales, updateOfflineSale } from "@/lib/pos/offline-queue";
+import { readLocalSettings, writeLocalSettings } from "@/lib/settings/local-store";
 import { isBrowserOffline, pingSupabaseReachability } from "@/lib/offline/connectivity";
 import { scheduleBackgroundSync } from "@/lib/offline/durable/background-sync";
 import { newId } from "@/lib/offline/durable/id";
-import { scheduleComputerSnapshot } from "@/lib/offline/durable/computer-store";
+import { scheduleComputerSnapshot, writeComputerSnapshot } from "@/lib/offline/durable/computer-store";
 import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 import { withSyncKeys } from "@/lib/offline/durable/snapshot";
 import { applyEffect, revertEffect } from "@/lib/offline/effects";
 import { claimMirror, ensureMirror, invalidateMirror, refreshMirror, remapIds } from "@/lib/offline/mirror";
 import { OPERATION_MUTATION, OperationRejected, normalizeProductFields, planOperation, type Operation, type SyncItem } from "@/lib/offline/operations";
+import { flushOutboxBatch, sendFlushJob } from "@/lib/offline/flush-executor";
 import { persistOutboxReplica, toOutboxRecord } from "@/lib/offline/outbox";
 import { drainQueue, isFailed, isUnsynced, withDependents, type Outcome } from "@/lib/offline/queue";
 import { deadline, isMissingFunction, isTransient, observe, type RemoteResponse } from "@/lib/offline/remote";
@@ -146,13 +150,51 @@ export async function isRepeatable(): Promise<(item: SyncItem) => boolean> {
 /** Sends one operation outside the queue, for sales kept by the separate sales list. */
 export async function sendStandalone(item: SyncItem): Promise<Outcome> {
   const support = await detectSupport();
-  return (await sendOperation(item, {}, support.full)).outcome;
+  return (await sendFlushJob(item, {}, support.full)).outcome;
+}
+
+async function persistQueueNow(): Promise<SyncItem[]> {
+  const queue = await readQueue();
+  persistOutboxReplica(queue);
+  await writeComputerSnapshot({
+    outbox: queue.filter((item) => item.status !== "synced").map((item) => ({ ...item, ...toOutboxRecord(item) })),
+  });
+  return queue;
+}
+
+async function reclaimStuckSyncing(): Promise<void> {
+  await mutateState((state) => {
+    state.queue = state.queue.map((item) => (item.status === "syncing" ? { ...item, status: "pending" } : item));
+  });
+  await persistQueueNow();
+}
+
+async function applyBatchOutcomes(outcomes: Map<string, Outcome>, done: SyncItem[]): Promise<void> {
+  const at = now();
+  await mutateState((state) => {
+    state.queue = state.queue.map((item) => {
+      const outcome = outcomes.get(item.id);
+      if (!outcome || !isUnsynced(item) || isFailed(item)) {
+        return item;
+      }
+      if (outcome.status === "synced") {
+        const next = { ...item, status: "synced" as const, error: null, lastError: null, failedAt: null, uncertain: false, next_retry_at: null, synced_at: at, result: outcome.result ?? null };
+        done.push(next);
+        return next;
+      }
+      // Batch failures stay pending so each job can still try its dedicated RPC and fallbacks.
+      return item;
+    });
+  });
+  await persistQueueNow();
 }
 
 async function flushOnce(force: boolean): Promise<{ synced: number; interrupted: boolean }> {
   const user = readPosSession()?.user;
-  const queue = await readQueue();
+  await reclaimStuckSyncing();
+  let queue = await readQueue();
   if (!user || !queue.some((i) => isUnsynced(i) && !isFailed(i))) {
+    await persistQueueNow();
     return { synced: 0, interrupted: false };
   }
   const support = await detectSupport();
@@ -163,6 +205,13 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
   let ids = { ...(await readState([])).meta.ids };
   const done: SyncItem[] = [];
   let idsLock = Promise.resolve();
+  const allowed = (item: SyncItem) => readPosSession()?.user.id === user.id && (item.actor_id === user.id || user.role === "admin");
+  const ready = queue.filter((item) => isUnsynced(item) && !isFailed(item) && allowed(item) && (force || !isBackingOff(item, Date.parse(now()))));
+  const batched = await flushOutboxBatch(ready);
+  if (batched && batched.size > 0) {
+    await applyBatchOutcomes(batched, done);
+    queue = await readQueue();
+  }
 
   const result = await drainQueue(queue, {
     wait,
@@ -171,9 +220,9 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
     respectBackoff: !force,
     jitter: Math.random,
     repeatable: (item) => repeatable(item, support),
-    allowed: (item) => readPosSession()?.user.id === user.id && (item.actor_id === user.id || user.role === "admin"),
+    allowed,
     send: async (item) => {
-      const sent = await sendOperation(item, ids, full);
+      const sent = await sendFlushJob(item, ids, full);
       if (sent.ids) {
         const learned = sent.ids;
         idsLock = idsLock.then(async () => {
@@ -199,6 +248,7 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
       await mutateState((state) => {
         state.queue = state.queue.map((i) => (i.id === item.id ? item : i));
       });
+      await persistQueueNow();
     },
   });
 
@@ -212,11 +262,12 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
     });
     announce(done);
   }
-  persistOutboxReplica(await readQueue());
+  await reclaimStuckSyncing();
+  await persistQueueNow();
   if (result.interrupted) {
     void scheduleBackgroundSync();
   }
-  return result;
+  return { synced: done.length, interrupted: result.interrupted };
 }
 
 let flushing: Promise<void> | null = null;
@@ -228,8 +279,9 @@ async function exclusive(run: () => Promise<void>): Promise<void> {
     return run();
   }
   let granted = false;
+  const timeout = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(15_000) : undefined;
   try {
-    await navigator.locks.request(LOCK, () => {
+    await navigator.locks.request(LOCK, timeout ? { signal: timeout } : {}, () => {
       granted = true;
       return run();
     });
@@ -263,13 +315,17 @@ export function flushQueue(options?: { force?: boolean }): Promise<void> {
       }
     } while (again && !isBrowserOffline());
   };
-  flushing = exclusive(run)
-    .then(() => undefined)
-    .catch((error: unknown) => console.error("flushing the sync queue failed", error))
-    .finally(() => {
+  flushing = (async () => {
+    try {
+      await exclusive(run);
+    } catch (error: unknown) {
+      console.error("flushing the sync queue failed", error);
+    } finally {
       flushing = null;
       forced = false;
-    });
+      again = false;
+    }
+  })();
   return flushing;
 }
 
@@ -446,8 +502,34 @@ export async function submitOperation(build: Build, options?: { id?: string; sta
 
 export async function retryOperation(id: string): Promise<void> {
   await mutateState((state) => {
-    state.queue = state.queue.map((i) => (i.id === id && isFailed(i) ? { ...i, status: "pending", error: null, uncertain: false, next_retry_at: null } : i));
+    state.queue = state.queue.map((i) => (i.id === id && isFailed(i) ? { ...i, status: "pending", error: null, lastError: null, failedAt: null, uncertain: false, next_retry_at: null } : i));
   });
+  await persistQueueNow();
+  if (isBrowserOffline()) {
+    await pingSupabaseReachability();
+  }
+  await flushQueue({ force: true });
+}
+
+export async function retryFailedOperations(): Promise<void> {
+  await mutateState((state) => {
+    state.queue = state.queue.map((item) =>
+      isFailed(item) ? { ...item, status: "pending", error: null, lastError: null, failedAt: null, uncertain: false, next_retry_at: null } : item,
+    );
+  });
+  await persistQueueNow();
+  const settings = readLocalSettings();
+  if (settings?.pending_db_sync && settings.sync?.status === "failed") {
+    await writeLocalSettings({
+      ...settings,
+      sync: { ...settings.sync, status: "pending", lastError: null, failedAt: null, next_retry_at: null },
+    });
+  }
+  for (const sale of pendingOfflineSales()) {
+    if (sale.status === "failed") {
+      updateOfflineSale(sale.id, { status: "pending", error: null, next_retry_at: null });
+    }
+  }
   if (isBrowserOffline()) {
     await pingSupabaseReachability();
   }
@@ -466,5 +548,6 @@ export async function discardOperation(id: string): Promise<void> {
   });
   invalidateMirror(MIRRORED_TABLES);
   announce(dropped);
+  await persistQueueNow();
   await flushQueue();
 }

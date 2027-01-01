@@ -20,9 +20,11 @@ export type LocalSessionSnapshot = {
 export type SettingsSyncState = {
   idempotency_key: string;
   client_sync_id: string;
-  status: "pending";
+  status: "pending" | "failed";
   retry_count: number;
   next_retry_at: string | null;
+  lastError?: string | null;
+  failedAt?: string | null;
 };
 
 export function newSettingsSync(key: string = newId()): SettingsSyncState {
@@ -67,9 +69,11 @@ function parseSync(value: unknown): SettingsSyncState | null {
   return {
     idempotency_key: sync.idempotency_key,
     client_sync_id: typeof sync.client_sync_id === "string" && sync.client_sync_id ? sync.client_sync_id : sync.idempotency_key,
-    status: "pending",
+    status: sync.status === "failed" ? "failed" : "pending",
     retry_count: Number.isInteger(sync.retry_count) && (sync.retry_count as number) > 0 ? (sync.retry_count as number) : 0,
     next_retry_at: typeof sync.next_retry_at === "string" ? sync.next_retry_at : null,
+    lastError: typeof sync.lastError === "string" ? sync.lastError : null,
+    failedAt: typeof sync.failedAt === "string" ? sync.failedAt : null,
   };
 }
 

@@ -134,6 +134,12 @@ async function drainLegacySales(force: boolean): Promise<void> {
       removeOfflineSale(sale.id);
       continue;
     }
+    if (sale.status === "syncing") {
+      updateOfflineSale(sale.id, { status: "pending" });
+    }
+    if (sale.status === "failed" && !force) {
+      continue;
+    }
     if (!force && isBackingOff(sale)) {
       break;
     }
@@ -236,6 +242,10 @@ export async function runReconnectSync(input: {
   } catch (error) {
     console.warn("sync failed", error);
     setStatus({ running: false, message: "تعذر إكمال المزامنة. أعد المحاولة." });
+  } finally {
+    if (lastStatus.running) {
+      setStatus({ running: false, message: lastStatus.message });
+    }
   }
 
   return lastStatus;

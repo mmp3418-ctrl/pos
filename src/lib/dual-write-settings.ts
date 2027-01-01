@@ -314,7 +314,16 @@ async function settle(saved: LocalSettingsRecord, dbError: string | null, writte
       updated_at: hasLater ? nextSettingsTime(syncedAt, record.updated_at) : (syncedAt ?? record.updated_at),
       remote_updated_at: syncedAt ?? record.remote_updated_at ?? null,
       retained,
-      sync: dbError === null ? newSettingsSync() : { ...sync, ...nextRetry(sync, new Date().toISOString(), Math.random()) },
+      sync:
+        dbError === null
+          ? newSettingsSync()
+          : {
+              ...sync,
+              ...nextRetry(sync, new Date().toISOString(), Math.random()),
+              ...(/يلزم تحديث قاعدة البيانات|PGRST202|PGRST204|Could not find the function|دالة حفظ الإعدادات غير مثبتة|schema cache|\b400\b/i.test(dbError)
+                ? { status: "failed" as const, lastError: dbError, failedAt: new Date().toISOString(), next_retry_at: null }
+                : { status: "pending" as const }),
+            },
     });
   } catch (cause) {
     // A stale pending flag only causes the same values to be sent again.
@@ -527,7 +536,7 @@ let flushing: Promise<DualWriteResult | null> | null = null;
  * `auto` respects the backoff after a failed attempt.
  */
 export function flushPendingSettings(options?: { auto?: boolean }): Promise<DualWriteResult | null> {
-  if (options?.auto && isBackingOff(readLocalSettings()?.sync)) {
+  if (options?.auto && (isBackingOff(readLocalSettings()?.sync) || readLocalSettings()?.sync?.status === "failed")) {
     return Promise.resolve(null);
   }
   flushing ??= enqueue(async (): Promise<DualWriteResult | null> => {

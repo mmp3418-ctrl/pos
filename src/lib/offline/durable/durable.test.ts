@@ -244,7 +244,8 @@ test("invalid backup files are refused", () => {
 test("pending settings keep their delivery state and send their key", async () => {
   const sync = { ...newSettingsSync("settings-key"), retry_count: 2 };
   const record = { settings: {}, pending: { phone: "1" }, pending_db_sync: true, updated_at: NOW, sync, rev: 7 };
-  assert.deepEqual(parseLocalSettings(record)?.sync, sync);
+  assert.deepEqual(parseLocalSettings(record)?.sync, { ...sync, lastError: null, failedAt: null });
+  assert.equal(parseLocalSettings({ ...record, sync: { ...sync, status: "failed", lastError: "يلزم تحديث قاعدة البيانات.", failedAt: NOW } })?.sync?.status, "failed");
   assert.equal(parseLocalSettings(record)?.rev, 7);
   assert.equal(parseLocalSettings({ ...record, pending: {} })?.sync, undefined);
   const sent: Array<Record<string, unknown>> = [];

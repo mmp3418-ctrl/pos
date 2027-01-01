@@ -66,6 +66,8 @@ export type SyncItem = Operation & {
   retry_count?: number;
   next_retry_at?: string | null;
   error: string | null;
+  lastError?: string | null;
+  failedAt?: string | null;
   created_at: string;
   synced_at?: string;
   /** Records this operation creates, and records it relies on. */

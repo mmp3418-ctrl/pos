@@ -1,0 +1,222 @@
+import type { SyncItem } from "@/lib/offline/operations";
+import { toOutboxRecord } from "@/lib/offline/outbox";
+import type { Outcome } from "@/lib/offline/queue";
+import { asFields, confirmsWrite, rpcBody, rpcRejection, salePayload } from "@/lib/offline/rpc-contracts";
+import { deadline, describeRemoteError, isMissingFunction, isTransient, observe, type RemoteResponse } from "@/lib/offline/remote";
+import { sendOperation } from "@/lib/offline/sender";
+import type { MirrorMeta } from "@/lib/offline/store";
+import { createSyncClient } from "@/lib/supabase/client";
+
+type Fields = Record<string, unknown>;
+type Sent = { outcome: Outcome; ids?: Record<string, string> };
+
+const SCHEMA_FAILED = "هذه العملية غير متاحة في قاعدة البيانات. يلزم تحديث قاعدة البيانات.";
+const FAILED = "رفضت قاعدة البيانات هذه العملية.";
+
+export function isSchemaRpcError(response: { status?: number; error?: { code?: string; message?: string } | null }): boolean {
+  const code = response.error?.code ?? "";
+  const status = response.status ?? 0;
+  return code === "PGRST202" || code === "PGRST204" || code === "42883" || code === "42703" || code === "42P01" || status === 400 || status === 404;
+}
+
+export function isSchemaOutcome(outcome: Outcome): boolean {
+  if (outcome.status !== "retry" && outcome.status !== "failed") {
+    return false;
+  }
+  return /غير متاحة|يلزم تحديث|PGRST202|PGRST204|Could not find the function|schema cache/i.test(outcome.error);
+}
+
+function dedicatedCall(item: SyncItem): { name: string; args: Fields } | null {
+  const key = item.idempotency_key || item.id;
+  switch (item.kind) {
+    case "sale_complete":
+      return {
+        name: "create_sale_atomic",
+        args: { p_payload: salePayload(key, item.payload, item.actor_id) },
+      };
+    case "sale_refund":
+      return {
+        name: "create_return_atomic",
+        args: {
+          p_payload: {
+            id: item.id,
+            idempotency_key: key,
+            client_sync_id: key,
+            sale_id: item.payload.sale_id,
+            items: item.payload.items,
+            notes: item.payload.notes,
+          },
+        },
+      };
+    case "shift_open":
+      return {
+        name: "upsert_shift_sync",
+        args: {
+          p_client_sync_id: item.payload.id,
+          p_shift_id: item.payload.id,
+          p_status: "open",
+          p_opening_cash: item.payload.opening_cash,
+          p_occurred_at: item.payload.opened_at,
+        },
+      };
+    case "shift_close":
+      return {
+        name: "upsert_shift_sync",
+        args: {
+          p_client_sync_id: item.payload.client_sync_id,
+          p_shift_id: item.payload.id,
+          p_status: "closed",
+          p_opening_cash: item.payload.opening_cash,
+          p_closing_cash: item.payload.closing_cash,
+          p_notes: item.payload.notes,
+          p_occurred_at: item.payload.closed_at,
+        },
+      };
+    case "product_create":
+    case "product_update":
+      return {
+        name: "upsert_product_sync",
+        args: { p_payload: { id: item.payload.id, ...("fields" in item.payload ? item.payload.fields : {}) } },
+      };
+    default:
+      return null;
+  }
+}
+
+function confirmed(data: unknown): Outcome {
+  const rejection = rpcRejection(data, FAILED);
+  if (rejection) {
+    return { status: "failed", error: rejection };
+  }
+  if (!confirmsWrite(data) && !(typeof data === "string" && data) && data !== true) {
+    return { status: "retry", error: "لم يؤكد الخادم استلام العملية. ستتم إعادة المحاولة تلقائيًا." };
+  }
+  return { status: "synced", result: rpcBody(data) };
+}
+
+async function rpc(name: string, args: Fields): Promise<RemoteResponse> {
+  return observe((await createSyncClient().rpc(name, args).abortSignal(deadline())) as RemoteResponse);
+}
+
+function failedSchema(error: string): Outcome {
+  return { status: "failed", error };
+}
+
+async function sendDedicated(item: SyncItem): Promise<Outcome | null> {
+  const call = dedicatedCall(item);
+  if (!call) {
+    return null;
+  }
+  const response = await rpc(call.name, call.args);
+  if (!response.error) {
+    return confirmed(response.data);
+  }
+  if (isMissingFunction(response) || response.status === 404 || isSchemaRpcError(response)) {
+    return null;
+  }
+  if (isTransient(response)) {
+    return { status: "retry", error: "تعذر الوصول إلى الخادم. ستتم إعادة المحاولة تلقائيًا." };
+  }
+  return { status: "failed", error: describeRemoteError(response.error, FAILED) };
+}
+
+function batchPayload(item: SyncItem): unknown {
+  const key = item.idempotency_key || item.id;
+  if (item.kind === "sale_complete") {
+    return salePayload(key, item.payload, item.actor_id);
+  }
+  if (item.kind === "sale_refund") {
+    return {
+      id: item.id,
+      idempotency_key: key,
+      client_sync_id: key,
+      sale_id: item.payload.sale_id,
+      items: item.payload.items,
+      notes: item.payload.notes,
+    };
+  }
+  if ((item.kind === "product_create" || item.kind === "product_update") && "fields" in item.payload) {
+    return { id: item.payload.id, ...item.payload.fields };
+  }
+  return item.payload;
+}
+
+function parseBatch(data: unknown): Map<string, Outcome> | null {
+  const rows = Array.isArray(data) ? data : Array.isArray(asFields(data).results) ? (asFields(data).results as unknown[]) : null;
+  if (!rows) {
+    return null;
+  }
+  const outcomes = new Map<string, Outcome>();
+  for (const row of rows) {
+    const body = asFields(row);
+    const id = typeof body.id === "string" ? body.id : typeof body.job_id === "string" ? body.job_id : "";
+    if (!id) {
+      continue;
+    }
+    if (body.ok === true || body.status === "synced") {
+      outcomes.set(id, { status: "synced", result: rpcBody(body.result ?? body) });
+      continue;
+    }
+    if (body.ok === false || body.status === "failed") {
+      const error = typeof body.error === "string" && body.error.trim() ? body.error : FAILED;
+      outcomes.set(id, { status: "failed", error });
+    }
+  }
+  return outcomes;
+}
+
+/** Tier 1: one batch RPC. Null means the function is missing or the answer is unusable. */
+export async function flushOutboxBatch(items: SyncItem[]): Promise<Map<string, Outcome> | null> {
+  if (items.length === 0) {
+    return new Map();
+  }
+  const jobs = items.map((item) => ({ ...toOutboxRecord(item), actor_id: item.actor_id, kind: item.kind, payload: batchPayload(item) }));
+  try {
+    const response = await rpc("pos1_flush_outbox", { p_jobs: jobs });
+    if (response.error) {
+      if (isMissingFunction(response) || response.status === 404) {
+        return null;
+      }
+      if (isTransient(response)) {
+        return null;
+      }
+      return null;
+    }
+    return parseBatch(response.data);
+  } catch (error) {
+    console.warn("pos1_flush_outbox unavailable", error);
+    return null;
+  }
+}
+
+/** Tier 2 then existing sender. Schema errors become a single failed job. */
+export async function sendFlushJob(item: SyncItem, ids: MirrorMeta["ids"], full = false): Promise<Sent> {
+  try {
+    const dedicated = await sendDedicated(item);
+    if (dedicated?.status === "synced") {
+      const result = dedicated.result ?? {};
+      const remote = result.sale_id ?? result.refund_id ?? result.shift_id ?? result.id;
+      const idsMap = typeof remote === "string" && remote && remote !== item.id ? { [item.id]: remote } : undefined;
+      return { outcome: dedicated, ids: idsMap };
+    }
+    if (dedicated?.status === "failed") {
+      return { outcome: dedicated };
+    }
+    const sent = await sendOperation(item, ids, full);
+    if ((sent.outcome.status === "retry" || sent.outcome.status === "failed") && isSchemaOutcome(sent.outcome)) {
+      return { outcome: failedSchema(sent.outcome.error || SCHEMA_FAILED) };
+    }
+    return sent;
+  } catch (error) {
+    console.error("flush job failed", item.kind, error);
+    const thrown = { data: null, error: { message: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }, status: -1 };
+    if (isTransient(thrown)) {
+      return { outcome: { status: "retry", error: "تعذر الوصول إلى الخادم. ستتم إعادة المحاولة تلقائيًا." } };
+    }
+    return { outcome: failedSchema(error instanceof Error ? error.message : SCHEMA_FAILED) };
+  }
+}
+
+export function markFailed(item: SyncItem, error: string, at: string): SyncItem {
+  return { ...item, status: "failed", error, lastError: error, failedAt: at, next_retry_at: null };
+}

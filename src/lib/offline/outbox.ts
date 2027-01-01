@@ -16,6 +16,8 @@ export type OutboxRecord = {
   retry_count?: number;
   next_retry_at?: string | null;
   error: string | null;
+  lastError?: string | null;
+  failedAt?: string | null;
 };
 
 const ENTITY: Record<OperationKind, string> = {
@@ -52,6 +54,8 @@ export function toOutboxRecord(item: SyncItem): OutboxRecord {
     retry_count: item.retry_count,
     next_retry_at: item.next_retry_at,
     error: item.error,
+    lastError: item.lastError ?? item.error,
+    failedAt: item.failedAt ?? null,
   };
 }
 
@@ -62,8 +66,9 @@ function extraOutboxRecords(): OutboxRecord[] {
   const extras: OutboxRecord[] = [];
   try {
     const settingsRaw = window.localStorage.getItem(instanceScoped("manzuma.store-settings.v1"));
-    const settings = settingsRaw ? (JSON.parse(settingsRaw) as { pending_db_sync?: boolean; pending?: unknown; updated_at?: string; sync?: { idempotency_key?: string; retry_count?: number } }) : null;
+    const settings = settingsRaw ? (JSON.parse(settingsRaw) as { pending_db_sync?: boolean; pending?: unknown; updated_at?: string; db_error?: string | null; sync?: { idempotency_key?: string; retry_count?: number; status?: string; lastError?: string | null; failedAt?: string | null } }) : null;
     if (settings?.pending_db_sync) {
+      const failed = settings.sync?.status === "failed";
       extras.push({
         id: "settings-default",
         kind: "settings_update",
@@ -73,8 +78,10 @@ function extraOutboxRecords(): OutboxRecord[] {
         payload: settings.pending ?? {},
         attempts: settings.sync?.retry_count ?? 0,
         updated_at: settings.updated_at || new Date().toISOString(),
-        status: "pending",
-        error: null,
+        status: failed ? "failed" : "pending",
+        error: failed ? settings.sync?.lastError ?? settings.db_error ?? null : null,
+        lastError: failed ? settings.sync?.lastError ?? settings.db_error ?? null : null,
+        failedAt: failed ? settings.sync?.failedAt ?? null : null,
       });
     }
   } catch (error) {

@@ -171,7 +171,7 @@ export function PosWorkspace({
   // Retrying the same cart after an unclear failure reuses its key.
   const checkoutAttempt = useRef<{ cart: string; key: string } | null>(null);
   const sync = useOfflineSync();
-  const offlineCount = sync.items.filter((item) => item.kind === "sale_complete").length + sync.legacySales;
+  const offlineCount = sync.items.filter((item) => item.kind === "sale_complete").length + sync.legacySales + sync.legacyFailed;
   const offlineError = sync.items.find((item) => item.kind === "sale_complete" && item.error)?.error ?? null;
 
   const stockByProductId = useMemo(() => {

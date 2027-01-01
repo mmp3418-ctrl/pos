@@ -107,6 +107,8 @@ export function parseSyncItem(value: unknown): SyncItem | null {
     retry_count: count(value.retry_count),
     next_retry_at: isText(value.next_retry_at) ? value.next_retry_at : null,
     error: typeof value.error === "string" ? value.error.slice(0, 500) : null,
+    lastError: typeof value.lastError === "string" ? value.lastError.slice(0, 500) : typeof value.error === "string" ? value.error.slice(0, 500) : null,
+    failedAt: isText(value.failedAt) ? value.failedAt : null,
     created_at: value.created_at,
     creates: value.creates,
     refs: value.refs,
