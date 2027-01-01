@@ -31,7 +31,7 @@ function describeImport(result: ImportResult): string {
 
 export function OfflineQueuePanel() {
   const { storeSettings, profile } = useAppSync();
-  const { pending, failed, online, syncing, syncNow, retryFailed } = useOfflineSync();
+  const { pending, failed, online, syncing, syncNow, forceSync, retryFailed } = useOfflineSync();
   const input = useRef<HTMLInputElement>(null);
   const running = useRef(false);
   const [busy, setBusy] = useState<"export" | "read" | "import" | null>(null);
@@ -109,6 +109,9 @@ export function OfflineQueuePanel() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-primary" disabled={busy !== null || syncing || !online} onClick={() => void forceSync()}>
+              {syncing ? "جارٍ المزامنة..." : "مزامنة قسرية الآن"}
+            </button>
             {failed > 0 ? (
               <button type="button" className="btn-secondary" disabled={busy !== null || syncing || !online} onClick={() => void retryFailed()}>
                 إعادة محاولة الفاشل

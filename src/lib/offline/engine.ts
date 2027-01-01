@@ -1,8 +1,8 @@
 import { readPosSession } from "@/lib/auth/pos-session";
 import { instanceScoped } from "@/lib/instance";
 import { isBackingOff } from "@/lib/offline/durable/backoff";
-import { clearAuthSyncPause, isAuthSyncPaused, pauseAuthSync } from "@/lib/offline/auth-pause";
-import { isAuthErrorText, isAuthFailure } from "@/lib/offline/remote";
+import { clearAuthSyncPause } from "@/lib/offline/auth-pause";
+import { isAuthErrorText } from "@/lib/offline/remote";
 import { pendingOfflineSales, updateOfflineSale } from "@/lib/pos/offline-queue";
 import { readLocalSettings, writeLocalSettings } from "@/lib/settings/local-store";
 import { isBrowserOffline, pingSupabaseReachability } from "@/lib/offline/connectivity";
@@ -26,7 +26,6 @@ import { emitSyncEvent } from "@/lib/sync/bus";
 import { domainsForMutation } from "@/lib/sync/domains";
 
 const NO_LOCAL_COPY = "بيانات المتجر غير محفوظة على هذا الجهاز بعد. اتصل بالإنترنت مرة واحدة لتحميلها.";
-const KEEP_SYNCED = 30;
 const KEEP_IDS = 1000;
 const LOCK = instanceScoped("manzuma-sync-flush");
 
@@ -96,10 +95,6 @@ async function probeSupport(): Promise<Support | null> {
   }
   const response = observe((await createSyncClient().rpc("sync_operation", { p_key: "", p_kind: "probe", p_payload: {} }).abortSignal(deadline())) as RemoteResponse);
   if (isTransient(response)) {
-    return null;
-  }
-  if (response.error && isAuthFailure(response)) {
-    pauseAuthSync();
     return null;
   }
   const keyed = !isMissingFunction(response) && response.status !== 404;
@@ -200,32 +195,28 @@ function isAuthPausedItem(item: SyncItem): boolean {
   return item.authPaused === true || isAuthErrorText(item.error) || isAuthErrorText(item.lastError);
 }
 
-async function pauseAuthBatch(items: SyncItem[], error: string): Promise<void> {
-  pauseAuthSync();
-  const ids = new Set(items.map((item) => item.id));
-  await mutateState((state) => {
-    state.queue = state.queue.map((item) =>
-      ids.has(item.id) && isUnsynced(item) && !isFailed(item)
-        ? { ...item, status: "pending", error, lastError: error, authPaused: true, next_retry_at: null }
-        : item,
-    );
-  });
-  await persistQueueNow();
+const SALE_KINDS = new Set<SyncItem["kind"]>(["sale_complete", "sale_refund"]);
+const SHIFT_KINDS = new Set<SyncItem["kind"]>(["shift_open", "shift_close"]);
+const PRODUCT_KINDS = new Set<SyncItem["kind"]>(["product_create", "product_update", "stock_adjust", "category_create", "category_rename", "category_delete"]);
+
+function independentBatches(items: SyncItem[]): SyncItem[][] {
+  const sales = items.filter((item) => SALE_KINDS.has(item.kind));
+  const shifts = items.filter((item) => SHIFT_KINDS.has(item.kind));
+  const products = items.filter((item) => PRODUCT_KINDS.has(item.kind));
+  const rest = items.filter((item) => !SALE_KINDS.has(item.kind) && !SHIFT_KINDS.has(item.kind) && !PRODUCT_KINDS.has(item.kind));
+  return [sales, shifts, products, rest].filter((group) => group.length > 0);
 }
 
 async function flushOnce(force: boolean): Promise<{ synced: number; interrupted: boolean }> {
   const user = readPosSession()?.user;
+  clearAuthSyncPause();
   await reclaimStuckSyncing();
   let queue = await readQueue();
-  if (isAuthSyncPaused()) {
-    await persistQueueNow();
-    return { synced: 0, interrupted: true };
-  }
-  if (queue.some((item) => item.authPaused)) {
+  if (queue.some((item) => item.authPaused || isAuthPausedItem(item))) {
     await mutateState((state) => {
       state.queue = state.queue.map((item) =>
-        item.authPaused && isUnsynced(item)
-          ? { ...item, status: item.status === "syncing" ? "pending" : item.status, authPaused: false, attempts: 0, retry_count: 0, next_retry_at: null, error: null, lastError: null }
+        isUnsynced(item) && isAuthPausedItem(item)
+          ? { ...item, status: item.status === "syncing" ? "pending" : item.status, authPaused: false, next_retry_at: null, error: isAuthErrorText(item.error) ? null : item.error, lastError: isAuthErrorText(item.lastError) ? null : item.lastError }
           : item,
       );
     });
@@ -245,13 +236,17 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
   let idsLock = Promise.resolve();
   const allowed = (item: SyncItem) => readPosSession()?.user.id === user.id && (item.actor_id === user.id || user.role === "admin");
   const ready = queue.filter((item) => isUnsynced(item) && !isFailed(item) && allowed(item) && (force || !isBackingOff(item, Date.parse(now()))));
-  const batched = await flushOutboxBatch(ready);
-  if (batched.status === "auth") {
-    await pauseAuthBatch(ready, batched.error);
-    return { synced: 0, interrupted: true };
+  const batched = await Promise.all(independentBatches(ready).map((group) => flushOutboxBatch(group)));
+  const outcomes = new Map<string, Outcome>();
+  for (const result of batched) {
+    if (result.status === "ok") {
+      for (const [id, outcome] of result.outcomes) {
+        outcomes.set(id, outcome);
+      }
+    }
   }
-  if (batched.status === "ok" && batched.outcomes.size > 0) {
-    await applyBatchOutcomes(batched.outcomes, done);
+  if (outcomes.size > 0) {
+    await applyBatchOutcomes(outcomes, done);
     queue = await readQueue();
   }
 
@@ -259,8 +254,6 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
     wait,
     now,
     offline: isBrowserOffline,
-    authPaused: isAuthSyncPaused,
-    onAuthPause: pauseAuthSync,
     respectBackoff: !force,
     jitter: Math.random,
     repeatable: (item) => repeatable(item, support),
@@ -300,12 +293,11 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
     const tables = touchedTables(done);
     invalidateMirror(tables);
     await refreshMirror(tables);
-    await mutateState((state) => {
-      const old = new Set(state.queue.filter((i) => !isUnsynced(i)).slice(0, -KEEP_SYNCED).map((i) => i.id));
-      state.queue = state.queue.filter((i) => !old.has(i.id));
-    });
     announce(done);
   }
+  await mutateState((state) => {
+    state.queue = state.queue.filter((item) => isUnsynced(item));
+  });
   await reclaimStuckSyncing();
   await persistQueueNow();
   if (result.interrupted) {
@@ -340,7 +332,7 @@ async function exclusive(run: () => Promise<void>): Promise<void> {
 
 /** Sends queued operations in order. Only one tab sends at a time. `force` skips the backoff. */
 export function flushQueue(options?: { force?: boolean }): Promise<void> {
-  if (!localStoreAvailable() || isBrowserOffline() || isAuthSyncPaused()) {
+  if (!localStoreAvailable() || isBrowserOffline()) {
     return Promise.resolve();
   }
   forced ||= options?.force === true;
@@ -553,9 +545,6 @@ export async function retryOperation(id: string): Promise<void> {
     );
   });
   await persistQueueNow();
-  if (isAuthSyncPaused()) {
-    return;
-  }
   if (isBrowserOffline()) {
     await pingSupabaseReachability();
   }
@@ -585,6 +574,42 @@ export async function resumeAuthPausedOutbox(): Promise<void> {
     if (isAuthErrorText(sale.error)) {
       updateOfflineSale(sale.id, { status: "pending", error: null, next_retry_at: null, retry_count: 0 });
     }
+  }
+  if (isBrowserOffline()) {
+    await pingSupabaseReachability();
+  }
+  await flushQueue({ force: true });
+}
+
+/** Resets attempts and retry times on every pending or failed item, then flushes immediately. */
+export async function forceSyncNow(): Promise<void> {
+  clearAuthSyncPause();
+  await mutateState((state) => {
+    state.queue = state.queue.map((item) =>
+      isUnsynced(item) && isLocallySaved(item) && item.status !== "syncing"
+        ? { ...item, status: "pending", error: null, lastError: null, failedAt: null, authPaused: false, uncertain: false, attempts: 0, retry_count: 0, next_retry_at: null }
+        : item,
+    );
+  });
+  await persistQueueNow();
+  const settings = readLocalSettings();
+  if (settings?.pending_db_sync) {
+    await writeLocalSettings({
+      ...settings,
+      db_error: null,
+      sync: {
+        idempotency_key: settings.sync?.idempotency_key || "settings-default",
+        client_sync_id: settings.sync?.client_sync_id || settings.sync?.idempotency_key || "settings-default",
+        status: "pending",
+        retry_count: 0,
+        next_retry_at: null,
+        lastError: null,
+        failedAt: null,
+      },
+    });
+  }
+  for (const sale of pendingOfflineSales()) {
+    updateOfflineSale(sale.id, { status: "pending", error: null, next_retry_at: null, retry_count: 0 });
   }
   if (isBrowserOffline()) {
     await pingSupabaseReachability();

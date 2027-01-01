@@ -1,8 +1,8 @@
 import type { SyncItem } from "@/lib/offline/operations";
 import { toOutboxRecord } from "@/lib/offline/outbox";
 import type { Outcome } from "@/lib/offline/queue";
-import { asFields, confirmsWrite, rpcBody, rpcRejection, salePayload } from "@/lib/offline/rpc-contracts";
-import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, observe, SESSION_EXPIRED, type RemoteResponse } from "@/lib/offline/remote";
+import { asFields, confirmsWrite, isAcceptedSyncAnswer, rpcBody, rpcRejection, salePayload } from "@/lib/offline/rpc-contracts";
+import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, observe, type RemoteResponse } from "@/lib/offline/remote";
 import { sendOperation } from "@/lib/offline/sender";
 import type { MirrorMeta } from "@/lib/offline/store";
 import { createSyncClient } from "@/lib/supabase/client";
@@ -84,6 +84,9 @@ function dedicatedCall(item: SyncItem): { name: string; args: Fields } | null {
 }
 
 function confirmed(data: unknown): Outcome {
+  if (isAcceptedSyncAnswer(data)) {
+    return { status: "synced", result: rpcBody(data) };
+  }
   const rejection = rpcRejection(data, FAILED);
   if (rejection) {
     return { status: "failed", error: rejection };
@@ -112,7 +115,7 @@ async function sendDedicated(item: SyncItem): Promise<Outcome | null> {
     return confirmed(response.data);
   }
   if (isAuthFailure(response)) {
-    return { status: "retry", error: SESSION_EXPIRED, final: true, auth: true };
+    return { status: "retry", error: "تعذر إكمال المزامنة مع الخادم. ستتم إعادة المحاولة تلقائيًا." };
   }
   if (isMissingFunction(response) || response.status === 404 || isSchemaRpcError(response)) {
     return null;
@@ -144,7 +147,7 @@ function batchPayload(item: SyncItem): unknown {
   return item.payload;
 }
 
-function parseBatch(data: unknown): Map<string, Outcome> | null {
+export function parseBatchOutcomes(data: unknown): Map<string, Outcome> | null {
   const rows = Array.isArray(data) ? data : Array.isArray(asFields(data).results) ? (asFields(data).results as unknown[]) : null;
   if (!rows) {
     return null;
@@ -156,22 +159,19 @@ function parseBatch(data: unknown): Map<string, Outcome> | null {
     if (!id) {
       continue;
     }
-    if (body.ok === true || body.status === "synced") {
-      outcomes.set(id, { status: "synced", result: rpcBody(body.result ?? body) });
-      continue;
-    }
     if (body.ok === false || body.status === "failed") {
       const error = typeof body.error === "string" && body.error.trim() ? body.error : FAILED;
       outcomes.set(id, { status: "failed", error });
+      continue;
+    }
+    if (isAcceptedSyncAnswer(body) || isAcceptedSyncAnswer(body.result) || body.ok === true || body.status === "synced") {
+      outcomes.set(id, { status: "synced", result: rpcBody(body.result ?? body) });
     }
   }
   return outcomes;
 }
 
-export type BatchFlushResult =
-  | { status: "ok"; outcomes: Map<string, Outcome> }
-  | { status: "skip" }
-  | { status: "auth"; error: string };
+export type BatchFlushResult = { status: "ok"; outcomes: Map<string, Outcome> } | { status: "skip" };
 
 /** Tier 1: one batch RPC. `skip` means the function is missing or the answer is unusable. */
 export async function flushOutboxBatch(items: SyncItem[]): Promise<BatchFlushResult> {
@@ -182,12 +182,13 @@ export async function flushOutboxBatch(items: SyncItem[]): Promise<BatchFlushRes
   try {
     const response = await rpc("pos1_flush_outbox", { p_jobs: jobs });
     if (response.error) {
-      if (isAuthFailure(response)) {
-        return { status: "auth", error: SESSION_EXPIRED };
-      }
       return { status: "skip" };
     }
-    const outcomes = parseBatch(response.data);
+    if (isAcceptedSyncAnswer(response.data) && !Array.isArray(response.data) && !Array.isArray(asFields(response.data).results)) {
+      const outcomes = new Map(items.map((item) => [item.id, { status: "synced" as const, result: rpcBody(response.data) }]));
+      return { status: "ok", outcomes };
+    }
+    const outcomes = parseBatchOutcomes(response.data);
     return outcomes ? { status: "ok", outcomes } : { status: "skip" };
   } catch (error) {
     console.warn("pos1_flush_outbox unavailable", error);
@@ -205,13 +206,10 @@ export async function sendFlushJob(item: SyncItem, ids: MirrorMeta["ids"], full 
       const idsMap = typeof remote === "string" && remote && remote !== item.id ? { [item.id]: remote } : undefined;
       return { outcome: dedicated, ids: idsMap };
     }
-    if (dedicated?.status === "failed" || (dedicated?.status === "retry" && dedicated.auth)) {
+    if (dedicated?.status === "failed") {
       return { outcome: dedicated };
     }
     const sent = await sendOperation(item, ids, full);
-    if (sent.outcome.status === "retry" && sent.outcome.auth) {
-      return sent;
-    }
     if ((sent.outcome.status === "retry" || sent.outcome.status === "failed") && isSchemaOutcome(sent.outcome)) {
       return { outcome: failedSchema(sent.outcome.error || SCHEMA_FAILED) };
     }

@@ -18,7 +18,7 @@ import {
   reportConnectivity,
 } from "@/lib/offline/connectivity";
 import { onBackgroundSync, scheduleBackgroundSync, schedulePeriodicSync } from "@/lib/offline/durable/background-sync";
-import { discardOperation, retryFailedOperations, retryOperation } from "@/lib/offline/engine";
+import { discardOperation, forceSyncNow, retryFailedOperations, retryOperation } from "@/lib/offline/engine";
 import { ensureMirror } from "@/lib/offline/mirror";
 import type { SyncItem } from "@/lib/offline/operations";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
@@ -51,6 +51,7 @@ type OfflineSyncContextValue = {
   syncing: boolean;
   message: string | null;
   syncNow: () => Promise<void>;
+  forceSync: () => Promise<void>;
   retry: (id: string) => Promise<void>;
   retryFailed: () => Promise<void>;
   discard: (id: string) => Promise<void>;
@@ -98,6 +99,12 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       await runReconnectSync({ userId: profile.id, role: profile.role });
     }
   }, [profile.id, profile.role]);
+
+  const forceSync = useCallback(async () => {
+    await forceSyncNow();
+    await flushEverything({ force: true });
+    refreshLocalState();
+  }, [refreshLocalState]);
 
   useEffect(() => {
     if (!profile.id) {
@@ -245,6 +252,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       syncing: syncing || items.some((item) => item.status === "syncing"),
       message,
       syncNow,
+      forceSync,
       retry: retryOperation,
       retryFailed: async () => {
         await retryFailedOperations();
@@ -252,7 +260,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       },
       discard: discardOperation,
     };
-  }, [items, legacyFailed, legacySales, message, online, settingsFailed, settingsPending, syncNow, syncing]);
+  }, [forceSync, items, legacyFailed, legacySales, message, online, settingsFailed, settingsPending, syncNow, syncing]);
 
   return (
     <OfflineSyncContext.Provider value={value}>{children}</OfflineSyncContext.Provider>

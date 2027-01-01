@@ -20,10 +20,36 @@ const KNOWN_ERRORS: Array<[RegExp, string]> = [
   [/duplicate|exists|conflict/i, "السجل موجود مسبقًا في قاعدة البيانات."],
 ];
 
+function flagTrue(value: unknown): boolean {
+  return value === true || value === "true";
+}
+
+/** Whether a sync answer confirms the write, including archived or replayed jobs. */
+export function isAcceptedSyncAnswer(data: unknown): boolean {
+  if (data === true) {
+    return true;
+  }
+  const body = rpcBody(data);
+  if (body.ok === false || body.success === false) {
+    return false;
+  }
+  return (
+    flagTrue(body.ok) ||
+    flagTrue(body.success) ||
+    flagTrue(body.archived) ||
+    flagTrue(body.replay) ||
+    body.status === "synced" ||
+    isDuplicateAnswer(data)
+  );
+}
+
 /** The message of a function that reported failure in its answer, or null when it succeeded. */
 export function rpcRejection(data: unknown, fallback: string): string | null {
   if (data === false) {
     return fallback;
+  }
+  if (isAcceptedSyncAnswer(data)) {
+    return null;
   }
   const body = rpcBody(data);
   const flag = body.ok ?? body.success;

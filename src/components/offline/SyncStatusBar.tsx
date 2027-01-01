@@ -59,7 +59,6 @@ function QueueRow({ item, dependents }: { item: SyncItem; dependents: number }) 
         {formatDateTime(item.created_at, { locale: storeSettings.locale, timeZone: storeSettings.timezone })}
         {item.attempts > 0 ? ` · المحاولات: ${item.attempts}` : ""}
       </p>
-      {item.authPaused ? <p className="text-sm text-zinc-900">المزامنة متوقفة حتى تسجيل الدخول مجددًا.</p> : null}
       {item.status === "pending" && item.retry_count && item.next_retry_at ? (
         <p className="text-sm tabular-nums text-zinc-600">
           إعادة المحاولة رقم {item.retry_count} بعد {formatDateTime(item.next_retry_at, { locale: storeSettings.locale, timeZone: storeSettings.timezone })}
@@ -103,7 +102,7 @@ function QueueRow({ item, dependents }: { item: SyncItem; dependents: number }) 
 }
 
 export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
-  const { online, pending, failed, items, legacySales, legacyFailed, settingsPending, settingsFailed, syncing, message, syncNow, retryFailed } = useOfflineSync();
+  const { online, pending, failed, items, legacySales, legacyFailed, settingsPending, settingsFailed, syncing, message, syncNow, forceSync, retryFailed } = useOfflineSync();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
 
@@ -134,10 +133,15 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
         {compact && total > 0 ? <span aria-hidden="true" className="md:hidden">{total}</span> : null}
       </button>
       {compact ? null : (
-        <button type="button" disabled={syncing} onClick={() => void syncNow()} className="btn-ghost">
-          <Icon icon={RefreshCw} className={syncing ? "animate-spin motion-reduce:animate-none" : undefined} />
-          مزامنة الآن
-        </button>
+        <>
+          <button type="button" disabled={syncing} onClick={() => void syncNow()} className="btn-ghost">
+            <Icon icon={RefreshCw} className={syncing ? "animate-spin motion-reduce:animate-none" : undefined} />
+            مزامنة الآن
+          </button>
+          <button type="button" disabled={syncing || !online} onClick={() => void forceSync()} className="btn-ghost">
+            مزامنة قسرية الآن
+          </button>
+        </>
       )}
 
       {/* The header's backdrop filter would otherwise clip a fixed dialog. */}
@@ -153,6 +157,9 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
                     <button type="button" className="btn-primary" disabled={syncing} onClick={() => void syncNow()}>
                       <Icon icon={RefreshCw} className={syncing ? "animate-spin motion-reduce:animate-none" : undefined} />
                       {syncing ? "جارٍ المزامنة..." : "مزامنة الآن"}
+                    </button>
+                    <button type="button" className="btn-secondary" disabled={syncing || !online} onClick={() => void forceSync()}>
+                      {syncing ? "جارٍ المزامنة..." : "مزامنة قسرية الآن"}
                     </button>
                     {failed > 0 ? (
                       <button type="button" className="btn-secondary" disabled={syncing || !online} onClick={() => void retryFailed()}>

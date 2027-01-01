@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isSchemaOutcome, isSchemaRpcError, markFailed } from "./flush-executor";
+import { isSchemaOutcome, isSchemaRpcError, markFailed, parseBatchOutcomes } from "./flush-executor";
 import type { SyncItem } from "./operations";
 
 test("schema and RPC errors are treated as a single-job failure", () => {
@@ -13,6 +13,19 @@ test("schema and RPC errors are treated as a single-job failure", () => {
   assert.equal(isSchemaOutcome({ status: "retry", error: "تعذر الوصول إلى الخادم. ستتم إعادة المحاولة تلقائيًا." }), false);
   assert.equal(isSchemaOutcome({ status: "failed", error: "PGRST204 column missing" }), true);
   assert.equal(isSchemaRpcError({ status: 400, error: { message: "Bad Request" } }), true);
+});
+
+test("batch answers with ok archived or replay are synced", () => {
+  const outcomes = parseBatchOutcomes([
+    { id: "sale-1", ok: true, archived: true, result: { sale_id: "sale-1" } },
+    { id: "sale-2", ok: true, replay: true },
+    { id: "prod-1", archived: true },
+    { id: "sale-3", ok: false, error: "رفض" },
+  ]);
+  assert.equal(outcomes?.get("sale-1")?.status, "synced");
+  assert.equal(outcomes?.get("sale-2")?.status, "synced");
+  assert.equal(outcomes?.get("prod-1")?.status, "synced");
+  assert.equal(outcomes?.get("sale-3")?.status, "failed");
 });
 
 test("a failed job keeps lastError and failedAt", () => {

@@ -60,10 +60,20 @@ export type DrainHandlers = {
   /** Stop at an operation whose backoff has not passed. */
   respectBackoff?: boolean;
   jitter?: () => number;
-  /** True after a 401/403 so the rest of this drain does not keep sending. */
+  /** Unused: outbox flush continues through session errors when anon RPCs are enabled. */
   authPaused?: () => boolean;
   onAuthPause?: () => void;
 };
+
+const PRODUCT_KINDS = new Set<SyncItem["kind"]>([
+  "product_create",
+  "product_update",
+  "stock_adjust",
+  "category_create",
+  "category_rename",
+  "category_delete",
+]);
+const INDEPENDENT_OF_PRODUCT = new Set<SyncItem["kind"]>(["sale_complete", "sale_refund", "shift_open", "shift_close"]);
 
 const MAX_ATTEMPTS = 3;
 export const DRAIN_CONCURRENCY = 5;
@@ -74,9 +84,19 @@ export const DRAIN_CONCURRENCY = 5;
  */
 export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Promise<{ synced: number; interrupted: boolean }> {
   const held = new Set<string>();
+  const heldByProduct = new Set<string>();
   const inflight = new Set<string>();
-  const hold = (item: SyncItem) => guarded(item).forEach((id) => held.add(id));
-  const blocked = (item: SyncItem) => needs(item).some((id) => held.has(id) || inflight.has(id));
+  const hold = (item: SyncItem) => {
+    const keys = guarded(item);
+    if (PRODUCT_KINDS.has(item.kind)) {
+      keys.forEach((id) => heldByProduct.add(id));
+      return;
+    }
+    keys.forEach((id) => held.add(id));
+  };
+  const heldBlocked = (item: SyncItem) =>
+    needs(item).some((id) => held.has(id) || (heldByProduct.has(id) && !INDEPENDENT_OF_PRODUCT.has(item.kind)));
+  const blocked = (item: SyncItem) => heldBlocked(item) || needs(item).some((id) => inflight.has(id));
   let synced = 0;
   let interrupted = false;
   let saveChain = Promise.resolve();
@@ -112,7 +132,10 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
           const safe = handlers.repeatable?.(item) ?? false;
           outcome = { status: "retry", error: "تعذر إكمال الإرسال. ستتم إعادة المحاولة تلقائيًا.", uncertain: !safe };
         }
-        if (outcome.status !== "retry" || outcome.uncertain || outcome.final || outcome.auth) {
+        if (outcome.status !== "retry" || outcome.uncertain || (outcome.final && !outcome.auth)) {
+          break;
+        }
+        if (outcome.auth) {
           break;
         }
       }
@@ -120,18 +143,6 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
       if (outcome.status === "synced") {
         synced += 1;
         await save({ ...item, status: "synced", error: null, lastError: null, failedAt: null, authPaused: false, uncertain: false, next_retry_at: null, synced_at: handlers.now(), result: outcome.result ?? null });
-      } else if (outcome.status === "retry" && outcome.auth) {
-        await save({
-          ...original,
-          status: "pending",
-          error: outcome.error,
-          lastError: outcome.error,
-          authPaused: true,
-          next_retry_at: null,
-        });
-        interrupted = true;
-        hold(original);
-        handlers.onAuthPause?.();
       } else if (outcome.status === "retry") {
         await save({
           ...item,
@@ -161,16 +172,20 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
 
   const remaining = inOrder(items).filter(isUnsynced);
   while (remaining.length > 0) {
-    if (handlers.offline?.() || handlers.authPaused?.()) {
+    if (handlers.offline?.()) {
       return { synced, interrupted: true };
     }
 
     const batch: SyncItem[] = [];
     for (let index = 0; index < remaining.length && batch.length < DRAIN_CONCURRENCY; ) {
       const original = remaining[index];
-      if (isFailed(original) || original.authPaused || !handlers.allowed(original) || blocked(original)) {
+      if (isFailed(original) || !handlers.allowed(original) || heldBlocked(original)) {
         hold(original);
         remaining.splice(index, 1);
+        continue;
+      }
+      if (blocked(original)) {
+        index += 1;
         continue;
       }
       if (handlers.respectBackoff && isBackingOff(original, Date.parse(handlers.now()))) {

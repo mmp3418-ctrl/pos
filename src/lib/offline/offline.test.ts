@@ -157,24 +157,38 @@ test("network failures retry three times, then leave unrelated work running", as
   assert.equal(u.store.get("a")?.status, "conflict");
 });
 
-test("an auth failure pauses the item without raising attempts", async () => {
+test("an auth failure keeps the item pending and does not block unrelated work", async () => {
   const tables = seed();
   const a = { ...run(tables, sale("a", 1, "10"), admin, "a"), attempts: 4 };
   const b = run(tables, { kind: "expense_create", payload: { id: "e1", shift_id: null, category: "نقل", amount: "5", notes: null, created_at: NOW } }, admin, "b");
-  let paused = false;
-  const h = harness([a, b], { a: { status: "retry", error: "انتهت الجلسة. سجّل الدخول مجددًا لإكمال المزامنة.", final: true, auth: true } });
-  const result = await drainQueue([a, b], {
-    ...h.handlers,
-    authPaused: () => paused,
-    onAuthPause: () => {
-      paused = true;
-    },
-  });
+  const h = harness([a, b], { a: { status: "retry", error: "تعذر إكمال المزامنة مع الخادم. ستتم إعادة المحاولة تلقائيًا.", auth: true } });
+  const result = await drainQueue([a, b], h.handlers);
   assert.equal(result.interrupted, true);
   assert.equal(h.sent.filter((id) => id === "a").length, 1);
+  assert.ok(h.sent.includes("b"));
   assert.equal(h.store.get("a")?.status, "pending");
-  assert.equal(h.store.get("a")?.attempts, 4);
-  assert.equal(h.store.get("a")?.authPaused, true);
+  assert.equal(h.store.get("a")?.authPaused, undefined);
+  assert.equal(h.store.get("b")?.status, "synced");
+});
+
+test("later sales of the same product still send after the first sale finishes", async () => {
+  const tables = seed();
+  const a = run(tables, sale("a", 1, "10"), admin, "a");
+  const b = run(tables, sale("b", 1, "10"), admin, "b");
+  const h = harness([a, b], {});
+  assert.equal((await drainQueue([a, b], h.handlers)).synced, 2);
+  assert.deepEqual([...h.sent].sort(), ["a", "b"]);
+});
+
+test("a failed product does not block a later sale", async () => {
+  const tables = seed();
+  const product = run(tables, { kind: "product_create", payload: { id: "p2", fields: { name: "قهوة", barcode: "222", sale_price: "5" }, opening_stock: "3" } }, admin, "p2");
+  const invoice = run(tables, sale("c", 1, "5", { items: [{ product_id: "p2", qty: 1, unit_price: "5" }] }), admin, "c");
+  const h = harness([product, invoice], { p2: { status: "failed", error: "x" } });
+  assert.equal((await drainQueue([product, invoice], h.handlers)).synced, 1);
+  assert.deepEqual([...h.sent].sort(), ["c", "p2"]);
+  assert.equal(h.store.get("p2")?.status, "failed");
+  assert.equal(h.store.get("c")?.status, "synced");
 });
 
 test("independent operations flush together without waiting on a slow item", async () => {

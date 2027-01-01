@@ -10,7 +10,7 @@ import { normalizeRow } from "@/lib/offline/normalize";
 import { normalizeProductFields, planOperation, type Operation, type OperationPayloads, type SyncItem } from "@/lib/offline/operations";
 import { drainQueue, rebase, recordedRoot, type Outcome } from "@/lib/offline/queue";
 import { isTransient } from "@/lib/offline/remote";
-import { compactShiftArgs, isBrokenFunction, rpcRejection, saleAnswer, salePayload, saleStatus, saleTotals, shiftAnswer } from "@/lib/offline/rpc-contracts";
+import { compactShiftArgs, isAcceptedSyncAnswer, isBrokenFunction, rpcRejection, saleAnswer, salePayload, saleStatus, saleTotals, shiftAnswer } from "@/lib/offline/rpc-contracts";
 import { hasAtomicSale, sendOperation } from "@/lib/offline/sender";
 import { emptyTables, type Tables } from "@/lib/offline/tables";
 import { createClient } from "@/lib/supabase/client";
@@ -151,6 +151,12 @@ test("users are created, signed in and listed with their permissions", async () 
 
 test("failures reported inside an answer are recognized", () => {
   assert.equal(rpcRejection({ ok: true, error: "ignored" }, "x"), null);
+  assert.equal(rpcRejection({ ok: true, archived: true }, "x"), null);
+  assert.equal(rpcRejection({ ok: true, replay: true, error: "ignored" }, "x"), null);
+  assert.equal(isAcceptedSyncAnswer({ ok: true, archived: true }), true);
+  assert.equal(isAcceptedSyncAnswer({ replay: true }), true);
+  assert.equal(isAcceptedSyncAnswer({ archived: true }), true);
+  assert.equal(isAcceptedSyncAnswer({ ok: false, archived: true }), false);
   assert.equal(rpcRejection({ sale_id: "1", status: "paid" }, "x"), null);
   assert.equal(rpcRejection(null, "x"), null);
   assert.equal(rpcRejection(false, "x"), "x");
@@ -235,7 +241,7 @@ test("checkout retries after a lost connection and falls back from a broken func
   assert.equal(lost.status, "retry");
   assert.ok(!("uncertain" in lost && lost.uncertain));
   functions.create_sale_atomic.run = () => fail("28000", "expired");
-  assert.equal(((await send(saleItem("key-1"))) as { final?: boolean }).final, true);
+  assert.equal((await send(saleItem("key-1"))).status, "retry");
 
   functions.create_sale_atomic.run = () => fail("42703", 'column "client_sync_id" does not exist');
   assert.equal(await hasAtomicSale(), false);

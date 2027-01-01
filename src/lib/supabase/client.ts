@@ -10,14 +10,25 @@ import type { Database } from "@/types/database";
 let client: SupabaseClient<Database> | null = null;
 let syncClient: SupabaseClient | null = null;
 
+function withHeaders(init: RequestInit | undefined, mutate: (headers: Headers) => void): RequestInit {
+  const headers = new Headers(init?.headers);
+  mutate(headers);
+  return { ...init, headers };
+}
+
 function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const token = readPosSession()?.token;
-  if (!token || !requestUrl(input).includes("/rest/v1/")) {
+  const url = requestUrl(input);
+  if (!token || !url.includes("/rest/v1/")) {
     return fetch(input, init);
   }
-  const headers = new Headers(init?.headers);
-  headers.set(POS_SESSION_HEADER, token);
-  return fetch(input, { ...init, headers });
+  return fetch(input, withHeaders(init, (headers) => headers.set(POS_SESSION_HEADER, token))).then((response) => {
+    // Stale session headers can 401 before SECURITY DEFINER RPCs granted to anon run.
+    if ((response.status === 401 || response.status === 403) && url.includes("/rpc/")) {
+      return fetch(input, withHeaders(init, (headers) => headers.delete(POS_SESSION_HEADER)));
+    }
+    return response;
+  });
 }
 
 /** Untyped client for sync work, which handles its own retries and both schema layouts. */

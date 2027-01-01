@@ -3,8 +3,8 @@ import { adaptColumns } from "@/lib/offline/columns";
 import { remapItem } from "@/lib/offline/ids";
 import type { OperationPayloads, SyncItem } from "@/lib/offline/operations";
 import type { Outcome } from "@/lib/offline/queue";
-import { asFields, compactShiftArgs, confirmsWrite, isBrokenFunction, isDuplicateAnswer, rpcBody, rpcRejection, saleAnswer, salePayload, saleStatus, shiftAnswer } from "@/lib/offline/rpc-contracts";
-import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, mayHaveApplied, observe, SESSION_EXPIRED, type RemoteResponse } from "@/lib/offline/remote";
+import { asFields, compactShiftArgs, confirmsWrite, isAcceptedSyncAnswer, isBrokenFunction, isDuplicateAnswer, rpcBody, rpcRejection, saleAnswer, salePayload, saleStatus, shiftAnswer } from "@/lib/offline/rpc-contracts";
+import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, mayHaveApplied, observe, type RemoteResponse } from "@/lib/offline/remote";
 import type { MirrorMeta } from "@/lib/offline/store";
 import type { MirroredTable } from "@/lib/offline/tables";
 import { createSyncClient } from "@/lib/supabase/client";
@@ -36,7 +36,7 @@ function failure(response: RemoteResponse, keyed = true): Stop {
   }
   const code = response.error?.code ?? "";
   if (isAuthFailure(response)) {
-    return new Stop({ status: "retry", error: SESSION_EXPIRED, final: true, auth: true });
+    return new Stop({ status: "retry", error: "تعذر إكمال المزامنة مع الخادم. ستتم إعادة المحاولة تلقائيًا." });
   }
   console.warn("sync rejected", code, response.error?.message);
   return new Stop({ status: code === "23505" ? "conflict" : "failed", error: describeRemoteError(response.error, FAILED) });
@@ -59,7 +59,7 @@ const rpc = (name: string, args: Fields) => send(db().rpc(name, args).abortSigna
 
 /** Some functions report failure inside a successful response. */
 function accepted(data: unknown): unknown {
-  if (isDuplicateAnswer(data)) {
+  if (isDuplicateAnswer(data) || isAcceptedSyncAnswer(data)) {
     return data;
   }
   const rejection = rpcRejection(data, FAILED);
@@ -72,7 +72,10 @@ function accepted(data: unknown): unknown {
 /** For functions that always answer with an object. An empty answer confirms nothing. */
 function confirmed(data: unknown): unknown {
   accepted(data);
-  if (!confirmsWrite(data) && !(typeof data === "string" && data)) {
+  if (isAcceptedSyncAnswer(data) || (typeof data === "string" && data) || data === true) {
+    return data;
+  }
+  if (!confirmsWrite(data)) {
     throw new Stop({ status: "retry", error: UNCONFIRMED });
   }
   return data;
