@@ -115,6 +115,8 @@ export function DashboardShell({
 
     // Only device storage is read here; AppSyncProvider refreshes from the database.
     async function hydrate() {
+      const { hydrateComputerStore } = await import("@/lib/offline/durable/computer-hydrate");
+      const snapshot = await hydrateComputerStore().catch(() => null);
       let stored;
       try {
         stored = await restoreStoredSession();
@@ -138,7 +140,16 @@ export function DashboardShell({
         withinTime(loadSavedSettings(), 4000, null),
       ]);
       const cachedSettings = cachedShell?.storeSettings;
-      const storeSettings = saved ?? (cachedSettings?.store_name ? cachedSettings : FALLBACK_SHELL.storeSettings);
+      const localSettings =
+        saved ??
+        (cachedSettings?.store_name ? cachedSettings : null);
+      const storeSettings = localSettings
+        ? snapshot?.storeName && (!localSettings.store_name || localSettings.uninitialized)
+          ? { ...localSettings, store_name: snapshot.storeName, uninitialized: false }
+          : localSettings
+        : snapshot?.storeName
+          ? { ...FALLBACK_SHELL.storeSettings, store_name: snapshot.storeName }
+          : FALLBACK_SHELL.storeSettings;
       const known = cachedShell?.profile.id === stored.user.id ? (cachedShell.activeShift ?? null) : null;
       const shift = await withinTime(
         readLiveShift(createClient(), stored.user.id, storeSettings.currency_code, storeSettings.locale, { localOnly: true }),

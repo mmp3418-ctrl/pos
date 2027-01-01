@@ -95,6 +95,9 @@ function persist(state: PinnedState): boolean {
   }
   void idbSet(IDB_KEY, next);
   void navigator.storage?.persist?.();
+  void import("@/lib/offline/durable/computer-store").then(({ scheduleComputerSnapshot }) => {
+    scheduleComputerSnapshot({ pinnedProductIds: next.items.map((item) => item.product_id) });
+  });
   window.dispatchEvent(new Event(PINNED_EVENT));
   return true;
 }
@@ -122,7 +125,12 @@ export async function hydratePinnedState(): Promise<PinnedState> {
 }
 
 function stamp(items: PinnedRef[]): PinnedState {
-  return { items: normalizePinnedItems(items), updated_at: new Date().toISOString(), pending: true };
+  // Reindex in the current order so a move is not undone by the old sort_order.
+  return {
+    items: normalizePinnedItems(items.map((item, sort_order) => ({ product_id: item.product_id, sort_order }))),
+    updated_at: new Date().toISOString(),
+    pending: true,
+  };
 }
 
 export function pinProduct(state: PinnedState, productId: string): { state: PinnedState; notice: string | null } {

@@ -35,15 +35,15 @@ export function PinnedRail({
     .filter((row): row is { item: PinnedRef; product: PosProduct } => Boolean(row.product));
 
   return (
-    <aside
-      aria-label="الأصناف المثبتة"
-      className="flex min-w-0 shrink-0 flex-col gap-2 lg:w-[8.5rem]"
-    >
+    <aside aria-label="الأصناف المثبتة" className="flex min-w-0 shrink-0 flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-1.5 text-sm font-medium text-zinc-900">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-900">
           <Icon icon={Pin} size="sm" />
-          مثبتة
-        </p>
+          الأصناف المثبتة
+          <span className="tabular-nums font-medium text-zinc-600">
+            {items.length}/{PINNED_LIMIT}
+          </span>
+        </h2>
         <button type="button" onClick={onEdit} className="btn-ghost min-h-10 px-2 text-sm">
           <Icon icon={Settings2} size="sm" />
           تعديل المثبتات
@@ -51,23 +51,21 @@ export function PinnedRail({
       </div>
 
       {rows.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-zinc-300 px-3 py-4 text-sm text-zinc-600">
-          ثبّت حتى {PINNED_LIMIT} أصناف للوصول السريع.
+        <p className="rounded-2xl border border-dashed border-zinc-300 px-3 py-3 text-sm text-zinc-600">
+          ثبّت حتى {PINNED_LIMIT} أصناف لإضافتها بنقرة واحدة.
         </p>
       ) : (
-        <ul className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden">
+        <ul className="flex gap-2 overflow-x-auto pb-1">
           {rows.map(({ product }) => {
             const outOfStock = product.stock_qty <= 0;
             const lowStock = !outOfStock && product.stock_qty <= lowStockThreshold;
             return (
-              <li key={product.id} className="w-[8.5rem] shrink-0 lg:w-full">
+              <li key={product.id} className="w-36 shrink-0">
                 <button
                   type="button"
                   disabled={disabled || outOfStock}
                   onClick={() => onAdd(product)}
-                  className={cn(
-                    "flex min-h-20 w-full flex-col justify-between gap-2 rounded-2xl border border-zinc-200/80 bg-white p-2.5 text-start shadow-xs transition-[border-color] duration-150 hover:border-zinc-400 focus-visible:ring-2 focus-visible:ring-zinc-900/15 disabled:cursor-not-allowed disabled:opacity-50",
-                  )}
+                  className="flex min-h-20 w-full flex-col justify-between gap-2 rounded-2xl border border-zinc-200/80 bg-white p-2.5 text-start shadow-xs transition-[border-color] duration-150 hover:border-zinc-400 focus-visible:ring-2 focus-visible:ring-zinc-900/15 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="line-clamp-2 text-sm font-medium text-zinc-900">{product.name}</span>
                   <span className="flex w-full items-end justify-between gap-1">

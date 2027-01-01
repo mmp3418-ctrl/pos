@@ -65,13 +65,14 @@ export type DrainHandlers = {
 const MAX_ATTEMPTS = 3;
 
 /**
- * Sends operations oldest first. A rejected operation holds back later ones
- * that touch the same records; a network failure stops the whole run.
+ * Sends operations oldest first. A rejected or delayed operation holds back
+ * later ones that touch the same records. Unrelated operations keep going.
  */
 export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Promise<{ synced: number; interrupted: boolean }> {
   const held = new Set<string>();
   const hold = (item: SyncItem) => guarded(item).forEach((id) => held.add(id));
   let synced = 0;
+  let interrupted = false;
 
   for (const original of inOrder(items)) {
     if (!isUnsynced(original)) {
@@ -82,8 +83,13 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
       continue;
     }
 
-    if (handlers.offline?.() || (handlers.respectBackoff && isBackingOff(original, Date.parse(handlers.now())))) {
+    if (handlers.offline?.()) {
       return { synced, interrupted: true };
+    }
+    if (handlers.respectBackoff && isBackingOff(original, Date.parse(handlers.now()))) {
+      interrupted = true;
+      hold(original);
+      continue;
     }
 
     // Left mid-send by a closed tab.
@@ -127,13 +133,14 @@ export async function drainQueue(items: SyncItem[], handlers: DrainHandlers): Pr
         error: outcome.error,
         uncertain: outcome.uncertain === true,
       });
-      return { synced, interrupted: true };
+      interrupted = true;
+      hold(item);
     } else {
       await handlers.save({ ...item, status: outcome.status, error: outcome.error, uncertain: outcome.uncertain === true, next_retry_at: null });
       hold(item);
     }
   }
-  return { synced, interrupted: false };
+  return { synced, interrupted };
 }
 
 // Operations the database records in one transaction, under a key it stores.

@@ -10,7 +10,7 @@ import { localStoreAvailable, readState } from "@/lib/offline/store";
 import { isMirroredTable, type MirroredTable } from "@/lib/offline/tables";
 import { fetchSettingsRow } from "@/lib/settings/canonical-row";
 import { hydrateLocalSettings } from "@/lib/settings/local-store";
-import { settingsTime } from "@/lib/settings/reconcile";
+import { isBlankSetting, settingsTime } from "@/lib/settings/reconcile";
 import { createSyncClient } from "@/lib/supabase/client";
 import { withinTime } from "@/lib/supabase/network";
 import { emitLateRefresh } from "@/lib/sync/bus";
@@ -44,8 +44,15 @@ let settingsRead: { at: number; row: Promise<Row | null> } | null = null;
 async function fetchSettings(): Promise<Row | null> {
   const response = observe(await fetchSettingsRow(createSyncClient(), "*", { signal: deadline() }));
   if (!response.error && response.data) {
-    await kvSet(SETTINGS_KEY, response.data);
-    return response.data;
+    const local = await kvGet<Row>(SETTINGS_KEY);
+    const remoteName = response.data.store_name ?? response.data.name;
+    const localName = local?.store_name ?? local?.name;
+    const row =
+      local && isBlankSetting("store_name", remoteName) && !isBlankSetting("store_name", localName)
+        ? { ...response.data, store_name: localName }
+        : response.data;
+    await kvSet(SETTINGS_KEY, row);
+    return row;
   }
   return null;
 }

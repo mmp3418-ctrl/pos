@@ -186,9 +186,34 @@ export async function updatePosUser(
   if (input.permissions !== undefined) {
     args.p_permissions = normalizePermissions(input.permissions, input.role ?? "cashier");
   }
-  if (input.newPassword !== undefined) args.p_new_password = input.newPassword;
+  if (input.newPassword !== undefined) {
+    const { changePosUserPassword } = await import("@/lib/data/pos-password");
+    const changed = await changePosUserPassword({
+      userId: input.userId,
+      actorId: input.actorId,
+      newPassword: input.newPassword,
+    });
+    if (!changed.ok && !changed.missing) {
+      return changed;
+    }
+    if (changed.ok) {
+      if (
+        input.fullName === undefined &&
+        input.role === undefined &&
+        input.isActive === undefined &&
+        input.permissions === undefined
+      ) {
+        return { ok: true };
+      }
+    } else {
+      args.p_new_password = input.newPassword;
+    }
+  }
 
   const result = await db.rpc("update_pos_user", args).abortSignal(timeout());
   const outcome = readEnvelope("update_pos_user", result, "تعذر حفظ بيانات المستخدم.");
+  if (!outcome.ok && args.p_new_password && result.error?.message?.trim()) {
+    return { ok: false, error: result.error.message.trim() };
+  }
   return outcome.ok ? { ok: true } : outcome;
 }

@@ -14,7 +14,7 @@ import {
   unpinProduct,
   type PinnedState,
 } from "@/lib/pos/pinned-items";
-import { syncPinnedItems } from "@/lib/pos/pinned-sync";
+import { schedulePinnedSync, syncPinnedItems } from "@/lib/pos/pinned-sync";
 
 export function usePinnedItems() {
   const [state, setState] = useState<PinnedState>(loadPinnedState);
@@ -44,7 +44,7 @@ export function usePinnedItems() {
       return false;
     }
     setState(next);
-    void syncPinnedItems().then(setState);
+    schedulePinnedSync();
     return true;
   }, []);
 

@@ -316,7 +316,13 @@ async function getAll<T>(storeName: string): Promise<T[]> {
 }
 
 export async function persistOfflinePosUsers(users: Array<{ id: string }>): Promise<boolean> {
-  return replaceAll(OFFLINE_STORES.posUsers, users.map((user) => ({ ...user })));
+  const saved = await replaceAll(OFFLINE_STORES.posUsers, users.map((user) => ({ ...user })));
+  if (saved && users.length > 0) {
+    void import("@/lib/offline/durable/computer-store").then(({ scheduleComputerSnapshot }) => {
+      scheduleComputerSnapshot({ users });
+    });
+  }
+  return saved;
 }
 
 export async function readOfflinePosUsers<T>(): Promise<T[]> {
@@ -331,9 +337,15 @@ export async function persistOfflineStoreSettings(
     return false;
   }
   await kvSet("store_settings.current", settings);
-  return replaceAll(OFFLINE_STORES.storeSettings, [
+  const saved = await replaceAll(OFFLINE_STORES.storeSettings, [
     { ...settings, id: LOCAL_SETTINGS_ID, remote_id: settings.remote_id ?? settings.id },
   ]);
+  if (typeof settings.store_name === "string" && settings.store_name.trim()) {
+    void import("@/lib/offline/durable/computer-store").then(({ scheduleComputerSnapshot }) => {
+      scheduleComputerSnapshot({ storeName: settings.store_name as string });
+    });
+  }
+  return saved;
 }
 
 export async function readOfflineStoreSettings<T>(): Promise<T | null> {

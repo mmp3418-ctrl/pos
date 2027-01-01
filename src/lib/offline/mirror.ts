@@ -295,6 +295,9 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
         const stored = readAt[table] ?? 0;
         if (stored > startedAt && stored <= Date.now()) {
           delete current[table];
+        } else if ((current[table]?.length ?? 0) === 0 && state.tables[table].size > 0) {
+          // An empty remote copy must not wipe a non-empty local snapshot.
+          delete current[table];
         } else {
           readAt[table] = startedAt;
         }

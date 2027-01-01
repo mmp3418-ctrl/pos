@@ -32,6 +32,7 @@ import { readQueue, subscribeQueue } from "@/lib/offline/store";
 import { hydrateHeldCarts } from "@/lib/pos/held-carts";
 import { hydrateOfflineSales, OFFLINE_QUEUE_EVENT, pendingOfflineSales } from "@/lib/pos/offline-queue";
 import { isAbandonedSetup, readLocalSettings, subscribeLocalSettings } from "@/lib/settings/local-store";
+import { subscribeSync } from "@/lib/sync/bus";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
 const FLUSH_INTERVAL_MS = 20_000;
@@ -153,6 +154,8 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     const stopBackground = onBackgroundSync(async () => (await pingSupabaseReachability()) && flushEverything({ force: true }));
     void schedulePeriodicSync();
 
+    void import("@/lib/offline/durable/computer-hydrate").then(({ hydrateComputerStore }) => hydrateComputerStore());
+    void import("@/lib/offline/durable/persistence").then(({ requestPersistentStorage }) => requestPersistentStorage());
     void hydrateHeldCarts();
     void hydrateOfflineSales()
       .catch((error: unknown) => console.warn("reading saved sales failed", error))
@@ -164,6 +167,9 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
 
     const stopQueue = subscribeQueue(refreshLocalState);
     const stopSettings = subscribeLocalSettings(refreshLocalState);
+    const stopRealtime = subscribeSync(() => {
+      flush();
+    });
     window.addEventListener(OFFLINE_QUEUE_EVENT, refreshLocalState);
     window.addEventListener(CONNECTIVITY_EVENT, onConnectivity);
     window.addEventListener(RECONNECT_SYNC_EVENT, refreshLocalState);
@@ -186,6 +192,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     return () => {
       stopQueue();
       stopSettings();
+      stopRealtime();
       stopBackground();
       window.removeEventListener(OFFLINE_QUEUE_EVENT, refreshLocalState);
       window.removeEventListener(CONNECTIVITY_EVENT, onConnectivity);

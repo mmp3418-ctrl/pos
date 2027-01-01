@@ -88,6 +88,9 @@ export async function savePosSession(session: PosSession): Promise<void> {
   if (!(await kvSet(IDB_KEY, session))) {
     console.warn("session could not be saved to IndexedDB");
   }
+  void import("@/lib/offline/durable/computer-store").then(({ scheduleComputerSnapshot }) => {
+    scheduleComputerSnapshot({ sessionUser: session.user });
+  });
 }
 
 export async function updatePosSessionUser(user: PosUser): Promise<void> {

@@ -139,14 +139,15 @@ test("the queue drains oldest first and holds dependents of a failure", async ()
   assert.deepEqual(withDependents([a, b, c], "a").map((i) => i.id), ["a", "b"]);
 });
 
-test("network failures retry three times, then stop the run", async () => {
+test("network failures retry three times, then leave unrelated work running", async () => {
   const tables = seed();
   const a = run(tables, sale("a", 1, "10"), admin, "a");
-  const b = run(tables, sale("b", 1, "10"), admin, "b");
+  const b = run(tables, { kind: "expense_create", payload: { id: "e1", shift_id: null, category: "نقل", amount: "5", notes: null, created_at: NOW } }, admin, "b");
   const h = harness([a, b], { a: { status: "retry", error: "net" } });
   assert.equal((await drainQueue([a, b], h.handlers)).interrupted, true);
-  assert.deepEqual(h.sent, ["a", "a", "a"]);
+  assert.deepEqual(h.sent, ["a", "a", "a", "b"]);
   assert.equal(h.store.get("a")?.status, "pending");
+  assert.equal(h.store.get("b")?.status, "synced");
 
   const u = harness([a], { a: { status: "retry", error: "net", uncertain: true } });
   await drainQueue([a], u.handlers);

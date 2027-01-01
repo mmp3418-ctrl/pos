@@ -15,7 +15,7 @@ import {
   readSetting,
   settingsColumn,
 } from "@/lib/settings/local-store";
-import { guardSettingsPatch, settingsTime } from "@/lib/settings/reconcile";
+import { guardSettingsPatch, isBlankSetting, settingsTime } from "@/lib/settings/reconcile";
 import { normalizeCurrencyCode } from "@/lib/settings/currency";
 import {
   DEFAULT_STORE_OPTIONS,
@@ -203,14 +203,24 @@ export function mapSettingsRow(source: Record<string, unknown>): LiveStoreSettin
 
 /** Settings saved on this device, or null when it holds none. */
 export async function loadSavedSettings(): Promise<LiveStoreSettings | null> {
-  const [cached, stored] = await Promise.all([readOfflineStoreSettings<LiveStoreSettings>(), hydrateLocalSettings()]);
+  const [{ readComputerSnapshot }, cached, stored] = await Promise.all([
+    import("@/lib/offline/durable/computer-store"),
+    readOfflineStoreSettings<LiveStoreSettings>(),
+    hydrateLocalSettings(),
+  ]);
+  const snapshot = await readComputerSnapshot().catch(() => null);
   const record = stored && !isAbandonedSetup(stored) ? stored : null;
   if (cached?.store_name && !cached.uninitialized) {
     const newer = record && (settingsTime(record.updated_at) ?? 0) > (settingsTime(cached.updated_at) ?? 0);
     const edits = record ? { ...(newer ? guardSettingsPatch(record.settings, cached) : {}), ...localSettingsOverlay(cached, record) } : {};
+    const store_name =
+      snapshot?.storeName && isBlankSetting("store_name", cached.store_name) && !isBlankSetting("store_name", snapshot.storeName)
+        ? snapshot.storeName
+        : cached.store_name;
     return withSettingsDefaults({
       ...cached,
       ...edits,
+      store_name,
       updated_at: newer ? record.updated_at : (cached.updated_at ?? null),
       setup_completed: cached.setup_completed || record?.setup_completed === true,
     });
@@ -227,11 +237,21 @@ export async function loadSavedSettings(): Promise<LiveStoreSettings | null> {
       setup_tracked: false,
     };
   }
+  if (snapshot?.storeName) {
+    return withSettingsDefaults({
+      ...(cached ?? DEFAULT_STORE_SETTINGS),
+      store_name: snapshot.storeName,
+      uninitialized: false,
+    });
+  }
   return null;
 }
 
 /** Keeps loaded settings when a later read produced only defaults. */
 export function preferSavedSettings(current: LiveStoreSettings, next: LiveStoreSettings): LiveStoreSettings {
+  if (current.store_name && !current.uninitialized && (!next.store_name || next.uninitialized || isBlankSetting("store_name", next.store_name))) {
+    return { ...next, store_name: current.store_name, uninitialized: false };
+  }
   return next.uninitialized && current.store_name && !current.uninitialized ? current : next;
 }
 
@@ -245,7 +265,9 @@ export async function loadStoreSettings(db: AppDb): Promise<LiveStoreSettings> {
   const [result, record] = await Promise.all([fetchSettingsRow(db), hydrateLocalSettings()]);
 
   if (!result.error && result.data) {
-    return mapSettingsRow(result.data);
+    const mapped = mapSettingsRow(result.data);
+    const saved = await loadSavedSettings();
+    return saved ? preferSavedSettings(saved, mapped) : mapped;
   }
   if (result.error) {
     console.warn("store settings read failed", result.error.message);

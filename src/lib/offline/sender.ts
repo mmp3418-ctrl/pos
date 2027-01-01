@@ -530,7 +530,25 @@ async function dispatch(item: SyncItem, full: boolean): Promise<Sent> {
     }
     case "sale_refund": {
       const p = item.payload;
-      const result = await keyedOperation(keyOf(item), item.kind, p, async () => {
+      const key = keyOf(item);
+      const atomic = await rpc("create_return_atomic", {
+        p_payload: {
+          id: item.id,
+          idempotency_key: key,
+          client_sync_id: key,
+          sale_id: p.sale_id,
+          items: p.items,
+          notes: p.notes,
+        },
+      });
+      if (!atomic.error) {
+        const result = rpcBody(confirmed(atomic.data));
+        return synced(result, mapping(item.id, result.refund_id ?? result.id));
+      }
+      if (!isMissingFunction(atomic) && !isBrokenFunction(atomic.error)) {
+        throw failure(atomic);
+      }
+      const result = await keyedOperation(key, item.kind, p, async () => {
         const items = await refundLines(p);
         return [
           ["refund_sale", { p_sale_id: p.sale_id, p_items: items, p_notes: p.notes }, false],

@@ -856,7 +856,7 @@ export function PosWorkspace({
           }
         />
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-stretch">
+        <div className="flex min-h-0 flex-1 flex-col gap-4">
           <PinnedRail
             items={pinned.items}
             products={products}
