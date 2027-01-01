@@ -95,10 +95,15 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
   }, []);
 
   const syncNow = useCallback(async () => {
-    if (profile.id) {
-      await runReconnectSync({ userId: profile.id, role: profile.role });
+    if (isBrowserOffline()) {
+      await pingSupabaseReachability();
     }
-  }, [profile.id, profile.role]);
+    await flushEverything({ force: true });
+    refreshLocalState();
+    if (profile.id) {
+      void runReconnectSync({ userId: profile.id, role: profile.role });
+    }
+  }, [profile.id, profile.role, refreshLocalState]);
 
   const forceSync = useCallback(async () => {
     await forceSyncNow();

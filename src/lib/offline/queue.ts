@@ -287,5 +287,6 @@ export function withDependents(items: SyncItem[], id: string): SyncItem[] {
 
 export function countQueue(items: SyncItem[]): { pending: number; failed: number } {
   const failed = items.filter(isFailed).length;
-  return { pending: items.filter(isUnsynced).length - failed, failed };
+  const pending = items.filter((item) => (item.status === "pending" || item.status === "syncing") && !isFailed(item)).length;
+  return { pending, failed };
 }

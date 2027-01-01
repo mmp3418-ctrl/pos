@@ -173,12 +173,19 @@ const LEGACY_LOCK = instanceScoped("manzuma-legacy-flush");
 /** Sends everything queued, oldest first. `force` skips the backoff. */
 export async function flushPendingOperations(options?: { force?: boolean }): Promise<void> {
   const force = options?.force === true;
-  drainingLegacy ??= (navigator.locks ? navigator.locks.request(LEGACY_LOCK, () => drainLegacySales(force)) : drainLegacySales(force))
-    .then(() => undefined)
-    .catch((error: unknown) => console.warn("sending saved sales failed", error))
-    .finally(() => {
+  drainingLegacy ??= (async () => {
+    try {
+      if (navigator.locks) {
+        await navigator.locks.request(LEGACY_LOCK, () => drainLegacySales(force));
+      } else {
+        await drainLegacySales(force);
+      }
+    } catch (error: unknown) {
+      console.warn("sending saved sales failed", error);
+    } finally {
       drainingLegacy = null;
-    });
+    }
+  })();
   await Promise.all([drainingLegacy, flushQueue({ force })]);
 }
 
@@ -215,13 +222,17 @@ async function refreshOfflineCatalogs(userId: string): Promise<void> {
   }
 }
 
+let reconnectStartedAt = 0;
+const RECONNECT_WATCHDOG_MS = 45_000;
+
 export async function runReconnectSync(input: {
   userId: string;
   role: UserRole;
 }): Promise<ReconnectSyncStatus> {
-  if (lastStatus.running) {
+  if (lastStatus.running && Date.now() - reconnectStartedAt <= RECONNECT_WATCHDOG_MS) {
     return lastStatus;
   }
+  reconnectStartedAt = Date.now();
   setStatus({ running: true, message: null });
 
   try {
@@ -232,15 +243,16 @@ export async function runReconnectSync(input: {
     await Promise.all([flushPendingSettings(), flushPendingOperations({ force: true })]);
     await refreshOfflineCatalogs(input.userId);
     emitSyncEvent("all");
-    const { pending } = countQueue(await readQueue());
+    const { pending, failed } = countQueue(await readQueue());
     setStatus({
       running: false,
-      message: pending > 0 ? "بعض العمليات تنتظر عملية سابقة أو حساب صاحبها." : null,
+      message: pending > 0 ? "بعض العمليات تنتظر عملية سابقة أو حساب صاحبها." : failed > 0 ? "بعض العمليات فشلت وتحتاج إعادة محاولة." : null,
     });
   } catch (error) {
     console.warn("sync failed", error);
     setStatus({ running: false, message: "تعذر إكمال المزامنة. أعد المحاولة." });
   } finally {
+    reconnectStartedAt = 0;
     if (lastStatus.running) {
       setStatus({ running: false, message: lastStatus.message });
     }

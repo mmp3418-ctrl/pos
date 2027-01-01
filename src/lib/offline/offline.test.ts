@@ -137,6 +137,7 @@ test("the queue drains oldest first and holds dependents of a failure", async ()
   assert.deepEqual([...h.sent].sort(), ["a", "c"]);
   assert.equal(h.store.get("b")?.status, "pending");
   assert.deepEqual(countQueue([...h.store.values()]), { pending: 1, failed: 1 });
+  assert.deepEqual(countQueue([{ status: "failed" } as SyncItem, { status: "pending" } as SyncItem, { status: "syncing" } as SyncItem]), { pending: 2, failed: 1 });
   assert.deepEqual(withDependents([a, b, c], "a").map((i) => i.id), ["a", "b"]);
 });
 

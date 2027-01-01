@@ -132,16 +132,14 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
         <span role="status" className={cn(compact && "max-w-48 truncate max-md:hidden")}>{label}</span>
         {compact && total > 0 ? <span aria-hidden="true" className="md:hidden">{total}</span> : null}
       </button>
+      <button type="button" disabled={!online} onClick={() => void syncNow()} className="btn-ghost">
+        <Icon icon={RefreshCw} className={syncing ? "animate-spin motion-reduce:animate-none" : undefined} />
+        {compact ? <span className="max-lg:sr-only">مزامنة الآن</span> : "مزامنة الآن"}
+      </button>
       {compact ? null : (
-        <>
-          <button type="button" disabled={syncing} onClick={() => void syncNow()} className="btn-ghost">
-            <Icon icon={RefreshCw} className={syncing ? "animate-spin motion-reduce:animate-none" : undefined} />
-            مزامنة الآن
-          </button>
-          <button type="button" disabled={syncing || !online} onClick={() => void forceSync()} className="btn-ghost">
-            مزامنة قسرية الآن
-          </button>
-        </>
+        <button type="button" disabled={!online} onClick={() => void forceSync()} className="btn-ghost">
+          مزامنة قسرية الآن
+        </button>
       )}
 
       {/* The header's backdrop filter would otherwise clip a fixed dialog. */}
@@ -154,12 +152,12 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
                     {online ? "متصل" : "غير متصل"} · بالانتظار: {pending} · فشلت: {failed}
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className="btn-primary" disabled={syncing} onClick={() => void syncNow()}>
+                    <button type="button" className="btn-primary" disabled={!online} onClick={() => void syncNow()}>
                       <Icon icon={RefreshCw} className={syncing ? "animate-spin motion-reduce:animate-none" : undefined} />
-                      {syncing ? "جارٍ المزامنة..." : "مزامنة الآن"}
+                      مزامنة الآن
                     </button>
-                    <button type="button" className="btn-secondary" disabled={syncing || !online} onClick={() => void forceSync()}>
-                      {syncing ? "جارٍ المزامنة..." : "مزامنة قسرية الآن"}
+                    <button type="button" className="btn-secondary" disabled={!online} onClick={() => void forceSync()}>
+                      مزامنة قسرية الآن
                     </button>
                     {failed > 0 ? (
                       <button type="button" className="btn-secondary" disabled={syncing || !online} onClick={() => void retryFailed()}>

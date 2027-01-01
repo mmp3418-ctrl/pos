@@ -69,6 +69,19 @@ export function observe<T extends RemoteResponse>(response: T): T {
   return response;
 }
 
+/** Logs the RPC name, HTTP status, and error text without request payloads. */
+export function logRpcFailure(name: string, response: { status?: number; error?: { code?: string; message?: string } | null }): void {
+  if (!response.error) {
+    return;
+  }
+  console.error("sync RPC failed", {
+    rpc: name,
+    status: response.status ?? 0,
+    code: response.error.code ?? null,
+    message: response.error.message ?? "",
+  });
+}
+
 /** A message safe to show; business rules in the database raise Arabic text. */
 export function describeRemoteError(error: RemoteError | null, fallback: string): string {
   const message = (error?.message ?? "").replace(/^.*ERROR:\s*/i, "").trim();

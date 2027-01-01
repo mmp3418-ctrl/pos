@@ -171,7 +171,9 @@ export function PosWorkspace({
   // Retrying the same cart after an unclear failure reuses its key.
   const checkoutAttempt = useRef<{ cart: string; key: string } | null>(null);
   const sync = useOfflineSync();
-  const offlineCount = sync.items.filter((item) => item.kind === "sale_complete").length + sync.legacySales + sync.legacyFailed;
+  const pendingSales = sync.items.filter((item) => item.kind === "sale_complete" && item.status !== "failed" && item.status !== "conflict").length + sync.legacySales;
+  const failedSales = sync.items.filter((item) => item.kind === "sale_complete" && (item.status === "failed" || item.status === "conflict")).length + sync.legacyFailed;
+  const offlineCount = pendingSales + failedSales;
   const offlineError = sync.items.find((item) => item.kind === "sale_complete" && item.error)?.error ?? null;
 
   const stockByProductId = useMemo(() => {
@@ -844,12 +846,11 @@ export function PosWorkspace({
                   <p role="status" className="text-sm text-zinc-900 tabular-nums font-medium">
                     {sync.syncing
                       ? "جارٍ مزامنة الفواتير المحفوظة محليًا."
-                      : `فواتير بانتظار المزامنة: ${offlineCount}${offlineError ? ` · ${offlineError}` : ""}`}
+                      : `${pendingSales > 0 ? `فواتير بالانتظار: ${pendingSales}` : ""}${pendingSales > 0 && failedSales > 0 ? " · " : ""}${failedSales > 0 ? `فواتير فشلت: ${failedSales}` : ""}${offlineError ? ` · ${offlineError}` : ""}`}
                   </p>
                   {sync.online ? (
                     <button
                       type="button"
-                      disabled={sync.syncing}
                       onClick={() => {
                         void sync.syncNow();
                       }}

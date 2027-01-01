@@ -109,8 +109,11 @@ export function OfflineQueuePanel() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-primary" disabled={busy !== null || syncing || !online} onClick={() => void forceSync()}>
-              {syncing ? "جارٍ المزامنة..." : "مزامنة قسرية الآن"}
+            <button type="button" className="btn-primary" disabled={busy !== null || !online} onClick={() => void syncNow()}>
+              مزامنة الآن
+            </button>
+            <button type="button" className="btn-secondary" disabled={busy !== null || !online} onClick={() => void forceSync()}>
+              مزامنة قسرية الآن
             </button>
             {failed > 0 ? (
               <button type="button" className="btn-secondary" disabled={busy !== null || syncing || !online} onClick={() => void retryFailed()}>

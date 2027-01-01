@@ -4,7 +4,7 @@ import { remapItem } from "@/lib/offline/ids";
 import type { OperationPayloads, SyncItem } from "@/lib/offline/operations";
 import type { Outcome } from "@/lib/offline/queue";
 import { asFields, compactShiftArgs, confirmsWrite, isAcceptedSyncAnswer, isBrokenFunction, isDuplicateAnswer, rpcBody, rpcRejection, saleAnswer, salePayload, saleStatus, shiftAnswer } from "@/lib/offline/rpc-contracts";
-import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, mayHaveApplied, observe, type RemoteResponse } from "@/lib/offline/remote";
+import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, logRpcFailure, mayHaveApplied, observe, type RemoteResponse } from "@/lib/offline/remote";
 import type { MirrorMeta } from "@/lib/offline/store";
 import type { MirroredTable } from "@/lib/offline/tables";
 import { createSyncClient } from "@/lib/supabase/client";
@@ -55,7 +55,11 @@ async function must<T = unknown>(request: PromiseLike<unknown>, keyed = true): P
 }
 
 const db = () => createSyncClient();
-const rpc = (name: string, args: Fields) => send(db().rpc(name, args).abortSignal(deadline()));
+const rpc = async (name: string, args: Fields) => {
+  const response = await send(db().rpc(name, args).abortSignal(deadline()));
+  logRpcFailure(name, response);
+  return response;
+};
 
 /** Some functions report failure inside a successful response. */
 function accepted(data: unknown): unknown {

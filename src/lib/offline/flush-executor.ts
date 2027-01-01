@@ -2,7 +2,7 @@ import type { SyncItem } from "@/lib/offline/operations";
 import { toOutboxRecord } from "@/lib/offline/outbox";
 import type { Outcome } from "@/lib/offline/queue";
 import { asFields, confirmsWrite, isAcceptedSyncAnswer, rpcBody, rpcRejection, salePayload } from "@/lib/offline/rpc-contracts";
-import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, observe, type RemoteResponse } from "@/lib/offline/remote";
+import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, logRpcFailure, observe, type RemoteResponse } from "@/lib/offline/remote";
 import { sendOperation } from "@/lib/offline/sender";
 import type { MirrorMeta } from "@/lib/offline/store";
 import { createSyncClient } from "@/lib/supabase/client";
@@ -98,7 +98,9 @@ function confirmed(data: unknown): Outcome {
 }
 
 async function rpc(name: string, args: Fields): Promise<RemoteResponse> {
-  return observe((await createSyncClient().rpc(name, args).abortSignal(deadline())) as RemoteResponse);
+  const response = observe((await createSyncClient().rpc(name, args).abortSignal(deadline())) as RemoteResponse);
+  logRpcFailure(name, response);
+  return response;
 }
 
 function failedSchema(error: string): Outcome {
@@ -161,6 +163,7 @@ export function parseBatchOutcomes(data: unknown): Map<string, Outcome> | null {
     }
     if (body.ok === false || body.status === "failed") {
       const error = typeof body.error === "string" && body.error.trim() ? body.error : FAILED;
+      console.error("sync RPC failed", { rpc: "pos1_flush_outbox", status: 200, job: id, message: error });
       outcomes.set(id, { status: "failed", error });
       continue;
     }

@@ -208,6 +208,15 @@ function independentBatches(items: SyncItem[]): SyncItem[][] {
 }
 
 async function flushOnce(force: boolean): Promise<{ synced: number; interrupted: boolean }> {
+  try {
+    return await flushOnceBody(force);
+  } finally {
+    await reclaimStuckSyncing();
+    await persistQueueNow();
+  }
+}
+
+async function flushOnceBody(force: boolean): Promise<{ synced: number; interrupted: boolean }> {
   const user = readPosSession()?.user;
   clearAuthSyncPause();
   await reclaimStuckSyncing();
@@ -309,15 +318,16 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
 let flushing: Promise<void> | null = null;
 let again = false;
 let forced = false;
+let flushStartedAt = 0;
+const FLUSH_WATCHDOG_MS = 45_000;
 
 async function exclusive(run: () => Promise<void>): Promise<void> {
   if (!navigator.locks) {
     return run();
   }
   let granted = false;
-  const timeout = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(15_000) : undefined;
   try {
-    await navigator.locks.request(LOCK, timeout ? { signal: timeout } : {}, () => {
+    await navigator.locks.request(LOCK, () => {
       granted = true;
       return run();
     });
@@ -330,12 +340,22 @@ async function exclusive(run: () => Promise<void>): Promise<void> {
   }
 }
 
+function releaseStuckFlush(): void {
+  if (flushing && Date.now() - flushStartedAt > FLUSH_WATCHDOG_MS) {
+    console.warn("sync flush watchdog released a stuck lock");
+    flushing = null;
+    forced = false;
+    again = false;
+  }
+}
+
 /** Sends queued operations in order. Only one tab sends at a time. `force` skips the backoff. */
 export function flushQueue(options?: { force?: boolean }): Promise<void> {
   if (!localStoreAvailable() || isBrowserOffline()) {
     return Promise.resolve();
   }
   forced ||= options?.force === true;
+  releaseStuckFlush();
   if (flushing) {
     again = true;
     return flushing;
@@ -351,6 +371,7 @@ export function flushQueue(options?: { force?: boolean }): Promise<void> {
       }
     } while (again && !isBrowserOffline());
   };
+  flushStartedAt = Date.now();
   flushing = (async () => {
     try {
       await exclusive(run);
@@ -360,6 +381,12 @@ export function flushQueue(options?: { force?: boolean }): Promise<void> {
       flushing = null;
       forced = false;
       again = false;
+      flushStartedAt = 0;
+      try {
+        await reclaimStuckSyncing();
+      } catch (error: unknown) {
+        console.warn("reclaiming syncing jobs failed", error);
+      }
     }
   })();
   return flushing;

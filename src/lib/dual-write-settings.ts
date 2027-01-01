@@ -17,7 +17,7 @@ import { scheduleBackgroundSync } from "@/lib/offline/durable/background-sync";
 import { isBackingOff, nextRetry } from "@/lib/offline/durable/backoff";
 import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 import { forgetSettingsRow } from "@/lib/offline/reader";
-import { isTransient, timeoutSignal, type RemoteResponse } from "@/lib/offline/remote";
+import { isTransient, logRpcFailure, timeoutSignal, type RemoteResponse } from "@/lib/offline/remote";
 import { isAcceptedSyncAnswer } from "@/lib/offline/rpc-contracts";
 import { fetchSettingsRow, settingsRowId } from "@/lib/settings/canonical-row";
 import { settingsSnapshot } from "@/lib/settings/columns";
@@ -178,6 +178,7 @@ const remoteSettings: SettingsRemote = {
         .abortSignal(signal);
       timedOut = signal.aborted;
       if (response.error) {
+        logRpcFailure("upsert_store_settings_sync", response);
         return failure(response);
       }
       const data = response.data;
@@ -324,9 +325,9 @@ async function settle(saved: LocalSettingsRecord, dbError: string | null, writte
           : {
               ...sync,
               ...nextRetry(sync, new Date().toISOString(), Math.random()),
-              ...(/يلزم تحديث قاعدة البيانات|PGRST202|PGRST204|Could not find the function|دالة حفظ الإعدادات غير مثبتة|schema cache|\b400\b/i.test(dbError)
-                ? { status: "failed" as const, lastError: dbError, failedAt: new Date().toISOString(), next_retry_at: null }
-                : { status: "pending" as const }),
+              ...(/تعذر الوصول|انقطع|مهلة|network|timeout|failed to fetch|503|502|504|429/i.test(dbError)
+                ? { status: "pending" as const }
+                : { status: "failed" as const, lastError: dbError, failedAt: new Date().toISOString(), next_retry_at: null }),
             },
     });
   } catch (cause) {
