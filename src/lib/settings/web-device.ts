@@ -2,14 +2,31 @@ import type { BluetoothPairing, UsbPairing } from "@/lib/settings/types";
 
 export const BROWSER_UNSUPPORTED_AR = "غير مدعوم على هذا المتصفح";
 
+type UsbEndpointLike = {
+  endpointNumber: number;
+  direction: string;
+  type: string;
+};
+
+type UsbInterfaceLike = {
+  interfaceNumber: number;
+  claimed?: boolean;
+  alternates: Array<{ endpoints: UsbEndpointLike[] }>;
+};
+
 type UsbDeviceLike = {
   vendorId: number;
   productId: number;
   productName?: string;
   serialNumber?: string;
   opened?: boolean;
+  configuration?: { interfaces: UsbInterfaceLike[] } | null;
   open?: () => Promise<void>;
   close?: () => Promise<void>;
+  selectConfiguration?: (value: number) => Promise<void>;
+  claimInterface?: (value: number) => Promise<void>;
+  releaseInterface?: (value: number) => Promise<void>;
+  transferOut?: (endpointNumber: number, data: Uint8Array) => Promise<{ status?: string }>;
 };
 
 type UsbApi = {
@@ -17,10 +34,22 @@ type UsbApi = {
   getDevices: () => Promise<UsbDeviceLike[]>;
 };
 
+type BluetoothCharacteristicLike = {
+  properties?: { write?: boolean; writeWithoutResponse?: boolean };
+  writeValue?: (value: Uint8Array) => Promise<void>;
+  writeValueWithoutResponse?: (value: Uint8Array) => Promise<void>;
+};
+
+type BluetoothServiceLike = {
+  getCharacteristics?: () => Promise<BluetoothCharacteristicLike[]>;
+};
+
 type BluetoothGattLike = {
   connected: boolean;
   connect: () => Promise<unknown>;
   disconnect: () => void;
+  getPrimaryService?: (service: string) => Promise<BluetoothServiceLike>;
+  getPrimaryServices?: () => Promise<BluetoothServiceLike[]>;
 };
 
 type BluetoothDeviceLike = {
@@ -351,4 +380,155 @@ export function formatBluetoothSummary(bluetooth: BluetoothPairing): string {
   const name = bluetooth.name || "جهاز Bluetooth";
   const status = bluetooth.status ? ` · ${bluetooth.status}` : "";
   return `${name}${status}`;
+}
+
+function chunkBytes(bytes: Uint8Array, size: number): Uint8Array[] {
+  const chunks: Uint8Array[] = [];
+  for (let index = 0; index < bytes.length; index += size) {
+    chunks.push(bytes.subarray(index, index + size));
+  }
+  return chunks;
+}
+
+export async function sendUsbBytes(saved: UsbPairing, bytes: Uint8Array): Promise<{ ok: true } | { error: string }> {
+  const api = readUsbApi();
+  if (!api) {
+    return { error: BROWSER_UNSUPPORTED_AR };
+  }
+  if (saved.vendorId == null || saved.productId == null) {
+    return { error: "لم يُربط جهاز USB بعد." };
+  }
+  try {
+    const devices = await api.getDevices();
+    const match = devices.find((device) => matchesUsb(saved, device));
+    if (!match) {
+      return { error: "طابعة USB غير متصلة." };
+    }
+    if (typeof match.open === "function" && !match.opened) {
+      await match.open();
+    }
+    if (!match.configuration && typeof match.selectConfiguration === "function") {
+      await match.selectConfiguration(1);
+    }
+    const interfaces = match.configuration?.interfaces ?? [];
+    let claimed: number | null = null;
+    let endpoint: number | null = null;
+    for (const iface of interfaces) {
+      const out = iface.alternates[0]?.endpoints.find((item) => item.direction === "out" && (item.type === "bulk" || item.type === "interrupt"));
+      if (!out || typeof match.claimInterface !== "function" || typeof match.transferOut !== "function") {
+        continue;
+      }
+      try {
+        await match.claimInterface(iface.interfaceNumber);
+        claimed = iface.interfaceNumber;
+        endpoint = out.endpointNumber;
+        break;
+      } catch (error) {
+        console.warn("usb claimInterface failed", error);
+      }
+    }
+    if (claimed == null || endpoint == null || typeof match.transferOut !== "function") {
+      if (typeof match.close === "function" && match.opened) {
+        await match.close();
+      }
+      return { error: "تعذر إرسال بيانات ESC/POS عبر USB." };
+    }
+    try {
+      for (const chunk of chunkBytes(bytes, 512)) {
+        await match.transferOut(endpoint, chunk);
+      }
+      return { ok: true };
+    } finally {
+      if (typeof match.releaseInterface === "function") {
+        try {
+          await match.releaseInterface(claimed);
+        } catch (error) {
+          console.warn("usb releaseInterface failed", error);
+        }
+      }
+      if (typeof match.close === "function" && match.opened) {
+        try {
+          await match.close();
+        } catch (error) {
+          console.warn("usb close after print failed", error);
+        }
+      }
+    }
+  } catch (error) {
+    return { error: usbErrorMessage(error) };
+  }
+}
+
+async function writeBluetoothCharacteristic(characteristic: BluetoothCharacteristicLike, bytes: Uint8Array): Promise<boolean> {
+  const chunks = chunkBytes(bytes, 180);
+  try {
+    for (const chunk of chunks) {
+      if (characteristic.properties?.writeWithoutResponse && characteristic.writeValueWithoutResponse) {
+        await characteristic.writeValueWithoutResponse(chunk);
+      } else if (characteristic.writeValue) {
+        await characteristic.writeValue(chunk);
+      } else {
+        return false;
+      }
+    }
+    return true;
+  } catch (error) {
+    console.warn("bluetooth write failed", error);
+    return false;
+  }
+}
+
+export async function sendBluetoothBytes(saved: BluetoothPairing, bytes: Uint8Array): Promise<{ ok: true } | { error: string }> {
+  const api = readBluetoothApi();
+  if (!api) {
+    return { error: BROWSER_UNSUPPORTED_AR };
+  }
+  if (!saved.id) {
+    return { error: "لم يُربط جهاز Bluetooth بعد." };
+  }
+  if (typeof api.getDevices !== "function") {
+    return { error: "هذا المتصفح لا يعيد أجهزة Bluetooth المرتبطة سابقاً." };
+  }
+  try {
+    const devices = await api.getDevices();
+    const match = devices.find((device) => device.id === saved.id);
+    if (!match?.gatt) {
+      return { error: "طابعة Bluetooth غير متصلة." };
+    }
+    if (!match.gatt.connected) {
+      await match.gatt.connect();
+    }
+    const services: BluetoothServiceLike[] = [];
+    if (match.gatt.getPrimaryServices) {
+      try {
+        services.push(...(await match.gatt.getPrimaryServices()));
+      } catch (error) {
+        console.warn("bluetooth getPrimaryServices failed", error);
+      }
+    }
+    if (services.length === 0 && match.gatt.getPrimaryService) {
+      for (const uuid of BLE_OPTIONAL_SERVICES) {
+        try {
+          services.push(await match.gatt.getPrimaryService(uuid));
+        } catch {
+          continue;
+        }
+      }
+    }
+    for (const service of services) {
+      const characteristics = service.getCharacteristics ? await service.getCharacteristics() : [];
+      for (const characteristic of characteristics) {
+        const writable = characteristic.properties?.write || characteristic.properties?.writeWithoutResponse || Boolean(characteristic.writeValue);
+        if (!writable) {
+          continue;
+        }
+        if (await writeBluetoothCharacteristic(characteristic, bytes)) {
+          return { ok: true };
+        }
+      }
+    }
+    return { error: "تعذر إرسال بيانات ESC/POS عبر Bluetooth." };
+  } catch (error) {
+    return { error: bluetoothErrorMessage(error) };
+  }
 }

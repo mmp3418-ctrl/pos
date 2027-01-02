@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AppShell } from "@/components/nav/AppShell";
 import { useOpsLive } from "@/components/ops/useOpsLive";
@@ -11,6 +11,7 @@ import type { PosInvoice } from "@/lib/pos/types";
 import { inRange } from "@/lib/ops/dates";
 import { returnableItems } from "@/lib/ops/returns";
 import { PAYMENT_LABELS } from "@/lib/ops/types";
+import { reprintSale } from "@/lib/settings/print";
 
 function formatWhen(iso: string): string {
   const time = Date.parse(iso);
@@ -33,6 +34,10 @@ function SalesBody() {
   );
   const [selected, setSelected] = useState<PosInvoice | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [reprintingId, setReprintingId] = useState<string | null>(null);
+  const reprintLock = useRef(false);
+  const toastTimer = useRef(0);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -41,8 +46,35 @@ function SalesBody() {
       }
     }
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.clearTimeout(toastTimer.current);
+    };
   }, []);
+
+  function showToast(message: string) {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3_500);
+  }
+
+  async function onReprint(sale: PosInvoice) {
+    if (reprintLock.current) {
+      return;
+    }
+    reprintLock.current = true;
+    setReprintingId(sale.id);
+    try {
+      const result = await reprintSale(sale);
+      showToast("error" in result ? result.error : result.message);
+    } catch (cause) {
+      console.warn("sale reprint failed", cause);
+      showToast("تعذر الصامت؛ تم فتح طباعة المتصفح");
+    } finally {
+      reprintLock.current = false;
+      setReprintingId(null);
+    }
+  }
 
   const lines = useMemo(() => (selected ? returnableItems(selected, returns) : []), [selected, returns]);
 
@@ -89,14 +121,20 @@ function SalesBody() {
                         </li>
                       ))}
                     </ul>
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
                       {sale.sync_status !== "synced" ? (
-                        <p className="text-xs text-[var(--muted)]">
+                        <p className="me-auto text-xs text-[var(--muted)]">
                           {sale.sync_status === "failed" ? "بانتظار إعادة المزامنة" : "محفوظ محلياً"}
                         </p>
-                      ) : (
-                        <span />
-                      )}
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn-pos min-h-11"
+                        disabled={reprintingId === sale.id}
+                        onClick={() => void onReprint(sale)}
+                      >
+                        {reprintingId === sale.id ? "جارٍ الطباعة..." : "إعادة طباعة"}
+                      </button>
                       {remaining.length > 0 ? (
                         <button type="button" className="btn-pos min-h-11" onClick={() => setSelected(sale)}>
                           إرجاع
@@ -151,13 +189,20 @@ function SalesBody() {
         open={selected !== null}
         sale={selected}
         lines={lines}
+        reprinting={selected != null && reprintingId === selected.id}
         onClose={() => setSelected(null)}
+        onReprint={(sale) => void onReprint(sale)}
         onSaved={(entry) => {
           setNotice(`حُفظ المرتجع وأُعيد المخزون لفواتير ${entry.invoice_number}.`);
           void refreshSales();
           void refreshReturns();
         }}
       />
+      {toast ? (
+        <div className="app-toast no-print" role="status" aria-live="polite">
+          <p>{toast}</p>
+        </div>
+      ) : null}
     </>
   );
 }

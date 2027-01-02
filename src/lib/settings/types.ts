@@ -10,7 +10,7 @@ export const CURRENCY_OPTIONS = [
 
 export type CurrencyCode = (typeof CURRENCY_OPTIONS)[number]["value"];
 
-export type PaperSize = "80mm" | "A4";
+export type PaperSize = "80mm" | "58mm" | "A4";
 
 export type OrganizationSettings = {
   store_name: string;

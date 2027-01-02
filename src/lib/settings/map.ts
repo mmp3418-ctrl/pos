@@ -39,7 +39,17 @@ function asCurrency(value: unknown, fallback: CurrencyCode): CurrencyCode {
 }
 
 function asPaper(value: unknown, fallback: PaperSize): PaperSize {
-  return value === "A4" || value === "80mm" ? value : fallback;
+  const raw = typeof value === "number" ? String(value) : asText(value).toLowerCase();
+  if (raw === "a4" || raw === "210" || raw === "210mm") {
+    return "A4";
+  }
+  if (raw === "58" || raw === "58mm") {
+    return "58mm";
+  }
+  if (raw === "80" || raw === "80mm") {
+    return "80mm";
+  }
+  return fallback;
 }
 
 function asInteger(value: unknown): number | null {
@@ -122,7 +132,11 @@ export function mapOrganization(row: Record<string, unknown>, fallback: Organiza
 }
 
 export function mapHardware(row: Record<string, unknown>, fallback: HardwareSettings): HardwareSettings {
-  const nested = asRecord(row.hardware) ?? asRecord(row.printers) ?? {};
+  const nested = {
+    ...(asRecord(row.printers) ?? {}),
+    ...(asRecord(row.hardware_settings) ?? {}),
+    ...(asRecord(row.hardware) ?? {}),
+  };
   const drawer = asRecord(nested.cash_drawer);
   return {
     invoice_printer: asDevice(nested.invoice_printer ?? nested.receipt_printer, fallback.invoice_printer),
@@ -137,14 +151,17 @@ export function mapHardware(row: Record<string, unknown>, fallback: HardwareSett
 }
 
 export function mapInvoice(row: Record<string, unknown>, fallback: InvoiceSettings): InvoiceSettings {
-  const nested = asRecord(row.invoice) ?? {};
+  const nested = {
+    ...(asRecord(row.invoice_settings) ?? {}),
+    ...(asRecord(row.invoice) ?? {}),
+  };
   return {
     header_text: asText(nested.header_text ?? row.header_text ?? row.invoice_header) || fallback.header_text,
     footer_text: asText(nested.footer_text ?? row.footer_text ?? row.invoice_footer) || fallback.footer_text,
     show_tax: asBool(nested.show_tax ?? row.show_tax, fallback.show_tax),
-    show_note: asBool(nested.show_note ?? row.show_note, fallback.show_note),
+    show_note: asBool(nested.show_note ?? nested.show_wholesale_note ?? row.show_note ?? row.show_wholesale_note, fallback.show_note),
     auto_print_after_sale: asBool(nested.auto_print_after_sale ?? row.auto_print_after_sale, fallback.auto_print_after_sale),
-    paper_size: asPaper(nested.paper_size ?? nested.paper ?? row.paper_size, fallback.paper_size),
+    paper_size: asPaper(nested.paper_size ?? nested.paper_width ?? nested.paper ?? row.paper_size ?? row.paper_width, fallback.paper_size),
   };
 }
 
@@ -173,12 +190,23 @@ export function settingsPayload(settings: StoreSettings) {
     hardware: settings.hardware,
     printers: settings.hardware,
     invoice: settings.invoice,
+    invoice_settings: {
+      ...settings.invoice,
+      show_wholesale_note: settings.invoice.show_note,
+      paper_width: settings.invoice.paper_size,
+    },
+    hardware_settings: {
+      ...settings.hardware,
+      receipt_printer: settings.hardware.invoice_printer,
+    },
     header_text: settings.invoice.header_text,
     footer_text: settings.invoice.footer_text,
     show_tax: settings.invoice.show_tax,
     show_note: settings.invoice.show_note,
+    show_wholesale_note: settings.invoice.show_note,
     auto_print_after_sale: settings.invoice.auto_print_after_sale,
     paper_size: settings.invoice.paper_size,
+    paper_width: settings.invoice.paper_size,
     silent_print: settings.hardware.silent_print,
     updated_at: settings.updated_at,
   };

@@ -13,11 +13,13 @@ type ReturnDrawerProps = {
   open: boolean;
   sale: PosInvoice | null;
   lines: Line[];
+  reprinting?: boolean;
   onClose: () => void;
   onSaved: (entry: SaleReturn) => void;
+  onReprint?: (sale: PosInvoice) => void;
 };
 
-export function ReturnDrawer({ open, sale, lines, onClose, onSaved }: ReturnDrawerProps) {
+export function ReturnDrawer({ open, sale, lines, reprinting = false, onClose, onSaved, onReprint }: ReturnDrawerProps) {
   const [qty, setQty] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -143,6 +145,11 @@ export function ReturnDrawer({ open, sale, lines, onClose, onSaved }: ReturnDraw
         ) : null}
         <p className="mt-4 text-base font-semibold tabular-nums">إجمالي المرتجع: {formatMinor(totalMinor)}</p>
         <div className="mt-4 flex flex-col gap-2">
+          {onReprint ? (
+            <button type="button" className="btn-pos" disabled={busy || reprinting} onClick={() => onReprint(sale)}>
+              {reprinting ? "جارٍ الطباعة..." : "إعادة طباعة"}
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn-pos"
