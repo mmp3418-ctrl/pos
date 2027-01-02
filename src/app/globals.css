@@ -37,3 +37,15 @@ body {
   font-size: 0.875rem;
   font-weight: 600;
 }
+
+@media print {
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff;
+  }
+}

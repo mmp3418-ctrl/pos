@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { AuthGate } from "@/components/auth/AuthGate";
+import { AppNav } from "@/components/nav/AppNav";
 import { AdminSecuritySection } from "@/components/settings/AdminSecuritySection";
 import { useStoreBranding } from "@/components/store/useStoreBranding";
 import { signOut } from "@/lib/auth/sign-out";
@@ -20,10 +20,8 @@ export function SettingsScreen() {
             <p className="text-xs font-medium text-zinc-600">{branding.store_name}</p>
             <h1 className="text-lg font-semibold">الإعدادات</h1>
           </div>
-          <nav className="flex items-center gap-2">
-            <Link href="/pos" className="btn-pos">
-              نقطة البيع
-            </Link>
+          <nav className="flex flex-wrap items-center gap-2">
+            <AppNav />
             <button
               type="button"
               className="btn-pos"

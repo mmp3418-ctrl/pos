@@ -1,9 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AppNav } from "@/components/nav/AppNav";
 import { useStoreBranding } from "@/components/store/useStoreBranding";
+import { flushPendingOps } from "@/lib/ops/flush";
 
 import { CartPanel } from "@/components/pos/CartPanel";
 import { HeldDrawer } from "@/components/pos/HeldDrawer";
@@ -23,7 +24,7 @@ import {
 } from "@/lib/pos/products";
 import { subscribeProductsChanged } from "@/lib/products/bus";
 import { subscribePosRealtime } from "@/lib/pos/realtime";
-import { buildInvoice, flushPendingSales, pendingInvoices, saveInvoice, syncInvoice } from "@/lib/pos/sales";
+import { buildInvoice, pendingInvoices, saveInvoice, syncInvoice } from "@/lib/pos/sales";
 import type { CartItem, HeldInvoice, PaymentMethod, PosProduct, SplitTender } from "@/lib/pos/types";
 
 const FLUSH_MS = 8_000;
@@ -119,7 +120,7 @@ export function PosWorkspace() {
   }, []);
 
   const flush = useCallback(async () => {
-    await flushPendingSales();
+    await flushPendingOps();
     await refreshPending();
   }, [refreshPending]);
 
@@ -155,6 +156,10 @@ export function PosWorkspace() {
       }
       if (table === "sales") {
         void flush();
+        return;
+      }
+      if (table === "returns") {
+        void refreshCatalog();
       }
     });
     const stopLocal = subscribeProductsChanged(() => {
@@ -196,10 +201,27 @@ export function PosWorkspace() {
     setCart((current) => {
       const existing = current.find((item) => item.product_id === product.id);
       if (!existing) {
-        return [...current, { product_id: product.id, name: product.name, unit_price_minor: product.sale_price_minor, qty_milli: QTY_UNIT }];
+        return [
+          ...current,
+          {
+            product_id: product.id,
+            name: product.name,
+            unit_price_minor: product.sale_price_minor,
+            qty_milli: QTY_UNIT,
+            wholesale_price_minor: product.wholesale_price_minor ?? 0,
+          },
+        ];
       }
       return current.map((item) =>
-        item.product_id === product.id ? { ...item, qty_milli: item.qty_milli + QTY_UNIT, name: product.name, unit_price_minor: product.sale_price_minor } : item,
+        item.product_id === product.id
+          ? {
+              ...item,
+              qty_milli: item.qty_milli + QTY_UNIT,
+              name: product.name,
+              unit_price_minor: product.sale_price_minor,
+              wholesale_price_minor: product.wholesale_price_minor ?? item.wholesale_price_minor ?? 0,
+            }
+          : item,
       );
     });
   }
@@ -246,10 +268,14 @@ export function PosWorkspace() {
     lock.current = true;
     setBusy(true);
     setNotice(null);
-    const invoice = buildInvoice({ items: cart, payment_method: method, split });
+    const items = cart.map((item) => {
+      const product = products.find((row) => row.id === item.product_id);
+      return { ...item, wholesale_price_minor: product?.wholesale_price_minor ?? item.wholesale_price_minor ?? 0 };
+    });
+    const invoice = buildInvoice({ items, payment_method: method, split });
     try {
       await saveInvoice(invoice);
-      const nextProducts = await applySaleStockOnce(invoice.idempotency_key, products, cart);
+      const nextProducts = await applySaleStockOnce(invoice.idempotency_key, products, items);
       rememberStock(nextProducts);
       setProducts(nextProducts);
       setCart([]);
@@ -307,16 +333,11 @@ export function PosWorkspace() {
           <p className="text-xs font-medium text-zinc-600">{branding.store_name}</p>
           <h1 className="text-lg font-semibold">نقطة البيع</h1>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <p role="status" className="text-sm tabular-nums text-zinc-600">
             {pending > 0 ? `${pending} بانتظار المزامنة` : "متزامن"}
           </p>
-          <Link href="/products" className="text-sm font-medium text-zinc-800 underline-offset-4 hover:underline">
-            المنتجات
-          </Link>
-          <Link href="/settings" className="text-sm font-medium text-zinc-800 underline-offset-4 hover:underline">
-            الإعدادات
-          </Link>
+          <AppNav />
         </div>
       </header>
       <PinnedStrip products={pinnedProducts} disabled={busy} onAdd={addProduct} onUnpin={(id) => {

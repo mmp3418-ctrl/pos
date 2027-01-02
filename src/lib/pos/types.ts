@@ -19,6 +19,7 @@ export type CartItem = {
   name: string;
   unit_price_minor: number;
   qty_milli: number;
+  wholesale_price_minor?: number;
 };
 
 export type SplitTender = {

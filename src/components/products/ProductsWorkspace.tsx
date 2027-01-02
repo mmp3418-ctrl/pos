@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { AuthGate } from "@/components/auth/AuthGate";
+import { AppNav } from "@/components/nav/AppNav";
 import { ProductForm } from "@/components/products/ProductForm";
 import { ProductList } from "@/components/products/ProductList";
 import { useStoreBranding } from "@/components/store/useStoreBranding";
@@ -93,9 +93,7 @@ export function ProductsWorkspace() {
             <p className="text-xs font-medium text-zinc-600">{branding.store_name}</p>
             <h1 className="text-lg font-semibold">صفحة إضافة المنتجات</h1>
           </div>
-          <Link href="/pos" className="btn-pos">
-            نقطة البيع
-          </Link>
+          <AppNav />
         </header>
         <main className="mx-auto grid max-w-5xl gap-4 px-4 py-6 md:grid-cols-2">
           <ProductForm selected={selected} onSaved={onSaved} onClear={() => setSelected(null)} />

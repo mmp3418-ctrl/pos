@@ -1,0 +1,145 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+import { AppShell } from "@/components/nav/AppShell";
+import { useOpsLive } from "@/components/ops/useOpsLive";
+import { ReturnDrawer } from "@/components/sales/ReturnDrawer";
+import { cartLineTotal, formatMinor, formatQty } from "@/lib/pos/money";
+import type { PosInvoice } from "@/lib/pos/types";
+import { returnableItems } from "@/lib/ops/returns";
+import { PAYMENT_LABELS } from "@/lib/ops/types";
+
+function formatWhen(iso: string): string {
+  const time = Date.parse(iso);
+  return Number.isFinite(time) ? new Date(time).toLocaleString("ar") : iso;
+}
+
+export function SalesReturnsWorkspace() {
+  const { sales, returns, loading, error, refreshSales, refreshReturns } = useOpsLive();
+  const [selected, setSelected] = useState<PosInvoice | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setSelected(null);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const lines = useMemo(() => (selected ? returnableItems(selected, returns) : []), [selected, returns]);
+
+  return (
+    <AppShell title="صفحة المبيعات والمرتجعات">
+      {error ? (
+        <p role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className="mb-4 rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-800">
+          {notice}
+        </p>
+      ) : null}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="rounded-2xl border border-zinc-200 bg-white p-4">
+          <h2 className="text-base font-semibold">فواتير المبيعات</h2>
+          {loading && sales.length === 0 ? (
+            <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل المبيعات...</p>
+          ) : sales.length === 0 ? (
+            <p className="mt-4 text-sm text-zinc-600">لا توجد فواتير مكتملة بعد.</p>
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {sales.map((sale) => {
+                const remaining = returnableItems(sale, returns);
+                return (
+                  <li key={sale.id} className="rounded-2xl border border-zinc-200 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">{sale.invoice_number}</p>
+                        <p className="mt-1 text-sm text-zinc-600">{formatWhen(sale.created_at)}</p>
+                      </div>
+                      <p className="text-base font-semibold tabular-nums">{formatMinor(sale.total_minor)}</p>
+                    </div>
+                    <p className="mt-2 text-sm text-zinc-700">الدفع: {PAYMENT_LABELS[sale.payment_method]}</p>
+                    <ul className="mt-3 space-y-1 text-sm text-zinc-700">
+                      {sale.items.map((item) => (
+                        <li key={`${sale.id}-${item.product_id}`} className="flex justify-between gap-3">
+                          <span>{item.name}</span>
+                          <span className="tabular-nums">
+                            {formatQty(item.qty_milli)} × {formatMinor(item.unit_price_minor)} = {formatMinor(cartLineTotal(item))}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-zinc-500">
+                        {sale.sync_status === "synced" ? "متزامن" : sale.sync_status === "failed" ? "بانتظار إعادة المزامنة" : "محفوظ محلياً"}
+                      </p>
+                      {remaining.length > 0 ? (
+                        <button type="button" className="btn-pos min-h-11" onClick={() => setSelected(sale)}>
+                          إرجاع
+                        </button>
+                      ) : (
+                        <p className="text-sm text-zinc-600">مُرجَع بالكامل</p>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+        <section className="rounded-2xl border border-zinc-200 bg-white p-4">
+          <h2 className="text-base font-semibold">سجل المرتجعات</h2>
+          {loading && returns.length === 0 ? (
+            <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل المرتجعات...</p>
+          ) : returns.length === 0 ? (
+            <p className="mt-4 text-sm text-zinc-600">لا توجد مرتجعات بعد.</p>
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {returns.map((entry) => (
+                <li key={entry.id} className="rounded-2xl border border-zinc-200 p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold">مرتجع {entry.invoice_number}</p>
+                      <p className="mt-1 text-sm text-zinc-600">{formatWhen(entry.created_at)}</p>
+                    </div>
+                    <p className="text-base font-semibold tabular-nums">{formatMinor(entry.total_minor)}</p>
+                  </div>
+                  <ul className="mt-3 space-y-1 text-sm text-zinc-700">
+                    {entry.items.map((item) => (
+                      <li key={`${entry.id}-${item.product_id}`} className="flex justify-between gap-3">
+                        <span>{item.name}</span>
+                        <span className="tabular-nums">
+                          {formatQty(item.qty_milli)} · {formatMinor(cartLineTotal(item))}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-3 text-xs text-zinc-500">
+                    {entry.sync_status === "synced" ? "متزامن" : entry.last_error || "محفوظ محلياً وستتم المزامنة تلقائياً"}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+      <ReturnDrawer
+        open={selected !== null}
+        sale={selected}
+        lines={lines}
+        onClose={() => setSelected(null)}
+        onSaved={(entry) => {
+          setNotice(`حُفظ المرتجع وأُعيد المخزون لفواتير ${entry.invoice_number}.`);
+          void refreshSales();
+          void refreshReturns();
+        }}
+      />
+    </AppShell>
+  );
+}

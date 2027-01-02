@@ -51,6 +51,37 @@ export function deductStockOnce<T extends StockRecord>(
   };
 }
 
+export function restoreStockOnce<T extends StockRecord>(
+  products: T[],
+  items: StockItem[],
+  appliedKeys: ReadonlySet<string>,
+  idempotencyKey: string,
+  now: string,
+): { products: T[]; applied: boolean } {
+  if (!idempotencyKey || appliedKeys.has(idempotencyKey)) {
+    return { products, applied: false };
+  }
+  const restored = new Map<string, number>();
+  for (const item of items) {
+    restored.set(item.product_id, (restored.get(item.product_id) ?? 0) + item.qty_milli);
+  }
+  return {
+    applied: true,
+    products: products.map((product) => {
+      const qty = restored.get(product.id);
+      if (!qty) {
+        return product;
+      }
+      return {
+        ...product,
+        stock_milli: product.stock_milli + qty,
+        updated_at: now,
+        stock_updated_at: now,
+      };
+    }),
+  };
+}
+
 export function mirroredStockQuantity(value: string): { stock: string; quantity: string } {
   return { stock: value, quantity: value };
 }

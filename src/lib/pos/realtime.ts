@@ -1,6 +1,6 @@
 import { createClient } from "@/lib/supabase/client";
 
-const TABLES = ["products", "sales", "held_invoices"] as const;
+const TABLES = ["products", "sales", "held_invoices", "returns", "expenses"] as const;
 
 export function subscribePosRealtime(onChange: (table: (typeof TABLES)[number]) => void): () => void {
   const supabase = createClient();

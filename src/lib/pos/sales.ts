@@ -74,9 +74,11 @@ function salePayload(invoice: PosInvoice) {
     transfer_paid: invoice.split ? minorToDecimalString(invoice.split.transfer_minor) : invoice.payment_method === "transfer" ? minorToDecimalString(invoice.paid_minor) : "0.000",
     items: invoice.items.map((item) => ({
       product_id: item.product_id,
+      name: item.name,
       qty: milliToQtyString(item.qty_milli),
       quantity: milliToQtyString(item.qty_milli),
       unit_price: minorToDecimalString(item.unit_price_minor),
+      wholesale_price: minorToDecimalString(item.wholesale_price_minor ?? 0),
       line_total: minorToDecimalString(cartLineTotal(item)),
     })),
   };

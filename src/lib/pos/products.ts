@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/client";
 import { idbGet, idbGetAll, idbPutAll, persistStockDeduction, POS_PRODUCTS, STOCK_APPLIED } from "@/lib/pos/idb";
 import { majorToMinor, milliToQtyString, qtyToMilli } from "@/lib/pos/money";
 import { notifyProductsChanged } from "@/lib/products/bus";
-import { deductStockOnce, mirroredStockQuantity, shouldKeepLocalStock } from "@/lib/products/stock";
+import { deductStockOnce, mirroredStockQuantity, restoreStockOnce, shouldKeepLocalStock } from "@/lib/products/stock";
 import type { CartItem, PosProduct } from "@/lib/pos/types";
 
 function asText(value: unknown): string {
@@ -134,6 +134,49 @@ export async function applySaleStockOnce(
   }
   notifyProductsChanged();
   return deducted.products;
+}
+
+export function returnStockKey(idempotencyKey: string): string {
+  return `return:${idempotencyKey}`;
+}
+
+export async function applyReturnStockOnce(
+  idempotencyKey: string,
+  items: CartItem[],
+): Promise<PosProduct[]> {
+  const key = returnStockKey(idempotencyKey);
+  const already = await idbGet<{ idempotency_key: string }>(STOCK_APPLIED, key);
+  const current = await loadLocalProducts();
+  if (already) {
+    return current;
+  }
+  const now = new Date().toISOString();
+  const restored = restoreStockOnce(current, items, new Set(), key, now);
+  if (!restored.applied) {
+    return current;
+  }
+  const existing = await idbGetAll<Record<string, unknown>>(POS_PRODUCTS);
+  const previous = new Map(existing.map((row) => [asText(row.id), row]));
+  const records = restored.products.map((product) =>
+    withMirroredStock(
+      {
+        ...(previous.get(product.id) ?? {}),
+        ...product,
+        sale_price_minor: product.sale_price_minor,
+        price_minor: product.sale_price_minor,
+        wholesale_price_minor: product.wholesale_price_minor ?? 0,
+        updated_at: product.updated_at || now,
+        stock_updated_at: product.stock_updated_at || now,
+      },
+      product.stock_milli,
+    ),
+  );
+  const wrote = await persistStockDeduction(key, records);
+  if (!wrote) {
+    return loadLocalProducts();
+  }
+  notifyProductsChanged();
+  return restored.products;
 }
 
 export async function fetchCloudProducts(pinnedIds: ReadonlySet<string>): Promise<PosProduct[]> {

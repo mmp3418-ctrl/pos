@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { deductStockOnce, mirroredStockQuantity, shouldKeepLocalStock } from "./stock.ts";
+import { deductStockOnce, mirroredStockQuantity, restoreStockOnce, shouldKeepLocalStock } from "./stock.ts";
 
 test("the same sale key never deducts stock twice", () => {
   const products = [{ id: "p1", stock_milli: 5000, updated_at: "2026-01-01T00:00:00.000Z" }];
@@ -27,4 +27,15 @@ test("a fresher local deduction is not overwritten by a stale pull", () => {
 
 test("stock and quantity stay equal in the upsert payload", () => {
   assert.deepEqual(mirroredStockQuantity("12.000"), { stock: "12.000", quantity: "12.000" });
+});
+
+test("the same return key never restocks twice", () => {
+  const products = [{ id: "p1", stock_milli: 3000 }];
+  const items = [{ product_id: "p1", qty_milli: 2000 }];
+  const first = restoreStockOnce(products, items, new Set(), "return-1", "2026-01-03T00:00:00.000Z");
+  assert.equal(first.applied, true);
+  assert.equal(first.products[0]?.stock_milli, 5000);
+  const second = restoreStockOnce(first.products, items, new Set(["return-1"]), "return-1", "2026-01-03T00:00:01.000Z");
+  assert.equal(second.applied, false);
+  assert.equal(second.products[0]?.stock_milli, 5000);
 });
