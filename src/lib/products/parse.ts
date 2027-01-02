@@ -1,4 +1,4 @@
-import type { CatalogProduct, ProductDraft, ProductFieldErrors } from "./types";
+import type { BarcodeSource, CatalogProduct, ProductDraft, ProductFieldErrors } from "./types";
 
 const NAME_PLACEHOLDERS = new Set(["منتج بدون اسم", "بدون اسم", "صنف"]);
 const CURRENCY_SCALE = 3;
@@ -37,6 +37,14 @@ function toMinorUnits(value: string, scale: number): number | null {
 
 export function normalizeProductName(value: string): string {
   return value.replace(/\s+/g, " ").trim();
+}
+
+function normalizeDraftBarcode(value: string): string {
+  return value.replace(/[\r\n\t]+/g, "").replace(/\s+/g, " ").trim();
+}
+
+function draftBarcodeSource(value: unknown, fallback: BarcodeSource | null): BarcodeSource | null {
+  return value === "generated" || value === "scanned" || value === "manual" ? value : fallback;
 }
 
 export function isPlaceholderProductName(value: string): boolean {
@@ -87,7 +95,12 @@ export function validateProductDraft(draft: ProductDraft): {
     errors.stock = stock.empty ? "الكمية مطلوبة." : "أدخل كمية رقمية صحيحة أكبر من أو تساوي صفراً.";
   }
 
-  if (errors.name || errors.price || errors.wholesale_price || errors.stock || !price.ok || !wholesale.ok || !stock.ok) {
+  const barcode = normalizeDraftBarcode(draft.barcode ?? "");
+  if (barcode && barcode.length < 3) {
+    errors.barcode = "الباركود قصير جداً.";
+  }
+
+  if (errors.name || errors.price || errors.wholesale_price || errors.stock || errors.barcode || !price.ok || !wholesale.ok || !stock.ok) {
     return { errors };
   }
 
@@ -95,6 +108,8 @@ export function validateProductDraft(draft: ProductDraft): {
     errors,
     product: {
       name,
+      barcode: barcode || null,
+      barcode_source: barcode ? draftBarcodeSource(draft.barcode_source, "manual") : null,
       price_minor: price.minor,
       wholesale_price_minor: wholesale.minor,
       stock_milli: stock.minor,

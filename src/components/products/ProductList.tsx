@@ -13,6 +13,8 @@ function syncHint(status: CatalogProduct["sync_status"]): string | null {
   return null;
 }
 
+const ROW = "grid grid-cols-[minmax(7rem,1.6fr)_minmax(6rem,1.2fr)_5.5rem_5.5rem_5rem] items-center gap-2 px-2 py-3 text-start";
+
 export function ProductList({
   products,
   selectedId,
@@ -39,29 +41,49 @@ export function ProductList({
         <p className="mt-4 text-sm leading-6 text-[var(--muted)]">لا توجد منتجات بعد. أضف المنتج الأول من النموذج.</p>
       ) : null}
       {products.length > 0 ? (
-        <ul className="mt-4 divide-y divide-[var(--border)]">
-          {products.map((product) => {
-            const active = product.id === selectedId;
-            const hint = syncHint(product.sync_status);
-            return (
-              <li key={product.id}>
-                <button
-                  type="button"
-                  onClick={() => onEdit(product)}
-                  className={`flex w-full flex-col gap-1 rounded-xl px-2 py-3 text-start ${active ? "bg-[var(--workspace)]" : ""}`}
-                >
-                  <span className="font-medium text-[var(--ink)]">{product.name}</span>
-                  <span className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums text-[var(--muted)]">
-                    <span>السعر {formatMinor(product.price_minor)}</span>
-                    <span>الجملة {formatMinor(product.wholesale_price_minor)}</span>
-                    <span>الكمية {formatQty(product.stock_milli)}</span>
-                    {hint ? <span>{hint}</span> : null}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="mt-4 overflow-x-auto">
+          <div className="min-w-[32rem]" role="table">
+            <div className={`${ROW} border-b border-[var(--border)] text-xs font-medium text-[var(--muted)]`} role="row">
+              <span role="columnheader">الصنف</span>
+              <span role="columnheader">الباركود</span>
+              <span role="columnheader">السعر</span>
+              <span role="columnheader">الجملة</span>
+              <span role="columnheader">الكمية</span>
+            </div>
+            <ul className="divide-y divide-[var(--border)]">
+              {products.map((product) => {
+                const active = product.id === selectedId;
+                const hint = syncHint(product.sync_status);
+                return (
+                  <li key={product.id} role="row">
+                    <button
+                      type="button"
+                      onClick={() => onEdit(product)}
+                      className={`${ROW} w-full rounded-xl ${active ? "bg-[var(--workspace)]" : ""}`}
+                    >
+                      <span className="min-w-0" role="cell">
+                        <span className="block truncate font-medium text-[var(--ink)]">{product.name}</span>
+                        {hint ? <span className="mt-0.5 block text-xs text-[var(--muted)]">{hint}</span> : null}
+                      </span>
+                      <span className="truncate font-mono text-xs tracking-wide text-[var(--ink)]" dir="ltr" role="cell">
+                        {product.barcode || "—"}
+                      </span>
+                      <span className="tabular-nums" role="cell">
+                        {formatMinor(product.price_minor)}
+                      </span>
+                      <span className="tabular-nums" role="cell">
+                        {formatMinor(product.wholesale_price_minor)}
+                      </span>
+                      <span className="tabular-nums" role="cell">
+                        {formatQty(product.stock_milli)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
       ) : null}
     </section>
   );

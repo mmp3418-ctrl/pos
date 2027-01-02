@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/client";
 import { newId } from "@/lib/pos/id";
 import { idbClearStores, idbDeleteMissing, idbGetAll, idbPut, POS_PRODUCTS } from "@/lib/pos/idb";
 import { majorToMinor, milliToQtyString, minorToDecimalString } from "@/lib/pos/money";
+import { asBarcodeSource, normalizeBarcode } from "@/lib/products/barcode";
 import { notifyProductsChanged } from "@/lib/products/bus";
 import { isPlaceholderProductName, normalizeProductName, validateProductDraft } from "@/lib/products/parse";
 import { mirroredStockQuantity, shouldKeepLocalStock } from "@/lib/products/stock";
@@ -59,13 +60,15 @@ function readName(row: Record<string, unknown>, fallback: string | null): string
 
 export function toDraft(product: CatalogProduct | null): ProductDraft {
   if (!product) {
-    return { name: "", price: "", wholesale_price: "", stock: "" };
+    return { name: "", price: "", wholesale_price: "", stock: "", barcode: "", barcode_source: "" };
   }
   return {
     name: product.name,
     price: minorToDecimalString(product.price_minor).replace(/\.?0+$/, "") || "0",
     wholesale_price: minorToDecimalString(product.wholesale_price_minor).replace(/\.?0+$/, "") || "0",
     stock: milliToQtyString(product.stock_milli).replace(/\.?0+$/, "") || "0",
+    barcode: product.barcode ?? "",
+    barcode_source: product.barcode_source ?? "",
   };
 }
 
@@ -85,9 +88,12 @@ function toCatalog(row: Record<string, unknown>, previous?: CatalogProduct | nul
     return null;
   }
   const sync = row.sync_status;
+  const barcode = normalizeBarcode(asText(row.barcode) || previous?.barcode || "") || null;
   return {
     id,
     name,
+    barcode,
+    barcode_source: asBarcodeSource(row.barcode_source ?? row.source, previous?.barcode_source ?? (barcode ? "manual" : null)),
     price_minor,
     wholesale_price_minor,
     stock_milli,
@@ -103,7 +109,8 @@ function toLocalRecord(product: CatalogProduct, existing?: Record<string, unknow
     ...existing,
     id: product.id,
     name: product.name,
-    barcode: existing?.barcode ?? null,
+    barcode: product.barcode ?? existing?.barcode ?? null,
+    barcode_source: product.barcode_source ?? existing?.barcode_source ?? null,
     sku: existing?.sku ?? null,
     sale_price_minor: product.price_minor,
     price_minor: product.price_minor,
@@ -154,6 +161,8 @@ function rpcPayload(product: CatalogProduct) {
   return {
     id: product.id,
     name: product.name,
+    barcode: product.barcode,
+    barcode_source: product.barcode_source,
     price,
     wholesale_price,
     stock: qty.stock,
@@ -161,9 +170,13 @@ function rpcPayload(product: CatalogProduct) {
   };
 }
 
-function isMissingRpc(error: { message?: string; code?: string } | null): boolean {
+function isMissingNamedRpc(error: { message?: string; code?: string } | null, functionName: string): boolean {
   const message = error?.message?.toLowerCase() ?? "";
-  return error?.code === "PGRST202" || (message.includes("could not find the function") && message.includes("pos_upsert_product_simple"));
+  return error?.code === "PGRST202" || (message.includes("could not find the function") && message.includes(functionName.toLowerCase()));
+}
+
+function isMissingRpc(error: { message?: string; code?: string } | null): boolean {
+  return isMissingNamedRpc(error, "pos_upsert_product_simple");
 }
 
 async function invokeUpsert(product: CatalogProduct) {
@@ -176,6 +189,8 @@ async function invokeUpsert(product: CatalogProduct) {
     p_wholesale_price: payload.wholesale_price,
     p_stock: payload.stock,
     p_quantity: payload.quantity,
+    p_barcode: payload.barcode,
+    p_barcode_source: payload.barcode_source,
   });
   if (!named.error) {
     return named;
@@ -188,6 +203,50 @@ async function invokeUpsert(product: CatalogProduct) {
     return named;
   }
   return client.rpc("pos_upsert_product_simple", { payload });
+}
+
+async function invokeBarcodeUpsert(product: CatalogProduct): Promise<{ ok: true } | { skipped: true } | { error: string }> {
+  if (!product.barcode) {
+    return { skipped: true };
+  }
+  const client = createClient();
+  const payload = {
+    id: product.id,
+    barcode: product.barcode,
+    barcode_source: product.barcode_source,
+  };
+  try {
+    const named = await client.rpc("pos_upsert_product_barcode", {
+      p_id: payload.id,
+      p_barcode: payload.barcode,
+      p_barcode_source: payload.barcode_source,
+      p_payload: payload,
+    });
+    if (!named.error) {
+      return { ok: true };
+    }
+    if (isMissingNamedRpc(named.error, "pos_upsert_product_barcode")) {
+      return { skipped: true };
+    }
+    const withPayload = await client.rpc("pos_upsert_product_barcode", { p_payload: payload });
+    if (!withPayload.error) {
+      return { ok: true };
+    }
+    if (isMissingNamedRpc(withPayload.error, "pos_upsert_product_barcode")) {
+      return { skipped: true };
+    }
+    const fallback = await client.rpc("pos_upsert_product_barcode", { payload });
+    if (!fallback.error) {
+      return { ok: true };
+    }
+    if (isMissingNamedRpc(fallback.error, "pos_upsert_product_barcode")) {
+      return { skipped: true };
+    }
+    return { error: fallback.error.message || named.error.message || "تعذر حفظ الباركود." };
+  } catch (error) {
+    console.warn("pos_upsert_product_barcode failed", error instanceof Error ? error.name : "unknown");
+    return { error: "تعذر حفظ الباركود. ستتم إعادة المحاولة تلقائياً." };
+  }
 }
 
 export async function syncCatalogProduct(product: CatalogProduct): Promise<CatalogProduct> {
@@ -208,11 +267,23 @@ export async function syncCatalogProduct(product: CatalogProduct): Promise<Catal
           await writeLocal(failed);
           return failed;
         }
+        const barcodeRpc = await invokeBarcodeUpsert(working);
+        if ("error" in barcodeRpc) {
+          const failed: CatalogProduct = {
+            ...working,
+            sync_status: "failed",
+            last_error: barcodeRpc.error,
+          };
+          await writeLocal(failed);
+          return failed;
+        }
         const body = asRecord(Array.isArray(result.data) ? result.data[0] : result.data);
         const synced = toCatalog({ ...rpcPayload(working), ...(body ?? {}) }, working) ?? working;
         const saved: CatalogProduct = {
           ...synced,
           name: working.name,
+          barcode: working.barcode,
+          barcode_source: working.barcode_source,
           price_minor: working.price_minor,
           wholesale_price_minor: working.wholesale_price_minor,
           stock_milli: working.stock_milli,
@@ -265,19 +336,24 @@ export async function flushPendingCatalog(): Promise<CatalogProduct[]> {
 
 async function fetchCloudCatalog(): Promise<CatalogProduct[]> {
   const client = createClient();
-  const primary = await client
-    .from("products")
-    .select("id, name, price, wholesale_price, stock, quantity, updated_at")
-    .order("name");
-  const rows = primary.error
-    ? await client.from("products").select("id, name, sale_price, wholesale_price, stock_qty, quantity, stock")
-    : primary;
-  if (rows.error) {
-    throw new Error(rows.error.message || "تعذر تحميل المنتجات من السحابة.");
+  const selects = [
+    "id, name, price, wholesale_price, stock, quantity, barcode, barcode_source, updated_at",
+    "id, name, price, wholesale_price, stock, quantity, barcode, updated_at",
+    "id, name, price, wholesale_price, stock, quantity, updated_at",
+    "id, name, sale_price, wholesale_price, stock_qty, quantity, stock, barcode, barcode_source",
+    "id, name, sale_price, wholesale_price, stock_qty, quantity, stock",
+  ];
+  let lastError: { message?: string } | null = null;
+  for (const columns of selects) {
+    const query = await client.from("products").select(columns).order("name");
+    if (!query.error) {
+      return (query.data ?? [])
+        .map((row) => toCatalog(row as unknown as Record<string, unknown>))
+        .filter((row): row is CatalogProduct => row !== null);
+    }
+    lastError = query.error;
   }
-  return (rows.data ?? [])
-    .map((row) => toCatalog(row as Record<string, unknown>))
-    .filter((row): row is CatalogProduct => row !== null);
+  throw new Error(lastError?.message || "تعذر تحميل المنتجات من السحابة.");
 }
 
 export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[], wipeMissing = false): CatalogProduct[] {
@@ -296,6 +372,8 @@ export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[], 
       byId.set(product.id, {
         ...product,
         name: current.name && !isPlaceholderProductName(current.name) ? current.name : product.name,
+        barcode: current.barcode ?? product.barcode,
+        barcode_source: current.barcode_source ?? product.barcode_source,
         stock_milli: current.stock_milli,
         updated_at: current.updated_at,
         wholesale_price_minor: current.wholesale_price_minor,
@@ -309,6 +387,8 @@ export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[], 
     byId.set(product.id, {
       ...product,
       name,
+      barcode: product.barcode ?? current?.barcode ?? null,
+      barcode_source: product.barcode_source ?? current?.barcode_source ?? null,
       stock_milli: product.stock_milli,
       price_minor: product.price_minor,
       wholesale_price_minor: product.wholesale_price_minor,
@@ -347,6 +427,38 @@ export async function pullCloudCatalog(): Promise<CatalogProduct[]> {
   }
 }
 
+export function findDuplicateBarcode(products: CatalogProduct[], barcode: string, excludeId?: string | null): CatalogProduct | null {
+  const needle = normalizeBarcode(barcode).toLowerCase();
+  if (!needle) {
+    return null;
+  }
+  return (
+    products.find((product) => product.id !== excludeId && (product.barcode ?? "").trim().toLowerCase() === needle) ?? null
+  );
+}
+
+async function remoteBarcodeTaken(barcode: string, excludeId?: string | null): Promise<boolean> {
+  const needle = normalizeBarcode(barcode);
+  if (!needle || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+    return false;
+  }
+  try {
+    const client = createClient();
+    const query = await client.from("products").select("id, barcode").eq("barcode", needle).limit(8);
+    if (query.error) {
+      return false;
+    }
+    return (query.data ?? []).some((row) => {
+      const body = row as Record<string, unknown>;
+      const id = asText(body.id);
+      return Boolean(id) && id !== excludeId && normalizeBarcode(asText(body.barcode)).toLowerCase() === needle.toLowerCase();
+    });
+  } catch (error) {
+    console.warn("barcode duplicate lookup failed", error instanceof Error ? error.name : "unknown");
+    return false;
+  }
+}
+
 export async function upsertProductFromDraft(
   draft: ProductDraft,
   existingId?: string | null,
@@ -355,10 +467,19 @@ export async function upsertProductFromDraft(
   if (!parsed.product) {
     return { errors: parsed.errors };
   }
+  const barcode = parsed.product.barcode;
+  if (barcode) {
+    const local = await loadLocalCatalog();
+    if (findDuplicateBarcode(local, barcode, existingId) || (await remoteBarcodeTaken(barcode, existingId))) {
+      return { errors: { barcode: "هذا الباركود مستخدم لصنف آخر." } };
+    }
+  }
   const now = new Date().toISOString();
   const product: CatalogProduct = {
     id: existingId || newId(),
     name: parsed.product.name,
+    barcode,
+    barcode_source: parsed.product.barcode_source,
     price_minor: parsed.product.price_minor,
     wholesale_price_minor: parsed.product.wholesale_price_minor,
     stock_milli: parsed.product.stock_milli,

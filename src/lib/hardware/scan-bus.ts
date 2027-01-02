@@ -1,6 +1,18 @@
 export const SCAN_EVENT = "manzuma.h600-scan";
 export const SCAN_STORAGE_KEY = "manzuma.h600-last-scan.v1";
 
+export type ScanTarget = "global" | "product-form";
+
+let scanTarget: ScanTarget = "global";
+
+export function setScanTarget(target: ScanTarget) {
+  scanTarget = target;
+}
+
+export function getScanTarget(): ScanTarget {
+  return scanTarget;
+}
+
 export type LastScan = {
   code: string;
   at: string;

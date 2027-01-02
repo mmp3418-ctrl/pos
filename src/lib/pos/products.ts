@@ -182,17 +182,21 @@ export async function applyReturnStockOnce(
 
 export async function fetchCloudProducts(pinnedIds: ReadonlySet<string>): Promise<PosProduct[]> {
   const client = createClient();
-  const query = await client
-    .from("products")
-    .select("id, name, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at")
-    .order("name");
-  const rows = query.error
-    ? await client.from("products").select("id, name, sale_price, wholesale_price, stock_qty, stock, quantity, is_pinned, is_active, updated_at")
-    : query;
-  if (rows.error) {
-    throw new Error(rows.error.message || query.error?.message || "تعذر تحميل المنتجات من السحابة.");
+  const selects = [
+    "id, name, barcode, sku, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
+    "id, name, barcode, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
+    "id, name, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
+    "id, name, sale_price, wholesale_price, stock_qty, stock, quantity, is_pinned, is_active, updated_at",
+  ];
+  let lastError: { message?: string } | null = null;
+  for (const columns of selects) {
+    const query = await client.from("products").select(columns).order("name");
+    if (!query.error) {
+      return (query.data ?? []).map((row) => mapProductRow(row as unknown as Record<string, unknown>, pinnedIds));
+    }
+    lastError = query.error;
   }
-  return (rows.data ?? []).map((row) => mapProductRow(row as Record<string, unknown>, pinnedIds));
+  throw new Error(lastError?.message || "تعذر تحميل المنتجات من السحابة.");
 }
 
 export function mergeProducts(
@@ -210,6 +214,8 @@ export function mergeProducts(
       byId.set(product.id, {
         ...product,
         name: current.name || product.name,
+        barcode: current.barcode ?? product.barcode,
+        sku: current.sku ?? product.sku,
         stock_milli: hold !== undefined ? Math.min(current.stock_milli, hold) : current.stock_milli,
         wholesale_price_minor: current.wholesale_price_minor ?? product.wholesale_price_minor,
         updated_at: current.updated_at,
@@ -221,6 +227,8 @@ export function mergeProducts(
     const stock = hold !== undefined ? Math.min(product.stock_milli, hold) : product.stock_milli;
     byId.set(product.id, {
       ...product,
+      barcode: product.barcode ?? current?.barcode ?? null,
+      sku: product.sku ?? current?.sku ?? null,
       stock_milli: stock,
       is_pinned: product.is_pinned || current?.is_pinned === true,
     });

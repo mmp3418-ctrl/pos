@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { useShell } from "@/components/shell/ShellProvider";
 import { agentOrigin } from "@/lib/hardware/usb-detect";
 import { emptyScanBuffer, ingestScanKey, isEditableTarget } from "@/lib/hardware/scanner-capture";
-import { publishScan } from "@/lib/hardware/scan-bus";
+import { getScanTarget, publishScan } from "@/lib/hardware/scan-bus";
 import { readStoreSettings, SETTINGS_EVENT } from "@/lib/settings/storage";
 import type { ScannerCaptureMode } from "@/lib/settings/types";
 import type { PageKey } from "@/lib/settings/permissions";
@@ -70,6 +70,9 @@ export function BarcodeCapture({ page }: { page?: PageKey | "dashboard" }) {
         if (queryRef.current === published.code || queryRef.current.endsWith(published.code)) {
           setQueryRef.current("");
         }
+        return;
+      }
+      if (page === "products" && getScanTarget() === "product-form") {
         return;
       }
       if (page === "products" || page === "sales") {

@@ -103,7 +103,12 @@ function ProductsBody() {
     if (!query) {
       return true;
     }
-    return product.name.includes(query) || product.name.toLowerCase().includes(query.toLowerCase());
+    const needle = query.toLowerCase();
+    return (
+      product.name.includes(query) ||
+      product.name.toLowerCase().includes(needle) ||
+      (product.barcode ?? "").toLowerCase().includes(needle)
+    );
   });
 
   return (
