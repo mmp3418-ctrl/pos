@@ -1,57 +1,118 @@
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-
-import { POS_SESSION_COOKIE, decodePosSession, homePathFor, judgeSession, type PosUser } from "@/lib/auth/pos-user";
-import { listPosUsers } from "@/lib/data/pos-users";
-import { loadStoreSettings } from "@/lib/data/settings";
-import { createClient } from "@/lib/supabase/server";
-import type { Shift, StoreSettings, UserRole } from "@/types/database";
-
-export type SessionProfile = Pick<PosUser, "id" | "full_name" | "role" | "is_active">;
-
-export type StoreBranding = Pick<
-  StoreSettings,
-  "store_name" | "logo_url" | "currency_code"
->;
-
-export type DashboardSession = {
-  profile: SessionProfile;
-  store: StoreBranding;
-  activeShift: Pick<Shift, "id" | "opened_at" | "status"> | null;
+export type PosUser = {
+  id: string;
+  username: string;
+  full_name: string | null;
+  role: "admin" | "cashier";
 };
 
-/** Confirms the session against the database, falling back to it when unreachable. */
-export async function getAuthenticatedProfile(): Promise<PosUser | null> {
-  const cookieStore = await cookies();
-  const session = decodePosSession(cookieStore.get(POS_SESSION_COOKIE)?.value);
-  if (!session) {
+export type PosSession = {
+  user: PosUser;
+  token: string | null;
+  signed_in_at: string;
+};
+
+export const SESSION_STORAGE_KEY = "manzuma.pos-session.v1";
+export const SESSION_COOKIE = "manzuma_pos";
+export const SESSION_EVENT = "manzuma.pos-session-changed";
+export const POS_SESSION_HEADER = "x-pos-session";
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+export function parseSession(value: unknown): PosSession | null {
+  const body = asRecord(value);
+  const userBody = asRecord(body?.user) ?? body;
+  if (!body || !userBody) {
     return null;
   }
+  const id = typeof userBody.id === "string" ? userBody.id : typeof body.user_id === "string" ? body.user_id : "";
+  const username = typeof userBody.username === "string" ? userBody.username.trim() : "";
+  if (!id || !username) {
+    return null;
+  }
+  const tokenValue = body.token ?? body.session_token ?? asRecord(body.session)?.token;
+  return {
+    user: {
+      id,
+      username,
+      full_name: typeof userBody.full_name === "string" ? userBody.full_name : null,
+      role: userBody.role === "cashier" ? "cashier" : "admin",
+    },
+    token: typeof tokenValue === "string" && tokenValue ? tokenValue : null,
+    signed_in_at: typeof body.signed_in_at === "string" ? body.signed_in_at : new Date().toISOString(),
+  };
+}
 
+function readCookie(): string | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const prefix = `${SESSION_COOKIE}=`;
+  const match = document.cookie.split("; ").find((part) => part.startsWith(prefix));
+  return match ? decodeURIComponent(match.slice(prefix.length)) : null;
+}
+
+function writeCookie(raw: string, maxAge: number): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${SESSION_COOKIE}=${encodeURIComponent(raw)}; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`;
+}
+
+export function readSession(): PosSession | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
   try {
-    const result = await listPosUsers(await createClient());
-    if (!result.ok) {
-      return session.user;
+    const stored = parseSession(JSON.parse(window.sessionStorage.getItem(SESSION_STORAGE_KEY) ?? "null"));
+    if (stored) {
+      return stored;
     }
-    const verdict = judgeSession(result.users, session.user.id);
-    return verdict.status === "active" ? verdict.user : verdict.status === "revoked" ? null : session.user;
-  } catch (cause) {
-    console.warn("session check unavailable", cause instanceof Error ? cause.name : "unknown");
-    return session.user;
+  } catch (error) {
+    console.warn("session storage unreadable", error);
+  }
+  try {
+    const cookie = readCookie();
+    return cookie ? parseSession(JSON.parse(cookie)) : null;
+  } catch (error) {
+    console.warn("session cookie unreadable", error);
+    return null;
   }
 }
 
-export async function requireRole(allowed: UserRole[]): Promise<PosUser> {
-  const profile = await getAuthenticatedProfile();
-
-  if (!profile?.is_active) {
-    redirect("/login");
+export function saveSession(session: PosSession): void {
+  const raw = JSON.stringify(session);
+  try {
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, raw);
+  } catch (error) {
+    console.warn("session could not be saved", error);
   }
+  writeCookie(raw, 60 * 60 * 24 * 30);
+  window.dispatchEvent(new Event(SESSION_EVENT));
+}
 
-  if (!allowed.includes(profile.role)) {
-    const settings = await loadStoreSettings(await createClient());
-    redirect(homePathFor(profile, settings.enabled_routes));
+export function clearSession(): void {
+  try {
+    window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch (error) {
+    console.warn("session could not be cleared", error);
   }
+  writeCookie("", 0);
+  window.dispatchEvent(new Event(SESSION_EVENT));
+}
 
-  return profile;
+export function sessionToken(): string | null {
+  return readSession()?.token ?? null;
+}
+
+export function patchSessionUser(user: Partial<PosUser>): PosSession | null {
+  const session = readSession();
+  if (!session) {
+    return null;
+  }
+  const next = { ...session, user: { ...session.user, ...user } };
+  saveSession(next);
+  return next;
 }

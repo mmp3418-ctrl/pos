@@ -7,7 +7,6 @@ type EnvSource = Record<string, string | undefined>;
 
 const URL_VAR = "NEXT_PUBLIC_SUPABASE_URL";
 const KEY_VAR = "NEXT_PUBLIC_SUPABASE_ANON_KEY";
-export const INSTANCE_VAR = "NEXT_PUBLIC_INSTANCE_ID";
 
 /** Hosting dashboards keep quotes that .env files would strip. */
 function clean(value: string | undefined): string {
@@ -54,10 +53,6 @@ export function resolveSupabaseEnv(env: EnvSource): {
     vars: { NEXT_PUBLIC_SUPABASE_URL: url, NEXT_PUBLIC_SUPABASE_ANON_KEY: key },
     missing: [...(url ? [] : [URL_VAR]), ...(key ? [] : [KEY_VAR])],
   };
-}
-
-export function hasInstanceId(env: EnvSource): boolean {
-  return clean(env[INSTANCE_VAR]) !== "";
 }
 
 export function getSupabasePublicConfig(): SupabasePublicConfig | null {

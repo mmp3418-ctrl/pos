@@ -1,0 +1,44 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+
+import { readSession } from "@/lib/auth/session";
+import { hydrateBranding, isSetupCompleted, writeBranding } from "@/lib/branding";
+
+export function AuthGate({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const session = readSession();
+    if (!session) {
+      router.replace("/login");
+      return;
+    }
+    writeBranding({ setup_completed: true });
+    setReady(true);
+    void hydrateBranding().then((branding) => {
+      if (cancelled) {
+        return;
+      }
+      if (!isSetupCompleted(branding)) {
+        writeBranding({ ...branding, setup_completed: true });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  if (!ready) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-zinc-50 px-6">
+        <p className="text-sm text-zinc-700">جارٍ التحقق من الجلسة...</p>
+      </main>
+    );
+  }
+
+  return <>{children}</>;
+}

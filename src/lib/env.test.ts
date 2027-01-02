@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { getSupabasePublicConfig, hasInstanceId, resolveSupabaseEnv } from "./env";
+import { getSupabasePublicConfig, resolveSupabaseEnv } from "./env.ts";
 
 const URL_A = "https://aaaaaaaaaaaaaaaaaaaa.supabase.co";
 const URL_B = "https://bbbbbbbbbbbbbbbbbbbb.supabase.co";
@@ -21,8 +21,6 @@ test("only the named variables are read", () => {
   assert.deepEqual(resolveSupabaseEnv({ ...pair(URL_A, KEY), ...others }).vars, pair(URL_A, KEY));
   assert.deepEqual(resolveSupabaseEnv(others).vars, pair("", ""));
   assert.deepEqual(resolveSupabaseEnv({ ...pair(URL_A, "  "), ...others }).missing, ["NEXT_PUBLIC_SUPABASE_ANON_KEY"]);
-  assert.ok(hasInstanceId({ NEXT_PUBLIC_INSTANCE_ID: "shop" }));
-  assert.ok(!hasInstanceId({ NEXT_PUBLIC_INSTANCE_ID: " " }));
 });
 
 test("whitespace, wrapping quotes and trailing slashes are removed", () => {

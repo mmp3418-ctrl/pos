@@ -1,58 +1,74 @@
 import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js";
 
-import { readPosSession } from "@/lib/auth/pos-session";
-import { POS_SESSION_HEADER } from "@/lib/auth/pos-user";
+import { POS_SESSION_HEADER, sessionToken } from "@/lib/auth/session";
 import { requireSupabasePublicConfig } from "@/lib/env";
-import { instanceScoped } from "@/lib/instance";
-import { createGuardedFetch, requestUrl } from "@/lib/supabase/network";
-import type { Database } from "@/types/database";
 
-let client: SupabaseClient<Database> | null = null;
-let syncClient: SupabaseClient | null = null;
+let client: SupabaseClient | null = null;
 
-function withHeaders(init: RequestInit | undefined, mutate: (headers: Headers) => void): RequestInit {
-  const headers = new Headers(init?.headers);
-  mutate(headers);
-  return { ...init, headers };
+function readPosToken(): string | null {
+  const fromSession = sessionToken();
+  if (fromSession) {
+    return fromSession;
+  }
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const fromRaw = (raw: string | null): string | null => {
+    if (!raw) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(raw) as { token?: unknown };
+      return typeof parsed.token === "string" && parsed.token ? parsed.token : null;
+    } catch {
+      try {
+        const parsed = JSON.parse(decodeURIComponent(raw)) as { token?: unknown };
+        return typeof parsed.token === "string" && parsed.token ? parsed.token : null;
+      } catch {
+        return null;
+      }
+    }
+  };
+  try {
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index);
+      if (key?.includes("pos-session")) {
+        const token = fromRaw(window.sessionStorage.getItem(key));
+        if (token) {
+          return token;
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("reading saved POS session failed", error);
+  }
+  const cookie = document.cookie.split("; ").find((part) => part.includes("manzuma_pos="));
+  return cookie ? fromRaw(cookie.slice(cookie.indexOf("=") + 1)) : null;
 }
 
-function fetchWithSession(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const token = readPosSession()?.token;
-  const url = requestUrl(input);
-  if (!token || !url.includes("/rest/v1/")) {
+function fetchWithPosSession(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const token = readPosToken();
+  if (!token) {
     return fetch(input, init);
   }
-  return fetch(input, withHeaders(init, (headers) => headers.set(POS_SESSION_HEADER, token))).then((response) => {
-    // Stale session headers can 401 before SECURITY DEFINER RPCs granted to anon run.
-    if ((response.status === 401 || response.status === 403) && url.includes("/rpc/")) {
-      return fetch(input, withHeaders(init, (headers) => headers.delete(POS_SESSION_HEADER)));
-    }
-    return response;
-  });
+  const headers = new Headers(init?.headers);
+  headers.set(POS_SESSION_HEADER, token);
+  return fetch(input, { ...init, headers });
 }
 
-/** Untyped client for sync work, which handles its own retries and both schema layouts. */
-export function createSyncClient(): SupabaseClient {
-  if (!syncClient) {
-    const { url, anonKey } = requireSupabasePublicConfig();
-    syncClient = createSupabaseClient(url, anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: instanceScoped("manzuma-sync") },
-      db: { retry: false },
-      global: { fetch: createGuardedFetch("sync", fetchWithSession) },
-    });
-  }
-  return syncClient;
-}
-
-export function createClient(): SupabaseClient<Database> {
+/** Browser/server client with URL and anon key only. */
+export function createClient(): SupabaseClient {
   if (!client) {
     const { url, anonKey } = requireSupabasePublicConfig();
-    client = createSupabaseClient<Database>(url, anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: instanceScoped("manzuma") },
-      // The library's own retries would hold the screen for several seconds.
+    client = createSupabaseClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       db: { retry: false },
-      global: { fetch: createGuardedFetch("app", fetchWithSession) },
+      global: { fetch: fetchWithPosSession },
     });
   }
   return client;
+}
+
+export function resetClient(): void {
+  client = null;
 }

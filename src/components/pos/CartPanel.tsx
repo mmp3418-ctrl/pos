@@ -1,400 +1,150 @@
 "use client";
 
-import {
-  Archive,
-  ArrowLeftRight,
-  Banknote,
-  CircleAlert,
-  CreditCard,
-  Minus,
-  Pause,
-  Play,
-  Plus,
-  ReceiptText,
-  ShoppingBag,
-  Split,
-  Wallet,
-  Trash2,
-  X,
-  type LucideIcon,
-} from "lucide-react";
-
-import { Icon } from "@/components/ui/Icon";
-import { formatCurrency } from "@/lib/format";
-import { lineTotalMinor } from "@/lib/pos/cart-math";
-import type { DiscountMode } from "@/lib/pos/discount";
-import type { CartItem, HeldCart, PosCustomer } from "@/lib/pos/types";
-import { formatTaxPercent } from "@/lib/pricing";
-import type { PaymentMethod } from "@/types/database";
-
-type QuickMethod = Extract<PaymentMethod, "cash" | "card" | "transfer" | "credit">;
+import { cartLineTotal } from "@/lib/pos/money";
+import { formatMinor, formatQty } from "@/lib/pos/money";
+import type { CartItem, CartTotals } from "@/lib/pos/types";
 
 type CartPanelProps = {
   items: CartItem[];
-  heldCarts: HeldCart[];
-  discountInput: string;
-  discountMode: DiscountMode;
-  subtotalMinor: number;
-  discountMinor: number;
-  roundingMinor?: number;
-  taxRate?: number;
-  taxMinor?: number;
-  totalMinor: number;
-  currency: string;
-  locale: string;
-  disabled?: boolean;
-  checkoutPending: boolean;
-  error: string | null;
-  priceWarning: string | null;
-  stockByProductId: Record<string, number>;
-  hasLastReceipt: boolean;
-  customers: PosCustomer[];
-  customerId: string;
-  onCustomerChange: (customerId: string) => void;
-  onIncrease: (productId: string) => void;
-  onDecrease: (productId: string) => void;
+  totals: CartTotals;
+  busy: boolean;
+  heldCount: number;
+  notice: string | null;
+  onQty: (productId: string, deltaMilli: number) => void;
   onRemove: (productId: string) => void;
-  onDiscountChange: (value: string) => void;
-  onDiscountModeChange: (mode: DiscountMode) => void;
-  onHold: () => void;
-  onRecall: () => void;
-  onResume: (cartId: string) => void;
-  onLastInvoice: () => void;
-  onPay: (method: QuickMethod) => void;
+  onCash: () => void;
+  onCard: () => void;
+  onTransfer: () => void;
   onSplit: () => void;
-  onCancel: () => void;
-  onOpenDrawer: () => void;
-  onClose?: () => void;
+  onClear: () => void;
+  onHold: () => void;
+  onOpenHeld: () => void;
 };
-
-const PAYMENT_KEYS: Array<{ method: QuickMethod; label: string; icon: LucideIcon }> = [
-  { method: "cash", label: "نقداً", icon: Banknote },
-  { method: "card", label: "بطاقة", icon: CreditCard },
-  { method: "transfer", label: "تحويل", icon: ArrowLeftRight },
-  { method: "credit", label: "آجل", icon: Wallet },
-];
-
-const STEP_BUTTON =
-  "inline-flex size-11 items-center justify-center rounded-xl text-zinc-700 transition-colors duration-150 hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-900/15 disabled:cursor-not-allowed disabled:opacity-40";
 
 export function CartPanel({
   items,
-  heldCarts,
-  discountInput,
-  discountMode,
-  subtotalMinor,
-  discountMinor,
-  roundingMinor = 0,
-  taxRate = 0,
-  taxMinor = 0,
-  totalMinor,
-  currency,
-  locale,
-  disabled,
-  checkoutPending,
-  error,
-  priceWarning,
-  stockByProductId,
-  hasLastReceipt,
-  customers,
-  customerId,
-  onCustomerChange,
-  onIncrease,
-  onDecrease,
+  totals,
+  busy,
+  heldCount,
+  notice,
+  onQty,
   onRemove,
-  onDiscountChange,
-  onDiscountModeChange,
-  onHold,
-  onRecall,
-  onResume,
-  onLastInvoice,
-  onPay,
+  onCash,
+  onCard,
+  onTransfer,
   onSplit,
-  onCancel,
-  onOpenDrawer,
-  onClose,
+  onClear,
+  onHold,
+  onOpenHeld,
 }: CartPanelProps) {
-  const actionsDisabled = Boolean(disabled) || checkoutPending;
-  const checkoutLocked = actionsDisabled || items.length === 0;
-  const money = (minor: number) => formatCurrency(minor, currency, locale);
+  const empty = items.length === 0;
+  const payDisabled = busy || empty;
 
   return (
-    <aside
-      aria-label="السلة"
-      className="@container flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-white text-base text-zinc-900 lg:h-full lg:rounded-2xl lg:border lg:border-zinc-200/80 lg:shadow-xs"
-    >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-zinc-200/80 px-5 py-3 [@media(max-height:820px)]:py-2">
-        <div className="flex items-center gap-1">
-          {onClose ? (
-            <button type="button" onClick={onClose} aria-label="إغلاق السلة" className="btn-icon -ms-2.5">
-              <Icon icon={X} />
-            </button>
-          ) : null}
-          <h2 className="text-lg font-semibold">السلة</h2>
-          {items.length > 0 ? (
-            <span className="ms-1 text-zinc-600 tabular-nums font-medium">{items.length}</span>
-          ) : null}
-        </div>
-        <div className="-me-2 flex items-center">
-          <button
-            type="button"
-            disabled={checkoutLocked}
-            onClick={onHold}
-            className="btn-ghost btn-row"
-          >
-            <Icon icon={Pause} />
-            تعليق
-          </button>
-          <button
-            type="button"
-            disabled={actionsDisabled || heldCarts.length === 0}
-            onClick={onRecall}
-            className="btn-ghost btn-row"
-          >
-            <Icon icon={Play} className="rtl:-scale-x-100" />
-            استرجاع
-          </button>
-          <button
-            type="button"
-            disabled={checkoutPending || !hasLastReceipt}
-            onClick={onLastInvoice}
-            className="btn-ghost btn-row"
-          >
-            <Icon icon={ReceiptText} />
-            آخر فاتورة
-          </button>
-        </div>
+    <aside className="flex h-full min-h-0 w-full flex-col border-zinc-200 bg-white md:border-s">
+      <div className="border-b border-zinc-200 px-4 py-3">
+        <h2 className="text-lg font-semibold">السلة</h2>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-5">
-        {items.length === 0 ? (
-          <div className="flex h-full min-h-44 flex-col items-center justify-center gap-3 py-8 text-center">
-            <Icon icon={ShoppingBag} className="text-zinc-400" />
-            <div>
-              <p className="font-medium text-zinc-900">السلة فارغة</p>
-              <p className="mt-0.5 text-zinc-600">امسح باركودًا أو اختر صنفًا للبدء.</p>
-            </div>
-          </div>
-        ) : (
-          <ul className="divide-y divide-zinc-100">
-            {items.map((item) => (
-              <li
-                key={item.product_id}
-                className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-3 py-6 @lg:grid-cols-[minmax(0,1fr)_auto_8rem_auto]"
-              >
-                <div className="col-span-2 min-w-0 @lg:col-span-1">
-                  <p className="truncate text-base font-semibold" title={item.name}>
-                    {item.name}
-                  </p>
-                  <p className="text-sm text-zinc-600 tabular-nums font-medium">
-                    {money(item.unit_price_minor)}
-                  </p>
-                </div>
-                <div className="flex w-fit items-center rounded-xl bg-zinc-100">
-                  <button
-                    type="button"
-                    disabled={actionsDisabled}
-                    onClick={() => onDecrease(item.product_id)}
-                    aria-label={`إنقاص كمية ${item.name}`}
-                    className={STEP_BUTTON}
-                  >
-                    <Icon icon={Minus} size="sm" />
-                  </button>
-                  <span className="min-w-8 text-center tabular-nums font-medium">{item.qty}</span>
-                  <button
-                    type="button"
-                    disabled={
-                      actionsDisabled || item.qty >= (stockByProductId[item.product_id] ?? 0)
-                    }
-                    onClick={() => onIncrease(item.product_id)}
-                    aria-label={`زيادة كمية ${item.name}`}
-                    className={STEP_BUTTON}
-                  >
-                    <Icon icon={Plus} size="sm" />
-                  </button>
-                </div>
-                <p className="col-span-2 text-end whitespace-nowrap tabular-nums font-medium @lg:col-span-1">
-                  {money(lineTotalMinor(item.unit_price_minor, item.qty))}
-                </p>
+      {empty ? (
+        <p className="flex-1 px-4 py-8 text-zinc-600">السلة فارغة. أضف صنفاً من المثبتات أو الشبكة.</p>
+      ) : (
+        <ul className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+          {items.map((item) => (
+            <li key={item.product_id} className="rounded-2xl border border-zinc-200 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <p className="min-w-0 flex-1 text-base font-semibold leading-7 text-zinc-900">{item.name}</p>
                 <button
                   type="button"
-                  disabled={actionsDisabled}
                   onClick={() => onRemove(item.product_id)}
-                  aria-label={`حذف ${item.name}`}
-                  title="حذف"
-                  className={`${STEP_BUTTON} col-start-3 row-start-1 -me-2.5 @lg:col-start-auto @lg:row-start-auto`}
+                  disabled={busy}
+                  className="min-h-10 shrink-0 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-50"
                 >
-                  <Icon icon={Trash2} size="sm" />
+                  حذف
                 </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+              </div>
+              <p className="mt-2 text-sm tabular-nums text-zinc-700">سعر الوحدة: {formatMinor(item.unit_price_minor)}</p>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="إنقاص الكمية"
+                    disabled={busy}
+                    onClick={() => onQty(item.product_id, -1000)}
+                    className="grid size-11 place-items-center rounded-xl border border-zinc-300 text-lg disabled:opacity-50"
+                  >
+                    −
+                  </button>
+                  <span className="min-w-14 text-center text-base font-medium tabular-nums">{formatQty(item.qty_milli)}</span>
+                  <button
+                    type="button"
+                    aria-label="زيادة الكمية"
+                    disabled={busy}
+                    onClick={() => onQty(item.product_id, 1000)}
+                    className="grid size-11 place-items-center rounded-xl border border-zinc-300 text-lg disabled:opacity-50"
+                  >
+                    +
+                  </button>
+                </div>
+                <p className="text-base font-semibold tabular-nums">{formatMinor(cartLineTotal(item))}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
-      {heldCarts.length > 0 ? (
-        <div className="flex shrink-0 items-center gap-3 border-t border-zinc-200/80 px-5 py-2.5">
-          <p className="shrink-0 text-zinc-600">معلّقة</p>
-          <div className="flex min-w-0 gap-2 overflow-x-auto p-0.5">
-            {heldCarts.map((cart, index) => (
-              <button
-                key={cart.id}
-                type="button"
-                disabled={actionsDisabled}
-                onClick={() => onResume(cart.id)}
-                className="btn-secondary btn-row shrink-0"
-              >
-                <span className="tabular-nums font-medium">سلة {index + 1}</span>
-                <span className="text-zinc-600 tabular-nums font-medium">
-                  {cart.items.length} أصناف
-                </span>
-              </button>
-            ))}
-          </div>
+      <div className="space-y-3 border-t border-zinc-200 p-4">
+        <div className="flex items-center justify-between text-base">
+          <span>الإجمالي</span>
+          <span className="font-semibold tabular-nums">{formatMinor(totals.totalMinor)}</span>
         </div>
-      ) : null}
-
-      <div className="shrink-0 space-y-3 border-t border-zinc-200/80 p-3 sm:p-4">
-        <div className="flex items-center gap-2.5">
-          <span className="me-auto text-zinc-600">الخصم</span>
-          <div className="segmented shrink-0 flex-nowrap" role="group" aria-label="نوع الخصم" title="F6">
-            <button
-              type="button"
-              disabled={actionsDisabled}
-              aria-pressed={discountMode === "percent"}
-              aria-label="خصم بنسبة مئوية"
-              onClick={() => onDiscountModeChange("percent")}
-            >
-              %
-            </button>
-            <button
-              type="button"
-              disabled={actionsDisabled}
-              aria-pressed={discountMode === "amount"}
-              aria-label="خصم بمبلغ ثابت"
-              onClick={() => onDiscountModeChange("amount")}
-            >
-              {currency}
-            </button>
-          </div>
-          <input
-            dir="ltr"
-            inputMode="decimal"
-            value={discountInput}
-            disabled={actionsDisabled}
-            aria-label={discountMode === "percent" ? "نسبة الخصم" : "مبلغ الخصم"}
-            onChange={(event) => onDiscountChange(event.target.value)}
-            className="app-field w-32 tabular-nums font-medium"
-          />
-        </div>
-
-        <dl className="space-y-1.5">
-          <div className="flex justify-between gap-3">
-            <dt className="text-zinc-600">المجموع الفرعي</dt>
-            <dd className="tabular-nums font-medium">{money(subtotalMinor)}</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-zinc-600">قيمة الخصم</dt>
-            <dd className="tabular-nums font-medium">{money(discountMinor)}</dd>
-          </div>
-          {roundingMinor !== 0 ? (
-            <div className="flex justify-between gap-3">
-              <dt className="text-zinc-600">التقريب</dt>
-              <dd className="tabular-nums font-medium">{money(roundingMinor)}</dd>
-            </div>
-          ) : null}
-          <div className="flex items-baseline justify-between gap-3 pt-1.5">
-            <dt className="text-base font-semibold">الإجمالي</dt>
-            <dd className="text-2xl font-semibold tracking-tight tabular-nums">{money(totalMinor)}</dd>
-          </div>
-          {taxRate > 0 ? (
-            <div className="flex justify-between gap-3">
-              <dt className="text-zinc-600">
-                شامل ضريبة <bdi dir="ltr">{formatTaxPercent(taxRate)}%</bdi>
-              </dt>
-              <dd className="tabular-nums font-medium">{money(taxMinor)}</dd>
-            </div>
-          ) : null}
-        </dl>
-
-        {priceWarning ? (
-          <p role="status" className="flex items-start gap-2 text-zinc-600">
-            <Icon icon={CircleAlert} size="sm" className="mt-0.5" />
-            {priceWarning}
+        {notice ? (
+          <p role="status" className="text-sm font-medium text-zinc-800">
+            {notice}
           </p>
         ) : null}
-
-        {error ? (
-          <p role="alert" className="flex items-start gap-2 font-medium">
-            <Icon icon={CircleAlert} size="sm" className="mt-0.5" />
-            {error}
-          </p>
-        ) : null}
-
-        <label className="block space-y-2 text-sm">
-          <span className="font-medium">العميل</span>
-          <select
-            value={customerId}
-            disabled={actionsDisabled}
-            onChange={(event) => onCustomerChange(event.target.value)}
-            className="app-field"
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <button type="button" disabled={payDisabled} onClick={onCash} className="btn-pos-primary">
+            نقداً
+          </button>
+          <button type="button" disabled={payDisabled} onClick={onCard} className="btn-pos-primary">
+            بطاقة
+          </button>
+          <button type="button" disabled={payDisabled} onClick={onTransfer} className="btn-pos-primary">
+            تحويل
+          </button>
+          <button type="button" disabled={payDisabled} onClick={onSplit} className="btn-pos">
+            تقسيم
+          </button>
+          <button type="button" disabled={busy || empty} onClick={onClear} className="btn-pos">
+            إلغاء
+          </button>
+          <button
+            type="button"
+            disabled={busy || (empty && heldCount === 0)}
+            onClick={() => {
+              if (empty) {
+                onOpenHeld();
+                return;
+              }
+              onHold();
+            }}
+            className="btn-pos relative"
           >
-            <option value="">بدون عميل</option>
-            {customers.map((customer) => (
-              <option key={customer.id} value={customer.id}>
-                {customer.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="space-y-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="الدفع">
-            {PAYMENT_KEYS.map(({ method, label, icon }) => (
-              <button
-                key={method}
-                type="button"
-                disabled={checkoutLocked}
-                onClick={() => onPay(method)}
-                aria-label={`دفع ${label}`}
-                className="btn-primary min-h-11 px-2 text-base active:scale-[0.98]"
+            تعليق الفاتورة
+            {heldCount > 0 ? (
+              <span
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpenHeld();
+                }}
+                className="ms-2 inline-flex min-w-6 justify-center rounded-full bg-zinc-900 px-1.5 text-xs tabular-nums text-white"
               >
-                <Icon icon={icon} />
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              disabled={checkoutLocked}
-              onClick={onSplit}
-              className="btn-secondary px-2 active:scale-[0.98]"
-            >
-              <Icon icon={Split} />
-              تقسيم
-            </button>
-            <button
-              type="button"
-              disabled={checkoutPending}
-              onClick={onOpenDrawer}
-              className="btn-secondary px-2 active:scale-[0.98]"
-            >
-              <Icon icon={Archive} />
-              فتح الدرج
-            </button>
-            <button
-              type="button"
-              disabled={checkoutLocked}
-              onClick={onCancel}
-              title="إلغاء الفاتورة (F4)"
-              aria-label="إلغاء الفاتورة"
-              className="btn-ghost px-2 active:scale-[0.98]"
-            >
-              <Icon icon={X} />
-              إلغاء
-            </button>
-          </div>
+                {heldCount}
+              </span>
+            ) : null}
+          </button>
         </div>
       </div>
     </aside>
