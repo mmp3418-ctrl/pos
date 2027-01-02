@@ -1,5 +1,5 @@
 import { RoleGuard } from "@/components/auth/RoleGuard";
-import { DashboardInstantPage } from "@/components/dashboard/DashboardInstantPage";
+import { ReportsInstantPage } from "@/components/reports/ReportsInstantPage";
 
 export const metadata = {
   title: "التقارير | منظومة المتجر",
@@ -8,7 +8,7 @@ export const metadata = {
 export default function ReportsPage() {
   return (
     <RoleGuard allow={["admin"]}>
-      <DashboardInstantPage title="التقارير" />
+      <ReportsInstantPage />
     </RoleGuard>
   );
 }

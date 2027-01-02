@@ -21,6 +21,8 @@ export type CustomerRow = {
   balance_minor: number;
   is_active: boolean;
   created_at: string;
+  oldest_unpaid_at: string | null;
+  aging_days: number;
 };
 
 export type CustomerSaleRow = {

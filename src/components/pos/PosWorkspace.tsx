@@ -116,6 +116,7 @@ export function PosWorkspace({
   store,
   categories,
   initialProducts,
+  customers,
 }: PosWorkspaceProps) {
   const { storeSettings, profile } = useAppSync();
   const { registry } = useHardware();
@@ -140,6 +141,8 @@ export function PosWorkspace({
   const [shiftReady, setShiftReady] = useState(false);
   const [products, setProducts] = useState(initialProducts);
   const [liveCategories, setLiveCategories] = useState(categories);
+  const [liveCustomers, setLiveCustomers] = useState(customers);
+  const [customerId, setCustomerId] = useState("");
   const [items, setItems] = useState<CartItem[]>([]);
   const heldCartsJson = useSyncExternalStore(
     subscribeHeldCarts,
@@ -290,6 +293,7 @@ export function PosWorkspace({
     setBarcodeFeedback(null);
     setCartOpen(false);
     setSplitOpen(false);
+    setCustomerId("");
   }, [storeSettings.default_discount_type]);
 
   function addProduct(product: PosProduct) {
@@ -396,7 +400,7 @@ export function PosWorkspace({
       held_at: new Date().toISOString(),
       items,
       discount_input: discountInput,
-      customer_id: null,
+      customer_id: customerId || null,
       payment_method: "cash",
       paid_input: minorToDecimalString(totals.totalMinor, scale),
     };
@@ -422,6 +426,7 @@ export function PosWorkspace({
 
     setItems(restoredItems.filter((item) => item.qty > 0));
     setDiscountInput(cart.discount_input);
+    setCustomerId(cart.customer_id ?? "");
     setCheckoutError(
       restoredItems.length === cart.items.length
         ? null
@@ -434,6 +439,7 @@ export function PosWorkspace({
       const catalog = await loadPosCatalog(createClient());
       setProducts(catalog.products);
       setLiveCategories(catalog.categories);
+      setLiveCustomers(catalog.customers);
       writeModuleCache("pos", catalog);
     } catch {
       const cached =
@@ -454,9 +460,11 @@ export function PosWorkspace({
 
   useDomainSync(["products", "categories", "customers", "settings"], refreshCatalog);
 
-  function openDrawer() {
+  function openDrawer(showMessage: boolean) {
     void openCashDrawer().then((result) => {
-      setHardwareMessage(result.message);
+      if (showMessage) {
+        setHardwareMessage(result.message);
+      }
     });
   }
 
@@ -514,8 +522,9 @@ export function PosWorkspace({
   }, [items.length, resetSaleFields]);
 
   async function handleInstantCheckout(
-    paymentMethod: Extract<PaymentMethod, "cash" | "card" | "transfer" | "mixed">,
+    paymentMethod: Extract<PaymentMethod, "cash" | "card" | "transfer" | "credit" | "mixed">,
     openDrawerAfter = true,
+    cashPaidMinor?: number,
   ) {
     if (checkoutPending || checkoutLock.current) {
       return;
@@ -538,12 +547,18 @@ export function PosWorkspace({
       return;
     }
 
+    if (paymentMethod === "credit" && !customerId) {
+      setCheckoutError("البيع الآجل يتطلب تحديد عميل.");
+      return;
+    }
+
     const checkoutTotals = totalsResult.totals;
+    const paidMinor = paymentMethod === "credit" ? 0 : checkoutTotals.totalMinor;
     const integrity = validateCheckoutTotals({
       items,
       discountMinor: checkoutTotals.discountMinor,
-      tenderedMinor: checkoutTotals.totalMinor,
-      submittedPaidMinor: checkoutTotals.totalMinor,
+      tenderedMinor: paidMinor,
+      submittedPaidMinor: paidMinor,
     });
 
     if (!integrity.ok) {
@@ -556,7 +571,8 @@ export function PosWorkspace({
     setCheckoutError(null);
 
     const discountDecimal = minorToDecimalString(checkoutTotals.discountMinor, scale);
-    const paidDecimal = minorToDecimalString(checkoutTotals.totalMinor, scale);
+    const paidDecimal = minorToDecimalString(paidMinor, scale);
+    const selectedCustomer = liveCustomers.find((customer) => customer.id === customerId) ?? null;
     const saleItems = items.map((item) => ({
       product_id: item.product_id,
       qty: item.qty,
@@ -571,15 +587,15 @@ export function PosWorkspace({
       invoice_number: `محلي-${idempotencyKey.slice(0, 8)}`,
       created_at: new Date().toISOString(),
       cashier_name: liveCashierName,
-      customer_name: null,
+      customer_name: selectedCustomer?.name ?? null,
       items,
       subtotal_minor: checkoutTotals.subtotalMinor,
       discount_minor: checkoutTotals.discountMinor,
       total_minor: checkoutTotals.totalMinor,
-      paid_minor: checkoutTotals.totalMinor,
-      tendered_minor: checkoutTotals.totalMinor,
+      paid_minor: paidMinor,
+      tendered_minor: paidMinor,
       change_minor: 0,
-      remaining_minor: 0,
+      remaining_minor: checkoutTotals.totalMinor - paidMinor,
       payment_method: paymentMethod,
       store_snapshot: identitySnapshot,
       pending_sync: true,
@@ -591,7 +607,7 @@ export function PosWorkspace({
       resetSaleFields();
       focusBarcodeField();
       if (openDrawerAfter) {
-        openDrawer();
+        openDrawer(false);
       }
       if (storeSettings.auto_print_receipt) {
         void silentPrintReceipt(completed, liveStore);
@@ -614,6 +630,10 @@ export function PosWorkspace({
         discount: discountDecimal,
         paid_amount: paidDecimal,
         payment_method: paymentMethod,
+        customer_id: customerId || null,
+        ...(paymentMethod === "mixed" && cashPaidMinor !== undefined
+          ? { cash_paid: minorToDecimalString(cashPaidMinor, scale) }
+          : {}),
         items: saleItems,
         cart_items: items,
         receipt: localReceipt,
@@ -638,14 +658,20 @@ export function PosWorkspace({
 
     try {
       const saleArgs = {
-        p_customer_id: null,
+        p_customer_id: customerId || null,
         p_shift_id: shiftId,
         p_discount: discountDecimal,
         p_paid_amount: paidDecimal,
         p_payment_method: paymentMethod,
         p_items: saleItems,
       };
-      const options = { idempotencyKey, snapshot: identitySnapshot };
+      const options = {
+        idempotencyKey,
+        snapshot: identitySnapshot,
+        ...(paymentMethod === "mixed" && cashPaidMinor !== undefined
+          ? { cashPaid: minorToDecimalString(cashPaidMinor, scale) }
+          : {}),
+      };
       const local = await checkoutSale(saleArgs, options);
       if (!local && !isOnline()) {
         await queueLocalSale(null);
@@ -660,7 +686,7 @@ export function PosWorkspace({
             p_discount: discountDecimal,
             p_payment_method: paymentMethod,
             p_items: saleItems,
-            p_customer_id: null,
+            p_customer_id: customerId || null,
           },
           saleArgs,
           options,
@@ -681,7 +707,7 @@ export function PosWorkspace({
         invoice_number: sale.invoice_number,
         created_at: new Date().toISOString(),
         cashier_name: liveCashierName,
-        customer_name: null,
+        customer_name: selectedCustomer?.name ?? null,
         items,
         subtotal_minor: majorToMinor(sale.subtotal, scale),
         discount_minor: majorToMinor(sale.discount, scale),
@@ -733,6 +759,9 @@ export function PosWorkspace({
       priceWarning={priceWarning}
       stockByProductId={stockByProductId}
       hasLastReceipt={lastReceiptReady}
+      customers={liveCustomers}
+      customerId={customerId}
+      onCustomerChange={setCustomerId}
       onIncrease={(productId) => {
         const product = products.find((entry) => entry.id === productId);
         if (product) {
@@ -803,7 +832,7 @@ export function PosWorkspace({
         restoreCart(selected);
       }}
       onPay={(method) => {
-        void handleInstantCheckout(method);
+        void handleInstantCheckout(method, method === "cash");
       }}
       onSplit={() => {
         if (!totalsResult.ok) {
@@ -816,7 +845,7 @@ export function PosWorkspace({
         resetSaleFields();
         focusBarcodeField();
       }}
-      onOpenDrawer={openDrawer}
+      onOpenDrawer={() => openDrawer(true)}
     />
   );
 
@@ -849,16 +878,27 @@ export function PosWorkspace({
                       : `${pendingSales > 0 ? `فواتير بالانتظار: ${pendingSales}` : ""}${pendingSales > 0 && failedSales > 0 ? " · " : ""}${failedSales > 0 ? `فواتير فشلت: ${failedSales}` : ""}${offlineError ? ` · ${offlineError}` : ""}`}
                   </p>
                   {sync.online ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void sync.syncNow();
-                      }}
-                      className="btn-secondary"
-                    >
-                      <Icon icon={RefreshCw} />
-                      مزامنة الآن
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void sync.syncNow();
+                        }}
+                        className="btn-secondary"
+                      >
+                        <Icon icon={RefreshCw} />
+                        مزامنة الآن
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void sync.forceSync();
+                        }}
+                        className="btn-primary"
+                      >
+                        مزامنة قسرية الآن
+                      </button>
+                    </div>
                   ) : null}
                 </div>
               ) : null}
@@ -877,7 +917,7 @@ export function PosWorkspace({
             onAdd={addProduct}
             onEdit={() => setPinnedEditorOpen(true)}
           />
-          <div className="grid min-h-0 min-w-0 flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(25rem,1fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(28rem,34rem)]">
+          <div className="grid min-h-0 min-w-0 flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(28rem,1.05fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(32rem,40rem)]">
             <ProductCatalog
               barcodeField={
                 <BarcodeField
@@ -938,7 +978,7 @@ export function PosWorkspace({
             className="absolute inset-0 bg-zinc-900/40"
             onClick={() => setCartOpen(false)}
           />
-          <div className="app-overlay absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(34rem,92vw)] md:rounded-none">
+          <div className="app-overlay absolute inset-x-0 bottom-0 flex max-h-[94dvh] flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(40rem,96vw)] md:rounded-none">
             {renderCart(() => setCartOpen(false))}
           </div>
         </div>
@@ -962,8 +1002,9 @@ export function PosWorkspace({
         locale={liveStore.locale}
         pending={checkoutPending}
         onClose={() => setSplitOpen(false)}
-        onConfirm={() => {
-          void handleInstantCheckout("mixed", true);
+        onConfirm={(parts) => {
+          setSplitOpen(false);
+          void handleInstantCheckout("mixed", parts.cashMinor > 0, parts.cashMinor);
         }}
       />
 

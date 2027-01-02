@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import { SortHeader } from "@/components/ui/SortHeader";
 import { CustomerFormModal } from "@/components/customers/CustomerFormModal";
 import { CustomerLedgerModal } from "@/components/customers/CustomerLedgerModal";
 import { balancesPrint } from "@/components/print/customer-print";
@@ -42,6 +43,8 @@ export function CustomersWorkspace({
   const [search, setSearch] = useState("");
   const [debtorsOnly, setDebtorsOnly] = useState(false);
   const [page, setPage] = useState(1);
+  const [sortKey, setSortKey] = useState<"name" | "aging" | "balance">("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [formCustomer, setFormCustomer] = useState<CustomerRow | null | undefined>(
     undefined,
   );
@@ -79,8 +82,27 @@ export function CustomersWorkspace({
         ? toWesternDigits(customer.phone).toLowerCase().includes(query)
         : false;
       return nameMatch || phoneMatch;
+    }).sort((left, right) => {
+      const direction = sortDir === "asc" ? 1 : -1;
+      if (sortKey === "aging") {
+        return (left.aging_days - right.aging_days) * direction;
+      }
+      if (sortKey === "balance") {
+        return (left.balance_minor - right.balance_minor) * direction;
+      }
+      return left.name.localeCompare(right.name, "ar") * direction;
     });
-  }, [debtorsOnly, liveCustomers, search]);
+  }, [debtorsOnly, liveCustomers, search, sortDir, sortKey]);
+
+  function toggleSort(next: "name" | "aging" | "balance") {
+    setPage(1);
+    if (sortKey === next) {
+      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+      return;
+    }
+    setSortKey(next);
+    setSortDir(next === "name" ? "asc" : "desc");
+  }
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -181,10 +203,28 @@ export function CustomersWorkspace({
           <table className="min-w-full text-sm">
             <thead className="bg-surface-raised text-muted">
               <tr>
-                <th className="px-3 py-3 text-start font-medium">العميل</th>
+                <SortHeader
+                  label="العميل"
+                  active={sortKey === "name"}
+                  direction={sortDir}
+                  onClick={() => toggleSort("name")}
+                />
                 <th className="px-3 py-3 text-start font-medium">الهاتف</th>
                 <th className="px-3 py-3 text-start font-medium">الحالة</th>
-                <th className="px-3 py-3 text-end font-medium">الرصيد</th>
+                <SortHeader
+                  label="عمر الدين"
+                  active={sortKey === "aging"}
+                  direction={sortDir}
+                  align="end"
+                  onClick={() => toggleSort("aging")}
+                />
+                <SortHeader
+                  label="الرصيد"
+                  active={sortKey === "balance"}
+                  direction={sortDir}
+                  align="end"
+                  onClick={() => toggleSort("balance")}
+                />
                 <th className="px-3 py-3 text-start font-medium">إجراءات</th>
               </tr>
             </thead>
@@ -197,6 +237,9 @@ export function CustomersWorkspace({
                   </td>
                   <td className="px-3 py-3">
                     {customer.is_active ? "نشط" : "غير نشط"}
+                  </td>
+                  <td className="px-3 py-3 text-end tabular-nums">
+                    {customer.balance_minor > 0 ? `${customer.aging_days} يوم` : "—"}
                   </td>
                   <td className="px-3 py-3 text-end tabular-nums">
                     {formatCurrency(

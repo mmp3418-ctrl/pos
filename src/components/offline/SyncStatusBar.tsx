@@ -102,7 +102,8 @@ function QueueRow({ item, dependents }: { item: SyncItem; dependents: number }) 
 }
 
 export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
-  const { online, pending, failed, items, legacySales, legacyFailed, settingsPending, settingsFailed, syncing, message, syncNow, forceSync, retryFailed } = useOfflineSync();
+  const { online, pending, failed, items, legacySales, legacyFailed, settingsPending, settingsFailed, syncing, message, lastSyncAt, syncNow, forceSync, retryFailed } = useOfflineSync();
+  const { storeSettings } = useAppSync();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
 
@@ -136,9 +137,9 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
         <Icon icon={RefreshCw} className={syncing ? "animate-spin motion-reduce:animate-none" : undefined} />
         {compact ? <span className="max-lg:sr-only">مزامنة الآن</span> : "مزامنة الآن"}
       </button>
-      <button type="button" disabled={!online} onClick={() => void forceSync()} className="btn-ghost" aria-label="مزامنة قسرية الآن" title="مزامنة قسرية الآن">
+      <button type="button" disabled={!online || syncing} onClick={() => void forceSync()} className="btn-secondary" aria-label="مزامنة قسرية الآن" title="مزامنة قسرية الآن">
         <Icon icon={Zap} />
-        {compact ? <span className="max-lg:sr-only">مزامنة قسرية الآن</span> : "مزامنة قسرية الآن"}
+        {compact ? <span className="max-md:sr-only">مزامنة قسرية الآن</span> : "مزامنة قسرية الآن"}
       </button>
 
       {/* The header's backdrop filter would otherwise clip a fixed dialog. */}
@@ -167,6 +168,11 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
                 </div>
                 <StoragePersistence />
                 {message ? <p role="status" className="text-zinc-900">{message}</p> : null}
+                {lastSyncAt ? (
+                  <p className="text-sm tabular-nums text-zinc-600">
+                    آخر مزامنة ناجحة: {formatDateTime(lastSyncAt, { locale: storeSettings.locale, timeZone: storeSettings.timezone })}
+                  </p>
+                ) : null}
                 {legacySales + legacyFailed > 0 ? (
                   <p className="tabular-nums text-zinc-900">فواتير محفوظة من إصدار سابق: {legacySales + legacyFailed}</p>
                 ) : null}

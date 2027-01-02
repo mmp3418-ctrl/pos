@@ -73,7 +73,35 @@ export function normalizeRow(table: MirroredTable, raw: Raw): Row {
       };
     }
     case "sale_items":
-      return { ...row, line_total: amount(pick(raw, "line_total", "total")) };
+      return {
+        ...row,
+        line_total: amount(pick(raw, "line_total", "total")),
+        refunded_qty: amount(raw.refunded_qty ?? 0),
+      };
+    case "sale_refunds": {
+      const total = amount(raw.total);
+      return {
+        ...row,
+        refund_number: String(raw.refund_number ?? raw.id),
+        subtotal: amount(raw.subtotal ?? raw.total),
+        discount: amount(raw.discount ?? 0),
+        total,
+        cash_refund: amount(raw.cash_refund ?? raw.total),
+        debt_reduction: amount(raw.debt_reduction ?? 0),
+        notes: pick(raw, "notes", "reason") || null,
+      };
+    }
+    case "sale_refund_items": {
+      const qty = amount(pick(raw, "qty", "quantity"));
+      const unitPrice = amount(raw.unit_price);
+      return {
+        ...row,
+        qty,
+        unit_price: unitPrice,
+        line_total: amount(pick(raw, "line_total", "total") ?? decimal(lineTotal(fixed(unitPrice), fixed(qty)))),
+        sale_item_id: raw.sale_item_id ?? null,
+      };
+    }
     case "expenses":
       return { ...row, category: pick(raw, "category", "title") ?? "", notes: pick(raw, "notes", "note") || null, shift_id: raw.shift_id ?? null };
     case "purchases": {
@@ -89,11 +117,17 @@ export function normalizeRow(table: MirroredTable, raw: Raw): Row {
       };
     }
     case "payments": {
-      const linked = raw.entity_type === "customer" ? raw.entity_id : null;
+      const customerLinked = raw.entity_type === "customer" ? raw.entity_id : null;
+      const supplierLinked = raw.entity_type === "supplier" ? raw.entity_id : null;
+      const direction =
+        raw.direction ??
+        (raw.entity_type === "supplier" || raw.supplier_id ? "out" : "in");
       return {
         ...row,
-        customer_id: raw.customer_id ?? linked ?? null,
+        customer_id: raw.customer_id ?? customerLinked ?? null,
+        supplier_id: raw.supplier_id ?? supplierLinked ?? null,
         sale_id: raw.sale_id ?? null,
+        direction,
         payment_method: pick(raw, "payment_method", "method"),
         notes: pick(raw, "notes", "note"),
       };

@@ -197,7 +197,7 @@ async function recordedOperations(items: SyncItem[], fresh: Partial<Record<Mirro
   const missing = new Map<MirroredTable, SyncItem[]>();
   for (const item of items) {
     const table = rootTable(item);
-    if (!table || fresh[table] || (isUnsynced(item) && item.attempts === 0)) {
+    if (!table || fresh[table]) {
       continue;
     }
     if (item.effects.some((e) => fresh[e.table])) {
@@ -209,7 +209,13 @@ async function recordedOperations(items: SyncItem[], fresh: Partial<Record<Mirro
     if (ids.length === 0) {
       continue;
     }
-    const response = observe((await createSyncClient().from(table).select("*").in("id", ids).abortSignal(deadline())) as RemoteResponse<Row[]>);
+    let response = observe((await createSyncClient().from(table).select("*").in("id", ids).abortSignal(deadline())) as RemoteResponse<Row[]>);
+    if (table === "sales" && (response.error || !(response.data ?? []).length)) {
+      const keyed = observe((await createSyncClient().from(table).select("*").in("client_sync_id", ids).abortSignal(deadline())) as RemoteResponse<Row[]>);
+      if (!keyed.error && (keyed.data ?? []).length > 0) {
+        response = keyed;
+      }
+    }
     if (response.error) {
       if (isOptionalReadMiss(table, response) || isMissingTable(response)) {
         if (isOptionalReadMiss(table, response)) {
@@ -254,6 +260,10 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
     const before = await readState([]);
     const confirmed = new Set(before.queue.filter((i) => !isUnsynced(i)).map((i) => i.id));
     const tables = new Set(requested);
+    if (tables.has("products") && before.queue.some((item) => item.kind === "sale_complete" && isUnsynced(item))) {
+      tables.add("sales");
+      tables.add("sale_items");
+    }
     const derived = before.meta.columns.sale_refunds === null;
     if (derived && [...tables].some((t) => t.startsWith("sale"))) {
       ["sales", "sale_items", "sale_refunds", "sale_refund_items"].forEach((t) => tables.add(t as MirroredTable));

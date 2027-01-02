@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 
+import { Toast } from "@/components/ui/Toast";
 import { readPosSession } from "@/lib/auth/pos-session";
 import {
   CONNECTIVITY_EVENT,
@@ -18,7 +19,7 @@ import {
   reportConnectivity,
 } from "@/lib/offline/connectivity";
 import { onBackgroundSync, scheduleBackgroundSync, schedulePeriodicSync } from "@/lib/offline/durable/background-sync";
-import { discardOperation, forceSyncNow, retryFailedOperations, retryOperation } from "@/lib/offline/engine";
+import { discardOperation, forceSyncNow, readLastSyncAt, retryFailedOperations, retryOperation, type ForceSyncResult } from "@/lib/offline/engine";
 import { ensureMirror } from "@/lib/offline/mirror";
 import type { SyncItem } from "@/lib/offline/operations";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
@@ -50,8 +51,9 @@ type OfflineSyncContextValue = {
   settingsFailed: boolean;
   syncing: boolean;
   message: string | null;
+  lastSyncAt: string | null;
   syncNow: () => Promise<void>;
-  forceSync: () => Promise<void>;
+  forceSync: () => Promise<ForceSyncResult>;
   retry: (id: string) => Promise<void>;
   retryFailed: () => Promise<void>;
   discard: (id: string) => Promise<void>;
@@ -69,6 +71,8 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
   const [settingsFailed, setSettingsFailed] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const readTicket = useRef(0);
 
   const refreshLocalState = useCallback(() => {
@@ -76,6 +80,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
     setOnline(!isBrowserOffline());
     setSyncing(sync.running);
     setMessage(sync.message);
+    setLastSyncAt(readLastSyncAt());
     const sales = pendingOfflineSales();
     setLegacySales(sales.filter((sale) => sale.status !== "failed").length);
     setLegacyFailed(sales.filter((sale) => sale.status === "failed").length);
@@ -106,9 +111,26 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
   }, [profile.id, profile.role, refreshLocalState]);
 
   const forceSync = useCallback(async () => {
-    await forceSyncNow();
+    const result = await forceSyncNow();
     await flushEverything({ force: true });
     refreshLocalState();
+    const queue = await readQueue();
+    const pending = queue.filter((item) => isUnsynced(item) && item.status !== "failed" && item.status !== "conflict").length + pendingOfflineSales().filter((sale) => sale.status !== "failed").length;
+    const failed = queue.filter((item) => item.status === "failed" || item.status === "conflict").length + pendingOfflineSales().filter((sale) => sale.status === "failed").length;
+    const settings = readLocalSettings();
+    const settingsWaiting = Boolean(settings?.pending_db_sync);
+    const at = result.at;
+    if (pending === 0 && failed === 0 && !settingsWaiting && result.ok) {
+      setLastSyncAt(at);
+      const stamp = new Date(at).toLocaleString("ar-LY");
+      const archived = result.archived > 0 ? ` · مؤرشف: ${result.archived}` : "";
+      setToast(result.synced > 0 ? `نجح — تمت مزامنة ${result.synced} عنصر${archived} · ${stamp}` : `نجح — لا توجد عناصر معلقة · ${stamp}`);
+    } else if (failed > 0) {
+      setMessage(`المزامنة لم تكتمل — فشلت: ${failed}${pending > 0 ? ` · بالانتظار: ${pending}` : ""}${result.archived > 0 ? ` · مؤرشف: ${result.archived}` : ""}`);
+    } else {
+      setMessage(`المزامنة جزئية — بالانتظار: ${pending + (settingsWaiting ? 1 : 0)}${result.archived > 0 ? ` · مؤرشف: ${result.archived}` : ""}`);
+    }
+    return { ...result, ok: pending === 0 && failed === 0 && !settingsWaiting && result.ok, pending, failed };
   }, [refreshLocalState]);
 
   useEffect(() => {
@@ -256,6 +278,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       settingsFailed,
       syncing: syncing || items.some((item) => item.status === "syncing"),
       message,
+      lastSyncAt,
       syncNow,
       forceSync,
       retry: retryOperation,
@@ -265,10 +288,13 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       },
       discard: discardOperation,
     };
-  }, [forceSync, items, legacyFailed, legacySales, message, online, settingsFailed, settingsPending, syncNow, syncing]);
+  }, [forceSync, items, lastSyncAt, legacyFailed, legacySales, message, online, settingsFailed, settingsPending, syncNow, syncing]);
 
   return (
-    <OfflineSyncContext.Provider value={value}>{children}</OfflineSyncContext.Provider>
+    <OfflineSyncContext.Provider value={value}>
+      {children}
+      <Toast message={toast} onClose={() => setToast(null)} />
+    </OfflineSyncContext.Provider>
   );
 }
 

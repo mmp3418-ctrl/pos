@@ -1,6 +1,7 @@
 import type { AppDb } from "@/lib/data/db";
 import { loadStoreSettings } from "@/lib/data/settings";
 import { getCurrencyScale, majorToMinor } from "@/lib/money";
+import { calendarDaysBetween, toStoreCalendarDate } from "@/lib/sales/dates";
 import { isMissingColumn } from "@/lib/sales/schema";
 
 import type { CustomerRow, CustomersStore } from "./types";
@@ -63,6 +64,43 @@ export async function loadCustomersModule(supabase: AppDb): Promise<{
   }
 
   const rows = (customersResult.data ?? []) as CustomerQueryRow[];
+  const unpaidCanonical = await supabase
+    .from("sales")
+    .select("customer_id, remaining_amount, paid_amount, total, created_at, status")
+    .limit(2000);
+  const unpaid =
+    unpaidCanonical.error && isMissingColumn(unpaidCanonical.error, "remaining_amount")
+      ? await supabase
+          .from("sales")
+          .select("customer_id, paid_amount, total, created_at, status")
+          .limit(2000)
+      : unpaidCanonical;
+  const oldestUnpaid = new Map<string, string>();
+  if (!unpaid.error) {
+    for (const sale of unpaid.data ?? []) {
+      const remainingValue =
+        "remaining_amount" in sale
+          ? (sale as { remaining_amount?: string | number | null }).remaining_amount
+          : null;
+      const remaining =
+        remainingValue != null
+          ? asNumber(remainingValue)
+          : Math.max(0, asNumber(sale.total) - asNumber(sale.paid_amount));
+      if (
+        !sale.customer_id ||
+        sale.status === "void" ||
+        sale.status === "draft" ||
+        remaining <= 0
+      ) {
+        continue;
+      }
+      const current = oldestUnpaid.get(sale.customer_id);
+      if (!current || sale.created_at < current) {
+        oldestUnpaid.set(sale.customer_id, sale.created_at);
+      }
+    }
+  }
+  const today = toStoreCalendarDate(new Date().toISOString(), storeRow?.timezone ?? "Africa/Tripoli");
 
   return {
     store: {
@@ -80,6 +118,14 @@ export async function loadCustomersModule(supabase: AppDb): Promise<{
       balance_minor: majorToMinor(asNumber(customer.balance), scale),
       is_active: customer.is_active ?? true,
       created_at: customer.created_at,
+      oldest_unpaid_at: oldestUnpaid.get(customer.id) ?? null,
+      aging_days: (() => {
+        const oldest = oldestUnpaid.get(customer.id);
+        const day = oldest
+          ? toStoreCalendarDate(oldest, storeRow?.timezone ?? "Africa/Tripoli")
+          : null;
+        return day && today ? calendarDaysBetween(day, today) : 0;
+      })(),
     })),
   };
 }

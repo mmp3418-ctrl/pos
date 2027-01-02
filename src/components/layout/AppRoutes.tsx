@@ -11,6 +11,7 @@ import { AppLink } from "@/components/layout/AppLink";
 import { PosInstantPage } from "@/components/pos/PosInstantPage";
 import { ProductsPageView } from "@/components/products/ProductsPageView";
 import { PurchasesInstantPage } from "@/components/purchases/PurchasesInstantPage";
+import { ReportsInstantPage } from "@/components/reports/ReportsInstantPage";
 import { SalesInstantPage } from "@/components/sales/SalesInstantPage";
 import { SettingsInstantPage } from "@/components/settings/SettingsInstantPage";
 import { Icon } from "@/components/ui/Icon";
@@ -79,7 +80,7 @@ function pageFor({ pathname, search }: AppLocation): ReactNode {
     case "/purchases":
       return <PurchasesInstantPage />;
     case "/reports":
-      return <DashboardInstantPage title="التقارير" />;
+      return <ReportsInstantPage />;
     case "/settings":
       return <SettingsInstantPage initialTab={new URLSearchParams(search).get("tab") ?? undefined} />;
     default:

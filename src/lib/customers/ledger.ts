@@ -191,6 +191,38 @@ async function loadCustomerPayments(
     throw new Error("تعذر تحميل مدفوعات العميل.");
   }
 
+  if (!scoped) {
+    const liveEntityPayments = await supabase
+      .from("payments")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (!liveEntityPayments.error) {
+      rows = mergePayments(
+        rows,
+        asPaymentRows(
+          (liveEntityPayments.data ?? []).filter((payment) => {
+            const row = payment as PaymentQueryRow & {
+              entity_type?: string | null;
+              entity_id?: string | null;
+              customer_id?: string | null;
+            };
+            return (
+              row.customer_id === customerId ||
+              (row.entity_type === "customer" && row.entity_id === customerId)
+            );
+          }),
+        ),
+      );
+      scoped = true;
+    } else if (
+      !isMissingColumn(liveEntityPayments.error, "entity_id") &&
+      !isMissingColumn(liveEntityPayments.error, "entity_type")
+    ) {
+      throw new Error("تعذر تحميل مدفوعات العميل.");
+    }
+  }
+
   if (saleIds.length > 0) {
     const salePayments = await supabase
       .from("payments")

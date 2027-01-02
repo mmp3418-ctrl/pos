@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import { SortHeader } from "@/components/ui/SortHeader";
 import { LatestRefundPrint } from "@/components/print/RefundPrintActions";
 import { SalePrintButton } from "@/components/print/SalePrintButton";
 import { RefundModal } from "@/components/sales/RefundModal";
@@ -65,6 +66,8 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
   const [statusFilter, setStatusFilter] = useState<SaleListStatusFilter>("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [sortKey, setSortKey] = useState<"created_at" | "total">("created_at");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [detailsSale, setDetailsSale] = useState<SaleListRow | null>(null);
   const [refundDetails, setRefundDetails] = useState<SaleDetails | null>(null);
   const [refundedDetails, setRefundedDetails] = useState<SaleDetails | null>(null);
@@ -92,11 +95,19 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
         return false;
       }
 
-      if (query && !toWesternDigits(sale.invoice_number).toLowerCase().includes(query)) {
+      const invoiceMatch = toWesternDigits(sale.invoice_number).toLowerCase().includes(query);
+      const customerMatch = (sale.customer_name ?? "").toLowerCase().includes(query);
+      if (query && !invoiceMatch && !customerMatch) {
         return false;
       }
 
       return true;
+    }).sort((left, right) => {
+      const direction = sortDir === "asc" ? 1 : -1;
+      if (sortKey === "total") {
+        return (left.total_minor - right.total_minor) * direction;
+      }
+      return left.created_at.localeCompare(right.created_at) * direction;
     });
   }, [
     dateRangeInvalid,
@@ -105,9 +116,21 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
     liveSales,
     liveStore.timezone,
     search,
+    sortDir,
+    sortKey,
     statusFilter,
     toDate,
   ]);
+
+  function toggleSort(next: "created_at" | "total") {
+    setPage(1);
+    if (sortKey === next) {
+      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+      return;
+    }
+    setSortKey(next);
+    setSortDir(next === "created_at" ? "desc" : "asc");
+  }
 
   const refreshSales = useCallback(async () => {
     try {
@@ -216,11 +239,10 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
             </select>
           </label>
           <label className="space-y-2 text-sm">
-            <span className="font-medium">رقم الفاتورة</span>
+            <span className="font-medium">بحث</span>
             <input
-              dir="ltr"
               value={search}
-              placeholder="رقم الفاتورة"
+              placeholder="رقم الفاتورة أو اسم العميل"
               onChange={(event) => {
                 setSearch(event.target.value);
                 setPage(1);
@@ -284,12 +306,23 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
               <thead className="bg-surface-raised text-muted">
                 <tr>
                   <th className="px-3 py-3 text-start font-medium">الفاتورة</th>
-                  <th className="px-3 py-3 text-start font-medium">التاريخ</th>
+                  <SortHeader
+                    label="التاريخ"
+                    active={sortKey === "created_at"}
+                    direction={sortDir}
+                    onClick={() => toggleSort("created_at")}
+                  />
                   <th className="px-3 py-3 text-start font-medium">الكاشير</th>
                   <th className="px-3 py-3 text-start font-medium">العميل</th>
                   <th className="px-3 py-3 text-start font-medium">الدفع</th>
                   <th className="px-3 py-3 text-start font-medium">الحالة</th>
-                  <th className="px-3 py-3 text-end font-medium">الإجمالي</th>
+                  <SortHeader
+                    label="الإجمالي"
+                    active={sortKey === "total"}
+                    direction={sortDir}
+                    align="end"
+                    onClick={() => toggleSort("total")}
+                  />
                   <th className="px-3 py-3 text-start font-medium">إجراءات</th>
                 </tr>
               </thead>

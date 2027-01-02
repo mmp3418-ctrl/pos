@@ -92,11 +92,10 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
       ? (customersWithStatus.data ?? [])
       : (customersResult.data ?? []);
 
-  if (categoriesResult.error || productsResult.error || customersResult.error) {
+  if (categoriesResult.error || productsResult.error) {
     throw new Error(
       categoriesResult.error?.message ||
         productsResult.error?.message ||
-        customersResult.error?.message ||
         "تعذر تحميل أصناف نقطة البيع.",
     );
   }

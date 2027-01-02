@@ -27,6 +27,14 @@ type SaleItemQueryRow = {
   unit_price: string | number;
   line_total?: string | number | null;
   total?: string | number | null;
+  refunded_qty?: string | number | null;
+};
+
+type RefundItemQueryRow = {
+  sale_item_id?: string | null;
+  product_id?: string | null;
+  qty?: string | number | null;
+  quantity?: string | number | null;
 };
 
 export async function fetchSaleDetails(
@@ -38,19 +46,30 @@ export async function fetchSaleDetails(
 
   const canonicalItems = await supabase
     .from("sale_items")
-    .select("id, product_id, qty, unit_price, line_total")
+    .select("id, product_id, qty, unit_price, line_total, refunded_qty")
     .eq("sale_id", sale.id)
     .order("created_at");
 
+  const withoutRefunded =
+    canonicalItems.error && isMissingColumn(canonicalItems.error, "refunded_qty")
+      ? await supabase
+          .from("sale_items")
+          .select("id, product_id, qty, unit_price, line_total")
+          .eq("sale_id", sale.id)
+          .order("created_at")
+      : canonicalItems;
+
   const fallbackItems =
-    canonicalItems.error &&
-    (isMissingColumn(canonicalItems.error, "line_total") ||
-      isMissingColumn(canonicalItems.error, "created_at"))
+    withoutRefunded.error &&
+    (isMissingColumn(withoutRefunded.error, "line_total") ||
+      isMissingColumn(withoutRefunded.error, "created_at"))
       ? await supabase
           .from("sale_items")
           .select("id, product_id, qty, unit_price, total")
           .eq("sale_id", sale.id)
-      : null;
+      : withoutRefunded.error
+        ? null
+        : withoutRefunded;
 
   const itemsResult = fallbackItems ?? canonicalItems;
 
@@ -82,13 +101,22 @@ export async function fetchSaleDetails(
   const refundIds = refundsResult.error
     ? []
     : (refundsResult.data ?? []).map((refund) => refund.id);
-  const refundItemsResult =
+  const refundItemsCanonical =
     refundIds.length > 0
       ? await supabase
           .from("sale_refund_items")
-          .select("sale_item_id, qty")
+          .select("sale_item_id, product_id, qty")
           .in("refund_id", refundIds)
-      : { data: [], error: null };
+      : { data: [], error: null, status: 200 };
+  const refundItemsResult =
+    refundItemsCanonical.error &&
+    (isMissingColumn(refundItemsCanonical.error, "sale_item_id") ||
+      isMissingColumn(refundItemsCanonical.error, "qty"))
+      ? await supabase
+          .from("sale_refund_items")
+          .select("product_id, quantity")
+          .in("refund_id", refundIds)
+      : refundItemsCanonical;
 
   if (
     refundItemsResult.error &&
@@ -103,18 +131,34 @@ export async function fetchSaleDetails(
   );
   const refundedByItemId = new Map<string, number>();
 
+  const unmatchedByProduct = new Map<string, number>();
   if (!refundItemsResult.error) {
-    for (const item of refundItemsResult.data ?? []) {
-      refundedByItemId.set(
-        item.sale_item_id,
-        (refundedByItemId.get(item.sale_item_id) ?? 0) + qtyToMilli(asNumber(item.qty)),
-      );
+    for (const item of (refundItemsResult.data ?? []) as RefundItemQueryRow[]) {
+      const qtyMilli = qtyToMilli(asNumber(item.qty ?? item.quantity));
+      if (item.sale_item_id) {
+        refundedByItemId.set(
+          item.sale_item_id,
+          (refundedByItemId.get(item.sale_item_id) ?? 0) + qtyMilli,
+        );
+      } else if (item.product_id) {
+        unmatchedByProduct.set(
+          item.product_id,
+          (unmatchedByProduct.get(item.product_id) ?? 0) + qtyMilli,
+        );
+      }
     }
   }
 
   const detailItems: SaleDetailItem[] = items.map((item) => {
     const qtyMilli = qtyToMilli(asNumber(item.qty));
-    const refundedQtyMilli = refundedByItemId.get(item.id) ?? 0;
+    const fromRefunds = refundedByItemId.get(item.id) ?? 0;
+    const leftover = unmatchedByProduct.get(item.product_id) ?? 0;
+    const allocated = Math.min(qtyMilli, leftover);
+    if (allocated > 0) {
+      unmatchedByProduct.set(item.product_id, leftover - allocated);
+    }
+    const fromColumn = qtyToMilli(asNumber(item.refunded_qty));
+    const refundedQtyMilli = Math.max(fromRefunds + allocated, fromColumn);
     const lineTotal = item.line_total ?? item.total ?? 0;
 
     return {

@@ -51,7 +51,7 @@ test("a purchase adds stock, updates cost and records supplier debt", () => {
   const tables = seed();
   const item = run(tables, purchase("7.503"), admin, "buy1");
   assert.equal(value(tables, "products", "p1", "stock_qty"), 7500);
-  assert.equal(value(tables, "products", "p1", "cost_price"), 7001);
+  assert.equal(value(tables, "products", "p1", "cost_price"), 6334);
   assert.equal(value(tables, "purchases", "buy1", "total"), 17503);
   assert.equal(tables.purchases.get("buy1")?.status, "partially_paid");
   assert.equal(value(tables, "suppliers", "v1", "balance"), 10000);

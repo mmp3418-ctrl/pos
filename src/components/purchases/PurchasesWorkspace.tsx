@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useState } from "react";
+import { FormEvent, useCallback, useMemo, useState } from "react";
 
 import {
   completePurchase,
@@ -12,11 +12,15 @@ import {
   type SupplierRow,
 } from "@/lib/data/purchases";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { SortHeader } from "@/components/ui/SortHeader";
 import { formatCurrency, formatDateTime, getPaymentMethodLabel } from "@/lib/format";
 import { getCurrencyScale, minorToDecimalString, parseMoneyInput } from "@/lib/money";
 import { createClient } from "@/lib/supabase/client";
+import { toWesternDigits } from "@/lib/utils";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
 import type { PaymentMethod } from "@/types/database";
+
+const PAGE_SIZE = 20;
 
 type PurchasesWorkspaceProps = {
   suppliers: SupplierRow[];
@@ -55,6 +59,44 @@ export function PurchasesWorkspace({
   const [payAmount, setPayAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [sortKey, setSortKey] = useState<"created_at" | "total">("created_at");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  const filteredPurchases = useMemo(() => {
+    const query = toWesternDigits(search).trim().toLowerCase();
+    if (!query) {
+      return livePurchases;
+    }
+    const matched = !query
+      ? livePurchases
+      : livePurchases.filter((purchase) => {
+          const invoiceMatch = toWesternDigits(purchase.invoice_number).toLowerCase().includes(query);
+          const supplierMatch = (purchase.supplier_name ?? "").toLowerCase().includes(query);
+          return invoiceMatch || supplierMatch;
+        });
+    return [...matched].sort((left, right) => {
+      const direction = sortDir === "asc" ? 1 : -1;
+      if (sortKey === "total") {
+        return (left.total_minor - right.total_minor) * direction;
+      }
+      return left.created_at.localeCompare(right.created_at) * direction;
+    });
+  }, [livePurchases, search, sortDir, sortKey]);
+
+  function toggleSort(next: "created_at" | "total") {
+    setPage(1);
+    if (sortKey === next) {
+      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+      return;
+    }
+    setSortKey(next);
+    setSortDir(next === "created_at" ? "desc" : "asc");
+  }
+  const pageCount = Math.max(1, Math.ceil(filteredPurchases.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageItems = filteredPurchases.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const refresh = useCallback(async () => {
     try {
@@ -221,8 +263,25 @@ export function PurchasesWorkspace({
 
       {error ? <p role="alert" className="text-sm text-foreground font-medium">{error}</p> : null}
 
-      {livePurchases.length === 0 ? (
-        <p className="app-empty">لا توجد مشتريات بعد.</p>
+      <label className="block space-y-2 text-sm">
+        <span className="font-medium">بحث في المشتريات</span>
+        <input
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setPage(1);
+          }}
+          placeholder="رقم الفاتورة أو اسم المورد"
+          className="app-field"
+        />
+      </label>
+
+      {pageItems.length === 0 ? (
+        <p className="app-empty">
+          {livePurchases.length === 0
+            ? "لا توجد مشتريات بعد."
+            : "لا توجد مشتريات مطابقة لعوامل التصفية الحالية."}
+        </p>
       ) : (
         <div className="app-panel table-scroll">
           <table className="min-w-full text-sm">
@@ -231,13 +290,24 @@ export function PurchasesWorkspace({
                 <th className="px-3 py-3 text-start font-medium">الفاتورة</th>
                 <th className="px-3 py-3 text-start font-medium">المورد</th>
                 <th className="px-3 py-3 text-start font-medium">الدفع</th>
-                <th className="px-3 py-3 text-end font-medium">الإجمالي</th>
+                <SortHeader
+                  label="الإجمالي"
+                  active={sortKey === "total"}
+                  direction={sortDir}
+                  align="end"
+                  onClick={() => toggleSort("total")}
+                />
                 <th className="px-3 py-3 text-end font-medium">المتبقي</th>
-                <th className="px-3 py-3 text-start font-medium">التاريخ</th>
+                <SortHeader
+                  label="التاريخ"
+                  active={sortKey === "created_at"}
+                  direction={sortDir}
+                  onClick={() => toggleSort("created_at")}
+                />
               </tr>
             </thead>
             <tbody>
-              {livePurchases.map((purchase) => (
+              {pageItems.map((purchase) => (
                 <tr key={purchase.id} className="border-t border-border">
                   <td dir="ltr" className="px-3 py-3 text-sm">{purchase.invoice_number}</td>
                   <td className="px-3 py-3">{purchase.supplier_name ?? "—"}</td>
@@ -251,6 +321,30 @@ export function PurchasesWorkspace({
           </table>
         </div>
       )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted">
+          صفحة {currentPage} من {pageCount}
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={currentPage <= 1}
+            onClick={() => setPage((value) => Math.max(1, value - 1))}
+            className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-60"
+          >
+            السابق
+          </button>
+          <button
+            type="button"
+            disabled={currentPage >= pageCount}
+            onClick={() => setPage((value) => value + 1)}
+            className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-60"
+          >
+            التالي
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

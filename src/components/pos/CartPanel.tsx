@@ -13,6 +13,7 @@ import {
   ReceiptText,
   ShoppingBag,
   Split,
+  Wallet,
   Trash2,
   X,
   type LucideIcon,
@@ -22,11 +23,11 @@ import { Icon } from "@/components/ui/Icon";
 import { formatCurrency } from "@/lib/format";
 import { lineTotalMinor } from "@/lib/pos/cart-math";
 import type { DiscountMode } from "@/lib/pos/discount";
-import type { CartItem, HeldCart } from "@/lib/pos/types";
+import type { CartItem, HeldCart, PosCustomer } from "@/lib/pos/types";
 import { formatTaxPercent } from "@/lib/pricing";
 import type { PaymentMethod } from "@/types/database";
 
-type QuickMethod = Extract<PaymentMethod, "cash" | "card" | "transfer">;
+type QuickMethod = Extract<PaymentMethod, "cash" | "card" | "transfer" | "credit">;
 
 type CartPanelProps = {
   items: CartItem[];
@@ -47,6 +48,9 @@ type CartPanelProps = {
   priceWarning: string | null;
   stockByProductId: Record<string, number>;
   hasLastReceipt: boolean;
+  customers: PosCustomer[];
+  customerId: string;
+  onCustomerChange: (customerId: string) => void;
   onIncrease: (productId: string) => void;
   onDecrease: (productId: string) => void;
   onRemove: (productId: string) => void;
@@ -67,10 +71,11 @@ const PAYMENT_KEYS: Array<{ method: QuickMethod; label: string; icon: LucideIcon
   { method: "cash", label: "نقداً", icon: Banknote },
   { method: "card", label: "بطاقة", icon: CreditCard },
   { method: "transfer", label: "تحويل", icon: ArrowLeftRight },
+  { method: "credit", label: "آجل", icon: Wallet },
 ];
 
 const STEP_BUTTON =
-  "inline-flex size-10 items-center justify-center rounded-xl text-zinc-600 transition-colors duration-150 hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-900/15 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex size-11 items-center justify-center rounded-xl text-zinc-600 transition-colors duration-150 hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-900/15 disabled:cursor-not-allowed disabled:opacity-40";
 
 export function CartPanel({
   items,
@@ -91,6 +96,9 @@ export function CartPanel({
   priceWarning,
   stockByProductId,
   hasLastReceipt,
+  customers,
+  customerId,
+  onCustomerChange,
   onIncrease,
   onDecrease,
   onRemove,
@@ -113,7 +121,7 @@ export function CartPanel({
   return (
     <aside
       aria-label="السلة"
-      className="@container flex min-h-0 flex-1 flex-col overflow-y-auto bg-white text-sm text-zinc-900 lg:rounded-2xl lg:border lg:border-zinc-200/80 lg:shadow-xs"
+      className="@container flex min-h-0 flex-1 flex-col overflow-y-auto bg-white text-base text-zinc-900 lg:rounded-2xl lg:border lg:border-zinc-200/80 lg:shadow-xs"
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-zinc-200/80 px-5 py-3 [@media(max-height:820px)]:py-2">
         <div className="flex items-center gap-1">
@@ -122,7 +130,7 @@ export function CartPanel({
               <Icon icon={X} />
             </button>
           ) : null}
-          <h2 className="text-base font-semibold">السلة</h2>
+          <h2 className="text-lg font-semibold">السلة</h2>
           {items.length > 0 ? (
             <span className="ms-1 text-zinc-500 tabular-nums font-medium">{items.length}</span>
           ) : null}
@@ -172,13 +180,13 @@ export function CartPanel({
             {items.map((item) => (
               <li
                 key={item.product_id}
-                className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2.5 py-4 @lg:grid-cols-[minmax(0,1fr)_auto_6.5rem_auto]"
+                className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-3 py-5 @lg:grid-cols-[minmax(0,1fr)_auto_7.5rem_auto]"
               >
                 <div className="col-span-2 min-w-0 @lg:col-span-1">
-                  <p className="truncate font-medium" title={item.name}>
+                  <p className="truncate text-base font-semibold" title={item.name}>
                     {item.name}
                   </p>
-                  <p className="text-zinc-500 tabular-nums font-medium">
+                  <p className="text-sm text-zinc-600 tabular-nums font-medium">
                     {money(item.unit_price_minor)}
                   </p>
                 </div>
@@ -297,7 +305,7 @@ export function CartPanel({
           ) : null}
           <div className="flex items-baseline justify-between gap-3 pt-1.5">
             <dt className="text-base font-semibold">الإجمالي</dt>
-            <dd className="text-2xl font-semibold tracking-tight tabular-nums">{money(totalMinor)}</dd>
+            <dd className="text-3xl font-semibold tracking-tight tabular-nums">{money(totalMinor)}</dd>
           </div>
           {taxRate > 0 ? (
             <div className="flex justify-between gap-3">
@@ -323,8 +331,25 @@ export function CartPanel({
           </p>
         ) : null}
 
+        <label className="block space-y-2 text-sm">
+          <span className="font-medium">العميل</span>
+          <select
+            value={customerId}
+            disabled={actionsDisabled}
+            onChange={(event) => onCustomerChange(event.target.value)}
+            className="app-field"
+          >
+            <option value="">بدون عميل</option>
+            {customers.map((customer) => (
+              <option key={customer.id} value={customer.id}>
+                {customer.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <div className="space-y-2">
-          <div className="grid grid-cols-3 gap-2" role="group" aria-label="الدفع">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="الدفع">
             {PAYMENT_KEYS.map(({ method, label, icon }) => (
               <button
                 key={method}
@@ -332,7 +357,7 @@ export function CartPanel({
                 disabled={checkoutLocked}
                 onClick={() => onPay(method)}
                 aria-label={`دفع ${label}`}
-                className="btn-primary min-h-12 px-2 active:scale-[0.98]"
+                className="btn-primary min-h-14 px-2 text-base active:scale-[0.98]"
               >
                 <Icon icon={icon} />
                 {label}

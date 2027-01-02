@@ -10,7 +10,7 @@ import { isMissingColumn } from "@/lib/sales/schema";
 import { createClient } from "@/lib/supabase/client";
 
 export async function loadCustomersModule(db: AppDb) {
-  return readCustomersModule(await readerFor(db, ["customers"]));
+  return readCustomersModule(await readerFor(db, ["customers", "sales"]));
 }
 
 export async function fetchCustomerLedger(customerId: string, store: CustomersStore, db: AppDb = createClient()) {

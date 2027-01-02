@@ -60,8 +60,32 @@ test("invalid sales are rejected", () => {
   rejects(() => run(seed(), sale("a", 1, "9")));
   rejects(() => run(seed(), sale("a", 1, "0", { discount: "11" })));
   rejects(() => run(seed(), sale("a", 1, "0", { items: [] })));
-  rejects(() => run(seed(), sale("a", 1, "10", { payment_method: "credit" })));
+  rejects(() => run(seed(), sale("a", 1, "0", { payment_method: "credit" })));
   rejects(() => run(seed(), sale("a", 1, "8", { items: [{ product_id: "p1", qty: 1, unit_price: "8" }] }), cashier));
+});
+
+test("credit sales require a customer and increase the debt balance", () => {
+  const tables = seed();
+  run(tables, sale("credit1", 1, "0", { payment_method: "credit", customer_id: "c1" }), admin, "credit1");
+  assert.equal(tables.sales.get("credit1")?.remaining_amount, "10.000");
+  assert.equal(tables.sales.get("credit1")?.status, "issued");
+  assert.equal(fixed(tables.customers.get("c1")?.balance), 60000);
+});
+
+test("purchases update cost with a weighted average", () => {
+  const tables = seed();
+  run(tables, {
+    kind: "purchase_complete",
+    payload: {
+      supplier_id: null,
+      paid_amount: "16",
+      payment_method: "cash",
+      items: [{ product_id: "p1", qty: "2", unit_cost: "8" }],
+      created_at: NOW,
+    },
+  });
+  assert.equal(tables.products.get("p1")?.stock_qty, "7.000");
+  assert.equal(tables.products.get("p1")?.cost_price, "6.571");
 });
 
 test("products keep their sync id and enforce unique barcodes and admin rights", () => {
@@ -237,6 +261,9 @@ test("fresh data keeps unsynced changes", () => {
 test("rows from the older layout are normalized", () => {
   assert.equal(normalizeRow("shifts", { id: "s", user_id: "u" }).cashier_id, "u");
   assert.equal(normalizeRow("payments", { id: "x", entity_type: "customer", entity_id: "c" }).customer_id, "c");
+  assert.equal(normalizeRow("payments", { id: "x", entity_type: "customer", entity_id: "c" }).direction, "in");
+  assert.equal(normalizeRow("sale_refund_items", { id: "r", product_id: "p", quantity: 2, unit_price: 5 }).qty, "2.000");
+  assert.equal(normalizeRow("sale_refunds", { id: "rf", sale_id: "s", total: 9 }).cash_refund, "9.000");
   const s = normalizeRow("sales", { id: "s", subtotal: 20, discount: 0, total: 20, paid_amount: 20, status: "partial_refund" });
   const i = normalizeRow("sale_items", { id: "i", sale_id: "s", product_id: "p", qty: 2, unit_price: 10, total: 20, refunded_qty: 1 });
   assert.equal(deriveRefunds([s], [i]).refunds[0].total, "10.000");

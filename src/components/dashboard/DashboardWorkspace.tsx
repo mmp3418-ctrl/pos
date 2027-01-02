@@ -31,7 +31,7 @@ function Panel({
         {href ? (
           <Link
             href={href}
-            className="no-print inline-flex items-center gap-1 rounded-md text-sm text-zinc-500 transition-colors duration-150 hover:text-zinc-900"
+            className="no-print inline-flex items-center gap-1 rounded-md text-sm text-muted transition-colors duration-150 hover:text-foreground"
           >
             عرض الكل
             <Icon icon={ChevronLeft} size="sm" className="ltr:-scale-x-100" />
@@ -44,7 +44,7 @@ function Panel({
 }
 
 function EmptyNote({ children }: { children: React.ReactNode }) {
-  return <p className="py-8 text-center text-sm text-zinc-500">{children}</p>;
+  return <p className="py-8 text-center text-sm text-muted">{children}</p>;
 }
 
 export function DashboardWorkspace({
@@ -84,10 +84,17 @@ export function DashboardWorkspace({
     { label: "عدد الفواتير", value: String(kpis.sales_count), icon: ReceiptText },
     { label: "العملاء", value: String(kpis.customers_count), icon: Users },
     {
-      label: "الصافي التقديري",
+      label: "صافي الربح",
       value: formatCurrency(kpis.net_profit_minor, currency, locale),
       icon: TrendingUp,
     },
+  ];
+
+  const secondaryCards = [
+    { label: "المرتجعات", value: formatCurrency(kpis.refunds_total_minor, currency, locale) },
+    { label: "المصروفات", value: formatCurrency(kpis.expenses_total_minor, currency, locale) },
+    { label: "الذمم المدينة", value: formatCurrency(kpis.receivables_minor, currency, locale) },
+    { label: "أصناف منخفضة المخزون", value: String(kpis.low_stock_count) },
   ];
 
   return (
@@ -117,7 +124,7 @@ export function DashboardWorkspace({
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (
           <article key={card.label} className="app-card min-w-0">
-            <div className="flex items-center gap-2.5 text-sm text-zinc-500">
+            <div className="flex items-center gap-2.5 text-sm text-muted">
               <Icon icon={card.icon} size="sm" />
               <p>{card.label}</p>
             </div>
@@ -129,6 +136,17 @@ export function DashboardWorkspace({
                 <Sparkline values={sparkValues} />
               ) : null}
             </div>
+          </article>
+        ))}
+      </section>
+
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {secondaryCards.map((card) => (
+          <article key={card.label} className="app-card min-w-0">
+            <p className="text-sm text-muted">{card.label}</p>
+            <p className="mt-3 text-xl font-semibold tracking-tight text-zinc-900 tabular-nums">
+              {card.value}
+            </p>
           </article>
         ))}
       </section>
@@ -160,7 +178,7 @@ export function DashboardWorkspace({
                   {kpis.top_products.map((product) => (
                     <tr key={product.name} className="border-t border-zinc-100">
                       <td className="py-3">{product.name}</td>
-                      <td className="px-3 py-3 text-end text-zinc-500 tabular-nums font-medium">
+                      <td className="px-3 py-3 text-end text-muted tabular-nums font-medium">
                         {product.qty}
                       </td>
                       <td className="py-3 text-end tabular-nums font-medium">
@@ -183,7 +201,7 @@ export function DashboardWorkspace({
                 <li key={order.invoice_number} className="flex items-start justify-between gap-3 py-3">
                   <div className="min-w-0">
                     <p className="truncate font-medium">{order.customer_name}</p>
-                    <p className="text-zinc-500">
+                    <p className="text-muted">
                       <bdi dir="ltr" className="tabular-nums font-medium">
                         {order.invoice_number}
                       </bdi>
@@ -193,7 +211,7 @@ export function DashboardWorkspace({
                     <p className="tabular-nums font-medium">
                       {formatCurrency(order.total_minor, currency, locale)}
                     </p>
-                    <p className="text-zinc-500">{order.status_label}</p>
+                    <p className="text-muted">{order.status_label}</p>
                   </div>
                 </li>
               ))}
@@ -209,7 +227,7 @@ export function DashboardWorkspace({
               {kpis.customer_locations.map((location) => (
                 <li key={location.name} className="flex items-center justify-between gap-3 py-3">
                   <span className="truncate">{location.name}</span>
-                  <span className="text-zinc-500 tabular-nums font-medium">{location.count}</span>
+                  <span className="text-muted tabular-nums font-medium">{location.count}</span>
                 </li>
               ))}
             </ul>

@@ -65,7 +65,7 @@ export async function loadPurchasesModule(remote: AppDb): Promise<{
     )
     .order("created_at", { ascending: false })
     .limit(200);
-  const purchasesResult =
+  const purchasesWithoutRemaining =
     purchasesCanonical.error && isMissingColumn(purchasesCanonical.error, "remaining_amount")
       ? await db
           .from("purchases")
@@ -75,6 +75,16 @@ export async function loadPurchasesModule(remote: AppDb): Promise<{
           .order("created_at", { ascending: false })
           .limit(200)
       : purchasesCanonical;
+  const purchasesResult =
+    purchasesWithoutRemaining.error &&
+    (isMissingColumn(purchasesWithoutRemaining.error, "payment_method") ||
+      isMissingColumn(purchasesWithoutRemaining.error, "status"))
+      ? await db
+          .from("purchases")
+          .select("id, invoice_number, supplier_id, total, paid_amount, created_at")
+          .order("created_at", { ascending: false })
+          .limit(200)
+      : purchasesWithoutRemaining;
 
   const productsResult = await db
     .from("products")
@@ -101,8 +111,8 @@ export async function loadPurchasesModule(remote: AppDb): Promise<{
     total: string | number;
     paid_amount: string | number;
     remaining_amount?: string | number | null;
-    payment_method: PaymentMethod;
-    status: string;
+    payment_method?: PaymentMethod | null;
+    status?: string | null;
     created_at: string;
   }>;
 
@@ -136,8 +146,8 @@ export async function loadPurchasesModule(remote: AppDb): Promise<{
         total_minor: totalMinor,
         paid_minor: paidMinor,
         remaining_minor: remainingMinor,
-        payment_method: purchase.payment_method,
-        status: purchase.status,
+        payment_method: purchase.payment_method ?? "cash",
+        status: purchase.status ?? "paid",
         created_at: purchase.created_at,
       };
     }),

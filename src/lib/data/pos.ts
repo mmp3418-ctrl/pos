@@ -27,7 +27,7 @@ export async function loadPosCatalog(db: AppDb) {
  */
 export async function checkoutSale(
   args: CompleteSaleArgs,
-  options: { idempotencyKey: string; snapshot: InvoiceIdentitySnapshot },
+  options: { idempotencyKey: string; snapshot: InvoiceIdentitySnapshot; cashPaid?: string },
 ): Promise<{ data: CompleteSaleResult | null; error: string | null; pending: boolean } | null> {
   const local = await submitOperation(
     (id, at) => ({
@@ -42,6 +42,7 @@ export async function checkoutSale(
         items: args.p_items,
         store_snapshot: { ...options.snapshot },
         created_at: at,
+        ...(options.cashPaid ? { cash_paid: options.cashPaid } : {}),
       },
     }),
     { id: options.idempotencyKey, ownFallback: true },

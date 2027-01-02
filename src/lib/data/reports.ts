@@ -3,21 +3,39 @@ import { loadStoreSettings } from "@/lib/data/settings";
 import { subtractMinor } from "@/lib/math";
 import { getCurrencyScale } from "@/lib/money";
 import { readerFor } from "@/lib/offline/reader";
-import { toStoreCalendarDate } from "@/lib/sales/dates";
+import { includedTaxMinor } from "@/lib/pricing";
+import { effectiveTaxRate } from "@/lib/settings/options";
+import {
+  lastStoreCalendarDays,
+  matchesStoreDateRange,
+  toStoreCalendarDate,
+} from "@/lib/sales/dates";
+import { refundLineTotalMinor } from "@/lib/sales/refund-math";
 import { getSaleStatusLabel } from "@/lib/sales/status";
-import { isMissingColumn } from "@/lib/sales/schema";
-import type { DocumentStatus } from "@/types/database";
+import { isMissingColumn, isMissingRelation } from "@/lib/sales/schema";
+import { qtyToMilli } from "@/lib/qty";
+import type { DocumentStatus, PaymentMethod } from "@/types/database";
+
+export type ReportRange = {
+  from?: string;
+  to?: string;
+};
 
 export type StoreKpis = {
   sales_count: number;
   sales_total_minor: number;
   refunds_total_minor: number;
+  discounts_total_minor: number;
+  tax_total_minor: number;
+  cogs_total_minor: number;
   expenses_total_minor: number;
   receivables_minor: number;
   payables_minor: number;
   low_stock_count: number;
+  gross_profit_minor: number;
   net_profit_minor: number;
   customers_count: number;
+  payment_breakdown: Array<{ method: PaymentMethod | "other"; total_minor: number; count: number }>;
   revenue_series: Array<{ label: string; total_minor: number }>;
   category_sales: Array<{ name: string; total_minor: number }>;
   top_products: Array<{ name: string; qty: number; revenue_minor: number }>;
@@ -30,36 +48,96 @@ export type StoreKpis = {
   customer_locations: Array<{ name: string; count: number }>;
   currency_code: string;
   locale: string;
+  timezone: string;
 };
 
-function lastFourteenDays(timeZone: string): string[] {
-  const days: string[] = [];
-  const now = new Date();
+export const EMPTY_STORE_KPIS: StoreKpis = {
+  sales_count: 0,
+  sales_total_minor: 0,
+  refunds_total_minor: 0,
+  discounts_total_minor: 0,
+  tax_total_minor: 0,
+  cogs_total_minor: 0,
+  expenses_total_minor: 0,
+  receivables_minor: 0,
+  payables_minor: 0,
+  low_stock_count: 0,
+  gross_profit_minor: 0,
+  net_profit_minor: 0,
+  customers_count: 0,
+  payment_breakdown: [],
+  revenue_series: [],
+  category_sales: [],
+  top_products: [],
+  recent_orders: [],
+  customer_locations: [],
+  currency_code: "LYD",
+  locale: "ar-LY",
+  timezone: "Africa/Tripoli",
+};
 
-  for (let offset = 13; offset >= 0; offset -= 1) {
-    const date = new Date(now.getTime() - offset * 24 * 60 * 60 * 1000);
-    const label = toStoreCalendarDate(date.toISOString(), timeZone);
-    if (label) {
-      days.push(label);
+function inRange(
+  createdAt: string | null | undefined,
+  range: ReportRange | undefined,
+  timeZone: string,
+): boolean {
+  if (!range?.from && !range?.to) {
+    return true;
+  }
+  if (!createdAt) {
+    return false;
+  }
+  return matchesStoreDateRange(createdAt, range.from ?? "", range.to ?? "", timeZone);
+}
+
+async function loadRefundRows(
+  db: AppDb,
+): Promise<Array<{ sale_id?: string; total: string | number; created_at?: string }>> {
+  const refunds = await db.from("sale_refunds").select("sale_id, total, created_at").limit(2000);
+  if (!refunds.error) {
+    return (refunds.data ?? []) as Array<{ sale_id?: string; total: string | number; created_at?: string }>;
+  }
+
+  if (isMissingColumn(refunds.error, "created_at")) {
+    const fallback = await db.from("sale_refunds").select("sale_id, total").limit(2000);
+    if (!fallback.error) {
+      return (fallback.data ?? []) as Array<{ sale_id?: string; total: string | number }>;
     }
   }
 
-  return days;
+  if (isMissingRelation(refunds.error, "sale_refunds", refunds.status)) {
+    return [];
+  }
+
+  throw new Error("تعذر تحميل مرتجعات المبيعات.");
 }
 
-export async function loadStoreKpis(remote: AppDb): Promise<StoreKpis> {
-  const db = await readerFor(remote, ["sales", "sale_refunds", "expenses", "customers", "suppliers", "products", "categories", "sale_items"]);
+export async function loadStoreKpis(remote: AppDb, range?: ReportRange): Promise<StoreKpis> {
+  const db = await readerFor(remote, [
+    "sales",
+    "sale_refunds",
+    "expenses",
+    "customers",
+    "suppliers",
+    "products",
+    "categories",
+    "sale_items",
+  ]);
   const store = await loadStoreSettings(db);
   const scale = getCurrencyScale(store.currency_code, store.locale);
+  const taxRate = effectiveTaxRate(store);
 
   const salesCanonical = await db
     .from("sales")
-    .select("id, invoice_number, customer_id, total, status, paid_amount, created_at")
+    .select("id, invoice_number, customer_id, total, discount, status, paid_amount, payment_method, created_at")
     .order("created_at", { ascending: false })
     .limit(2000);
 
   const salesFallback =
-    salesCanonical.error && isMissingColumn(salesCanonical.error, "paid_amount")
+    salesCanonical.error &&
+    (isMissingColumn(salesCanonical.error, "paid_amount") ||
+      isMissingColumn(salesCanonical.error, "discount") ||
+      isMissingColumn(salesCanonical.error, "payment_method"))
       ? await db
           .from("sales")
           .select("id, invoice_number, customer_id, total, status, created_at")
@@ -71,38 +149,68 @@ export async function loadStoreKpis(remote: AppDb): Promise<StoreKpis> {
     throw new Error("تعذر تحميل مؤشرات المبيعات.");
   }
 
-  const salesRows = salesFallback.data ?? [];
+  const salesRows = (salesFallback.data ?? []).filter((sale) =>
+    inRange(sale.created_at, range, store.timezone),
+  );
   let salesCount = 0;
   let salesTotalMinor = 0;
+  let discountsTotalMinor = 0;
+  let taxTotalMinor = 0;
   const revenueByDay = new Map<string, number>();
+  const paymentMap = new Map<string, { total_minor: number; count: number }>();
+  const includedSaleIds = new Set<string>();
 
   for (const sale of salesRows) {
     if (sale.status === "void" || sale.status === "draft") {
       continue;
     }
     salesCount += 1;
+    includedSaleIds.add(sale.id);
     const totalMinor = toMinor(sale.total, scale);
     salesTotalMinor += totalMinor;
-    const day = sale.created_at
-      ? toStoreCalendarDate(sale.created_at, store.timezone)
-      : null;
+    discountsTotalMinor += toMinor(
+      "discount" in sale ? (sale as { discount?: string | number | null }).discount : 0,
+      scale,
+    );
+    taxTotalMinor += includedTaxMinor(totalMinor, taxRate);
+    const method =
+      "payment_method" in sale && typeof (sale as { payment_method?: string }).payment_method === "string"
+        ? ((sale as { payment_method: string }).payment_method as PaymentMethod)
+        : "other";
+    const current = paymentMap.get(method) ?? { total_minor: 0, count: 0 };
+    paymentMap.set(method, { total_minor: current.total_minor + totalMinor, count: current.count + 1 });
+    const day = sale.created_at ? toStoreCalendarDate(sale.created_at, store.timezone) : null;
     if (day) {
       revenueByDay.set(day, (revenueByDay.get(day) ?? 0) + totalMinor);
     }
   }
 
-  const refunds = await db.from("sale_refunds").select("total").limit(2000);
+  const refundRows = await loadRefundRows(db);
   let refundsTotalMinor = 0;
-  if (!refunds.error) {
-    for (const refund of refunds.data ?? []) {
-      refundsTotalMinor += toMinor(refund.total, scale);
+  for (const refund of refundRows) {
+    if (!inRange(refund.created_at, range, store.timezone)) {
+      continue;
     }
+    refundsTotalMinor += toMinor(refund.total, scale);
   }
 
-  const expenses = await db.from("expenses").select("amount").limit(2000);
+  const expenses = await db.from("expenses").select("amount, created_at").limit(2000);
   let expensesTotalMinor = 0;
   if (!expenses.error) {
     for (const expense of expenses.data ?? []) {
+      if (!inRange(expense.created_at, range, store.timezone)) {
+        continue;
+      }
+      expensesTotalMinor += toMinor(expense.amount, scale);
+    }
+  } else if (!isMissingColumn(expenses.error, "created_at")) {
+    throw new Error("تعذر تحميل المصروفات.");
+  } else {
+    const fallbackExpenses = await db.from("expenses").select("amount").limit(2000);
+    if (fallbackExpenses.error) {
+      throw new Error("تعذر تحميل المصروفات.");
+    }
+    for (const expense of fallbackExpenses.data ?? []) {
       expensesTotalMinor += toMinor(expense.amount, scale);
     }
   }
@@ -168,28 +276,50 @@ export async function loadStoreKpis(remote: AppDb): Promise<StoreKpis> {
 
   const saleItemsCanonical = await db
     .from("sale_items")
-    .select("product_id, qty, line_total")
+    .select("sale_id, product_id, qty, line_total, unit_cost, refunded_qty")
     .limit(4000);
-  const saleItems =
-    saleItemsCanonical.error && isMissingColumn(saleItemsCanonical.error, "line_total")
-      ? await db.from("sale_items").select("product_id, qty, total").limit(4000)
+  const saleItemsMissingRefunded =
+    saleItemsCanonical.error && isMissingColumn(saleItemsCanonical.error, "refunded_qty")
+      ? await db.from("sale_items").select("sale_id, product_id, qty, line_total, unit_cost").limit(4000)
       : saleItemsCanonical;
+  const saleItemsMissingCost =
+    saleItemsMissingRefunded.error && isMissingColumn(saleItemsMissingRefunded.error, "unit_cost")
+      ? await db.from("sale_items").select("sale_id, product_id, qty, line_total").limit(4000)
+      : saleItemsMissingRefunded;
+  const saleItems =
+    saleItemsMissingCost.error && isMissingColumn(saleItemsMissingCost.error, "line_total")
+      ? await db.from("sale_items").select("sale_id, product_id, qty, total").limit(4000)
+      : saleItemsMissingCost.error && isMissingColumn(saleItemsMissingCost.error, "sale_id")
+        ? await db.from("sale_items").select("product_id, qty, line_total").limit(4000)
+        : saleItemsMissingCost;
 
   const productSales = new Map<string, { qty: number; revenue_minor: number }>();
   const categorySales = new Map<string, number>();
+  let cogsTotalMinor = 0;
   if (!saleItems.error) {
-    for (const item of saleItems.data ?? []) {
+    for (const item of (saleItems.data ?? []) as Array<{
+      sale_id?: string;
+      product_id: string;
+      qty: string | number;
+      refunded_qty?: string | number | null;
+      line_total?: string | number | null;
+      total?: string | number | null;
+      unit_cost?: string | number | null;
+    }>) {
+      const saleId = item.sale_id ?? "";
+      if (saleId && !includedSaleIds.has(saleId)) {
+        continue;
+      }
       const qty = asNumber(item.qty);
-      const rawTotal =
-        "line_total" in item && item.line_total != null
-          ? item.line_total
-          : "total" in item
-            ? (item as { total?: string | number | null }).total
-            : 0;
+      const refundedQty = asNumber(item.refunded_qty);
+      const netQty = Math.max(0, qty - refundedQty);
+      const rawTotal = item.line_total ?? item.total ?? 0;
       const revenue = toMinor(rawTotal ?? 0, scale);
+      const unitCost = toMinor(item.unit_cost, scale);
+      cogsTotalMinor += refundLineTotalMinor(unitCost, qtyToMilli(netQty));
       const current = productSales.get(item.product_id) ?? { qty: 0, revenue_minor: 0 };
       productSales.set(item.product_id, {
-        qty: current.qty + qty,
+        qty: current.qty + netQty,
         revenue_minor: current.revenue_minor + revenue,
       });
       const categoryId = productCategoryById.get(item.product_id);
@@ -200,21 +330,39 @@ export async function loadStoreKpis(remote: AppDb): Promise<StoreKpis> {
     }
   }
 
-  const seriesDays = lastFourteenDays(store.timezone);
+  const seriesDays =
+    range?.from && range?.to
+      ? lastStoreCalendarDays(
+          Math.min(62, Math.max(1, calendarSpan(range.from, range.to))),
+          store.timezone,
+          new Date(`${range.to}T12:00:00.000Z`),
+        ).filter((day) => day >= range.from! && day <= range.to!)
+      : lastStoreCalendarDays(14, store.timezone);
+
+  const netSalesMinor = subtractMinor(salesTotalMinor, refundsTotalMinor);
+  const grossProfitMinor = subtractMinor(netSalesMinor, cogsTotalMinor);
 
   return {
     sales_count: salesCount,
     sales_total_minor: salesTotalMinor,
     refunds_total_minor: refundsTotalMinor,
+    discounts_total_minor: discountsTotalMinor,
+    tax_total_minor: taxTotalMinor,
+    cogs_total_minor: cogsTotalMinor,
     expenses_total_minor: expensesTotalMinor,
     receivables_minor: receivablesMinor,
     payables_minor: payablesMinor,
     low_stock_count: lowStock,
-    net_profit_minor: subtractMinor(
-      subtractMinor(salesTotalMinor, refundsTotalMinor),
-      expensesTotalMinor,
-    ),
+    gross_profit_minor: grossProfitMinor,
+    net_profit_minor: subtractMinor(grossProfitMinor, expensesTotalMinor),
     customers_count: customers.data?.length ?? 0,
+    payment_breakdown: [...paymentMap.entries()]
+      .map(([method, stats]) => ({
+        method: method as PaymentMethod | "other",
+        total_minor: stats.total_minor,
+        count: stats.count,
+      }))
+      .sort((left, right) => right.total_minor - left.total_minor),
     revenue_series: seriesDays.map((day) => ({
       label: day.slice(5),
       total_minor: revenueByDay.get(day) ?? 0,
@@ -248,5 +396,15 @@ export async function loadStoreKpis(remote: AppDb): Promise<StoreKpis> {
       .slice(0, 5),
     currency_code: store.currency_code,
     locale: store.locale,
+    timezone: store.timezone,
   };
+}
+
+function calendarSpan(from: string, to: string): number {
+  const start = Date.parse(`${from}T00:00:00.000Z`);
+  const end = Date.parse(`${to}T00:00:00.000Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) {
+    return 14;
+  }
+  return Math.round((end - start) / 86_400_000) + 1;
 }

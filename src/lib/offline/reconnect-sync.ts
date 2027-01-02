@@ -60,10 +60,11 @@ function asOperation(sale: QueuedOfflineSale, actorId: string): SyncItem {
     payload: {
       id: key,
       shift_id: sale.shift_id,
-      customer_id: null,
+      customer_id: sale.customer_id ?? null,
       discount: sale.discount,
       paid_amount: sale.paid_amount,
       payment_method: sale.payment_method,
+      ...(sale.cash_paid ? { cash_paid: sale.cash_paid } : {}),
       items: sale.items,
       store_snapshot: { ...sale.snapshot },
       created_at: sale.queued_at,

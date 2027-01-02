@@ -32,6 +32,16 @@ test("shift expected cash and difference stay exact", () => {
     }),
     11500,
   );
+  assert.equal(
+    expectedCashMinor({
+      openingCashMinor: 10000,
+      cashSalesMinor: 2500,
+      cashExpensesMinor: 1000,
+      cashRefundsMinor: 400,
+      cashCollectionsMinor: 200,
+    }),
+    11300,
+  );
   assert.equal(cashDifferenceMinor(11000, 11500), -500);
 });
 

@@ -113,6 +113,8 @@ export function ProductsWorkspace({
     initialLowStockOnly ? "active" : "all",
   );
   const [page, setPage] = useState(1);
+  const [sortKey, setSortKey] = useState<"name" | "stock" | "price">("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [labelProductIds, setLabelProductIds] = useState<string[]>([]);
@@ -162,8 +164,27 @@ export function ProductsWorkspace({
         : false;
       const skuMatch = product.sku ? normalizeBarcodeInput(product.sku).includes(normalizedQuery) : false;
       return nameMatch || barcodeMatch || skuMatch;
+    }).sort((left, right) => {
+      const direction = sortDir === "asc" ? 1 : -1;
+      if (sortKey === "stock") {
+        return (left.stock_qty_milli - right.stock_qty_milli) * direction;
+      }
+      if (sortKey === "price") {
+        return (left.sale_price_minor - right.sale_price_minor) * direction;
+      }
+      return left.name.localeCompare(right.name, "ar") * direction;
     });
-  }, [categoryId, liveProducts, lowStockMilli, lowStockOnly, search, statusFilter]);
+  }, [categoryId, liveProducts, lowStockMilli, lowStockOnly, search, sortDir, sortKey, statusFilter]);
+
+  function toggleSort(next: "name" | "stock" | "price") {
+    setPage(1);
+    if (sortKey === next) {
+      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+      return;
+    }
+    setSortKey(next);
+    setSortDir("asc");
+  }
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -444,13 +465,25 @@ export function ProductsWorkspace({
               <table className="min-w-full text-sm text-zinc-900">
                 <thead>
                   <tr>
-                    <th className="py-3 text-start">الصنف</th>
+                    <th className="py-3 text-start">
+                      <button type="button" className="font-medium" onClick={() => toggleSort("name")}>
+                        الصنف
+                      </button>
+                    </th>
                     <th className="py-3 text-start">الباركود</th>
                     <th className="py-3 text-start">التصنيف</th>
                     {isAdmin ? <th className="py-3 text-end">التكلفة</th> : null}
-                    <th className="py-3 text-end">سعر البيع</th>
+                    <th className="py-3 text-end">
+                      <button type="button" className="font-medium" onClick={() => toggleSort("price")}>
+                        سعر البيع
+                      </button>
+                    </th>
                     <th className="py-3 text-end">سعر الجملة</th>
-                    <th className="py-3 text-end">المخزون</th>
+                    <th className="py-3 text-end">
+                      <button type="button" className="font-medium" onClick={() => toggleSort("stock")}>
+                        المخزون
+                      </button>
+                    </th>
                     <th className="py-3 text-start">الحالة</th>
                     <th className="py-3 text-end">
                       <span className="sr-only">إجراءات</span>

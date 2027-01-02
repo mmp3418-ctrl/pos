@@ -83,11 +83,15 @@ export function expectedCashMinor(input: {
   openingCashMinor: number;
   cashSalesMinor: number;
   cashExpensesMinor: number;
+  cashRefundsMinor?: number;
+  cashCollectionsMinor?: number;
 }): number {
   return (
     assertMinor(input.openingCashMinor) +
-    assertMinor(input.cashSalesMinor) -
-    assertMinor(input.cashExpensesMinor)
+    assertMinor(input.cashSalesMinor) +
+    assertMinor(input.cashCollectionsMinor ?? 0) -
+    assertMinor(input.cashExpensesMinor) -
+    assertMinor(input.cashRefundsMinor ?? 0)
   );
 }
 

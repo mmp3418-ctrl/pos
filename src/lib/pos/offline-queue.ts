@@ -24,7 +24,9 @@ export type QueuedOfflineSale = {
   shift_id: string;
   discount: string;
   paid_amount: string;
-  payment_method: Extract<PaymentMethod, "cash" | "card" | "transfer" | "mixed">;
+  payment_method: Extract<PaymentMethod, "cash" | "card" | "transfer" | "credit" | "mixed">;
+  customer_id?: string | null;
+  cash_paid?: string;
   items: CompleteSaleInstantArgs["p_items"];
   cart_items: CartItem[];
   receipt: CompletedReceipt;
@@ -34,7 +36,13 @@ export type QueuedOfflineSale = {
 function isPaymentMethod(
   value: unknown,
 ): value is QueuedOfflineSale["payment_method"] {
-  return value === "cash" || value === "card" || value === "transfer" || value === "mixed";
+  return (
+    value === "cash" ||
+    value === "card" ||
+    value === "transfer" ||
+    value === "credit" ||
+    value === "mixed"
+  );
 }
 
 export function isQueuedSale(value: unknown): value is QueuedOfflineSale {

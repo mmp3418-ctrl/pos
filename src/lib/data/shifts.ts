@@ -7,7 +7,7 @@ import { submitOperation } from "@/lib/offline/engine";
 import { hasMirror } from "@/lib/offline/mirror";
 import { readerFor } from "@/lib/offline/reader";
 import { loadOpenShift as readOpenShift, openShift } from "@/lib/pos/shifts";
-import { isMissingColumn } from "@/lib/sales/schema";
+import { isMissingColumn, isMissingRelation } from "@/lib/sales/schema";
 
 export { openShift };
 
@@ -73,7 +73,7 @@ export async function readLiveShift(
   if (options?.localOnly && !(await hasMirror())) {
     return undefined;
   }
-  const db = await readerFor(remote, ["shifts", "sales", "expenses"], options);
+  const db = await readerFor(remote, ["shifts", "sales", "expenses", "sale_refunds", "payments"], options);
   const { shift, error } = await readOpenShift(db, userId);
   if (error) {
     return undefined;
@@ -93,7 +93,7 @@ export async function readLiveShift(
 
   const salesCanonical = await db
     .from("sales")
-    .select("paid_amount, payment_method, status")
+    .select("id, paid_amount, payment_method, status")
     .eq("shift_id", shift.id);
 
   const salesFallback =
@@ -102,12 +102,81 @@ export async function readLiveShift(
       : salesCanonical;
 
   let cashSalesMinor = 0;
+  const saleIds: string[] = [];
   for (const sale of salesFallback.data ?? []) {
     if (sale.status === "void" || sale.status === "draft") {
       continue;
     }
-    if (sale.payment_method === "cash" || sale.payment_method === "mixed") {
+    if ("id" in sale && typeof sale.id === "string") {
+      saleIds.push(sale.id);
+    }
+    if (sale.payment_method === "cash") {
       cashSalesMinor += toMinor(sale.paid_amount, scale);
+    } else if (sale.payment_method === "mixed") {
+      const cashPaid =
+        "cash_paid" in sale && (sale as { cash_paid?: string | number | null }).cash_paid != null
+          ? (sale as { cash_paid?: string | number | null }).cash_paid
+          : sale.paid_amount;
+      cashSalesMinor += toMinor(cashPaid, scale);
+    }
+  }
+
+  let cashRefundsMinor = 0;
+  if (saleIds.length > 0) {
+    const refundsCanonical = await db.from("sale_refunds").select("sale_id, cash_refund").in("sale_id", saleIds);
+    const refunds =
+      refundsCanonical.error && isMissingColumn(refundsCanonical.error, "cash_refund")
+        ? await db.from("sale_refunds").select("sale_id, total").in("sale_id", saleIds)
+        : refundsCanonical;
+    if (!refunds.error) {
+      for (const refund of refunds.data ?? []) {
+        const cash =
+          "cash_refund" in refund && refund.cash_refund != null
+            ? refund.cash_refund
+            : "total" in refund
+              ? refund.total
+              : 0;
+        cashRefundsMinor += toMinor(cash, scale);
+      }
+    } else if (!isMissingRelation(refunds.error, "sale_refunds", refunds.status)) {
+      cashRefundsMinor = 0;
+    }
+  }
+
+  let cashCollectionsMinor = 0;
+  const paymentsCanonical = await db
+    .from("payments")
+    .select("amount, payment_method, direction, customer_id, created_at")
+    .eq("direction", "in");
+  const payments =
+    paymentsCanonical.error &&
+    (isMissingColumn(paymentsCanonical.error, "direction") ||
+      isMissingColumn(paymentsCanonical.error, "customer_id"))
+      ? await db.from("payments").select("*")
+      : paymentsCanonical;
+  if (!payments.error) {
+    for (const payment of (payments.data ?? []) as Array<{
+      amount?: string | number | null;
+      payment_method?: string | null;
+      direction?: string | null;
+      customer_id?: string | null;
+      entity_type?: string | null;
+      entity_id?: string | null;
+      created_at?: string | null;
+    }>) {
+      const customerId =
+        payment.customer_id ||
+        (payment.entity_type === "customer" ? payment.entity_id : null);
+      const inbound = payment.direction == null || payment.direction === "in";
+      if (
+        inbound &&
+        payment.payment_method === "cash" &&
+        customerId &&
+        payment.created_at &&
+        payment.created_at >= shift.opened_at
+      ) {
+        cashCollectionsMinor += toMinor(payment.amount, scale);
+      }
     }
   }
 
@@ -136,6 +205,8 @@ export async function readLiveShift(
       openingCashMinor: openingMinor,
       cashSalesMinor,
       cashExpensesMinor,
+      cashRefundsMinor,
+      cashCollectionsMinor,
     }),
   };
 }

@@ -1,15 +1,19 @@
 "use client";
 
-import { FormEvent, useCallback, useState } from "react";
+import { FormEvent, useCallback, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
+import { SortHeader } from "@/components/ui/SortHeader";
 import { loadExpensesModule, saveExpense, type ExpenseRow } from "@/lib/data/expenses";
 import { closeShift, openCashierShift, type LiveShift } from "@/lib/data/shifts";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 import { cashDifferenceMinor } from "@/lib/math";
 import { getCurrencyScale, minorToDecimalString, parseMoneyInput } from "@/lib/money";
 import { createClient } from "@/lib/supabase/client";
+import { toWesternDigits } from "@/lib/utils";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
+
+const PAGE_SIZE = 20;
 
 type ExpensesWorkspaceProps = {
   userId: string;
@@ -43,6 +47,10 @@ export function ExpensesWorkspace({
   const [closedId, setClosedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [sortKey, setSortKey] = useState<"created_at" | "amount">("created_at");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
 
   const refresh = useCallback(async () => {
     try {
@@ -148,6 +156,40 @@ export function ExpensesWorkspace({
     setClosingCash("");
     await refresh();
   }
+
+  const filteredExpenses = useMemo(() => {
+    const query = toWesternDigits(search).trim().toLowerCase();
+    if (!query) {
+      return expenses;
+    }
+    const matched = !query
+      ? expenses
+      : expenses.filter((expense) => {
+          const categoryMatch = expense.category.toLowerCase().includes(query);
+          const notesMatch = (expense.notes ?? "").toLowerCase().includes(query);
+          return categoryMatch || notesMatch;
+        });
+    return [...matched].sort((left, right) => {
+      const direction = sortDir === "asc" ? 1 : -1;
+      if (sortKey === "amount") {
+        return (left.amount_minor - right.amount_minor) * direction;
+      }
+      return left.created_at.localeCompare(right.created_at) * direction;
+    });
+  }, [expenses, search, sortDir, sortKey]);
+
+  function toggleSort(next: "created_at" | "amount") {
+    setPage(1);
+    if (sortKey === next) {
+      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+      return;
+    }
+    setSortKey(next);
+    setSortDir(next === "created_at" ? "desc" : "asc");
+  }
+  const pageCount = Math.max(1, Math.ceil(filteredExpenses.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const pageItems = filteredExpenses.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const closingMinorPreview = parseMoneyInput(closingCash, scale);
   const differenceMinor =
@@ -282,23 +324,49 @@ export function ExpensesWorkspace({
         </p>
       ) : null}
 
-      {expenses.length === 0 ? (
+      <label className="block space-y-2 text-sm">
+        <span className="font-medium">بحث في المصروفات</span>
+        <input
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setPage(1);
+          }}
+          placeholder="التصنيف أو الملاحظة"
+          className="app-field"
+        />
+      </label>
+
+      {pageItems.length === 0 ? (
         <p className="app-empty">
-          لا توجد مصروفات مسجّلة بعد.
+          {expenses.length === 0
+            ? "لا توجد مصروفات مسجّلة بعد."
+            : "لا توجد مصروفات مطابقة لعوامل التصفية الحالية."}
         </p>
       ) : (
         <div className="app-panel table-scroll">
           <table className="min-w-full text-sm">
             <thead className="bg-surface-raised text-muted">
               <tr>
-                <th className="px-3 py-3 text-start font-medium">التاريخ</th>
+                <SortHeader
+                  label="التاريخ"
+                  active={sortKey === "created_at"}
+                  direction={sortDir}
+                  onClick={() => toggleSort("created_at")}
+                />
                 <th className="px-3 py-3 text-start font-medium">التصنيف</th>
                 <th className="px-3 py-3 text-start font-medium">ملاحظة</th>
-                <th className="px-3 py-3 text-end font-medium">المبلغ</th>
+                <SortHeader
+                  label="المبلغ"
+                  active={sortKey === "amount"}
+                  direction={sortDir}
+                  align="end"
+                  onClick={() => toggleSort("amount")}
+                />
               </tr>
             </thead>
             <tbody>
-              {expenses.map((expense) => (
+              {pageItems.map((expense) => (
                 <tr key={expense.id} className="border-t border-border">
                   <td className="px-3 py-3">{formatDateTime(expense.created_at, { locale: liveLocale, timeZone: liveTimezone })}</td>
                   <td className="px-3 py-3">{expense.category}</td>
@@ -312,6 +380,30 @@ export function ExpensesWorkspace({
           </table>
         </div>
       )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted">
+          صفحة {currentPage} من {pageCount}
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={currentPage <= 1}
+            onClick={() => setPage((value) => Math.max(1, value - 1))}
+            className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-60"
+          >
+            السابق
+          </button>
+          <button
+            type="button"
+            disabled={currentPage >= pageCount}
+            onClick={() => setPage((value) => value + 1)}
+            className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-60"
+          >
+            التالي
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

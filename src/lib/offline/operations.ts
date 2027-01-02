@@ -30,6 +30,7 @@ export type OperationPayloads = {
     items: SaleLine[];
     store_snapshot: Fields | null;
     created_at: string;
+    cash_paid?: string;
   };
   sale_refund: { sale_id: string; items: RefundLine[]; notes: string | null };
   customer_create: { id: string; fields: Fields };
@@ -246,15 +247,51 @@ function checkCategory(log: EffectLog, id: string, name: string): void {
 const shiftSales = (log: EffectLog, shift: Row) =>
   log.all("sales").filter((sale) => sale.shift_id === shift.id && !["void", "draft"].includes(String(sale.status)));
 
+const inShiftWindow = (shift: Row, createdAt: unknown) => {
+  const at = String(createdAt ?? "");
+  if (!at) {
+    return false;
+  }
+  if (shift.opened_at && at < String(shift.opened_at)) {
+    return false;
+  }
+  if (shift.closed_at && at > String(shift.closed_at)) {
+    return false;
+  }
+  return true;
+};
+
 export function expectedCash(log: EffectLog, shift: Row): number {
-  const sales = shiftSales(log, shift)
-    .filter((sale) => sale.payment_method === "cash" || sale.payment_method === "mixed")
-    .reduce((sum, sale) => sum + fixed(sale.paid_amount), 0);
+  const sales = shiftSales(log, shift);
+  const cashSales = sales.reduce((sum, sale) => {
+    if (sale.payment_method === "cash") {
+      return sum + fixed(sale.paid_amount);
+    }
+    if (sale.payment_method === "mixed") {
+      return sum + fixed(sale.cash_paid ?? sale.paid_amount);
+    }
+    return sum;
+  }, 0);
+  const saleIds = new Set(sales.map((sale) => sale.id));
+  const cashRefunds = log
+    .all("sale_refunds")
+    .filter((refund) => saleIds.has(String(refund.sale_id)))
+    .reduce((sum, refund) => sum + fixed(refund.cash_refund), 0);
   const expenses = log
     .all("expenses")
     .filter((expense) => expense.shift_id === shift.id)
     .reduce((sum, expense) => sum + fixed(expense.amount), 0);
-  return fixed(shift.opening_cash) + sales - expenses;
+  const collections = log
+    .all("payments")
+    .filter(
+      (payment) =>
+        payment.direction === "in" &&
+        payment.payment_method === "cash" &&
+        payment.customer_id &&
+        inShiftWindow(shift, payment.created_at),
+    )
+    .reduce((sum, payment) => sum + fixed(payment.amount), 0);
+  return fixed(shift.opening_cash) + cashSales + collections - expenses - cashRefunds;
 }
 
 const shortId = (id: string) => id.slice(0, 8);
@@ -268,8 +305,11 @@ function planSale(log: EffectLog, ctx: PlanContext, p: OperationPayloads["sale_c
   if (ctx.actor.role !== "admin" && shift.cashier_id !== ctx.actor.id) {
     reject("لا يمكن البيع على وردية مستخدم آخر.");
   }
-  if (!["cash", "card", "transfer", "mixed"].includes(p.payment_method)) {
+  if (!["cash", "card", "transfer", "credit", "mixed"].includes(p.payment_method)) {
     reject("طريقة الدفع هذه غير متاحة.");
+  }
+  if (p.payment_method === "credit" && !p.customer_id) {
+    reject("البيع الآجل يتطلب تحديد عميل.");
   }
   if (p.items.length === 0) {
     reject("أضف صنفًا واحدًا على الأقل.");
@@ -318,8 +358,26 @@ function planSale(log: EffectLog, ctx: PlanContext, p: OperationPayloads["sale_c
     reject("الخصم لا يمكن أن يتجاوز المجموع الفرعي.");
   }
   const total = subtotal - discount;
-  if (money(p.paid_amount, "المبلغ المدفوع غير صالح.") !== total) {
+  const paid = money(p.paid_amount, "المبلغ المدفوع غير صالح.");
+  if (p.payment_method === "credit") {
+    if (paid < 0 || paid > total) {
+      reject("المبلغ المدفوع للبيع الآجل غير صالح.");
+    }
+  } else if (paid !== total) {
     reject("المبلغ المحتسب لا يطابق إجمالي السلة.");
+  }
+  const remaining = total - paid;
+  if (remaining > 0 && !p.customer_id) {
+    reject("المبلغ المتبقي يتطلب تحديد عميل.");
+  }
+  const cashPaid =
+    p.payment_method === "cash"
+      ? paid
+      : p.payment_method === "mixed"
+        ? money(p.cash_paid ?? p.paid_amount, "المبلغ النقدي للتقسيم غير صالح.")
+        : 0;
+  if (cashPaid < 0 || cashPaid > paid) {
+    reject("المبلغ النقدي لا يمكن أن يتجاوز المدفوع.");
   }
   log.insert("sales", {
     id: p.id,
@@ -333,13 +391,17 @@ function planSale(log: EffectLog, ctx: PlanContext, p: OperationPayloads["sale_c
     subtotal: decimal(subtotal),
     discount: decimal(discount),
     total: decimal(total),
-    paid_amount: decimal(total),
-    remaining_amount: decimal(0),
+    paid_amount: decimal(paid),
+    remaining_amount: decimal(remaining),
+    cash_paid: decimal(cashPaid),
     payment_method: p.payment_method,
-    status: "paid",
+    status: remaining === 0 ? "paid" : paid === 0 ? "issued" : "partially_paid",
     store_snapshot: p.store_snapshot,
     created_at: p.created_at,
   });
+  if (remaining > 0 && p.customer_id && log.get("customers", p.customer_id)) {
+    log.update("customers", p.customer_id, {}, { balance: remaining });
+  }
 }
 
 function planRefund(log: EffectLog, ctx: PlanContext, p: OperationPayloads["sale_refund"]): string {
@@ -499,8 +561,13 @@ function planPurchase(log: EffectLog, ctx: PlanContext, p: OperationPayloads["pu
     const qty = money(item.qty, "كمية الشراء غير صالحة.", false);
     const cost = money(item.unit_cost, "تكلفة الشراء غير صالحة.");
     total += lineTotal(cost, qty);
+    const product = need(log, "products", item.product_id, "الصنف غير موجود.");
+    const oldQty = Math.max(0, fixed(product.stock_qty));
+    const oldCost = fixed(product.cost_price);
+    const nextQty = oldQty + qty;
+    const weighted = nextQty > 0 ? roundDiv(oldQty * oldCost + qty * cost, nextQty) : cost;
     moveStock(log, ctx, item.product_id, qty, "purchase", { type: "purchase", id: ctx.id, notes: "توريد مشتريات" });
-    log.update("products", item.product_id, { cost_price: decimal(cost) });
+    log.update("products", item.product_id, { cost_price: decimal(weighted) });
   }
   const paid = money(p.paid_amount, "المبلغ المدفوع غير صالح.");
   if (paid > total) {

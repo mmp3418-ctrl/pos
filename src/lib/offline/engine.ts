@@ -194,7 +194,19 @@ function isAuthPausedItem(item: SyncItem): boolean {
   return item.authPaused === true || isAuthErrorText(item.error) || isAuthErrorText(item.lastError);
 }
 
-async function flushOnce(force: boolean): Promise<{ synced: number; interrupted: boolean }> {
+export type FlushStats = { synced: number; archived: number; interrupted: boolean };
+
+let lastFlushStats: FlushStats = { synced: 0, archived: 0, interrupted: false };
+
+export function readLastFlushStats(): FlushStats {
+  return lastFlushStats;
+}
+
+function archivedCount(items: SyncItem[]): number {
+  return items.filter((item) => item.result?.archived === true || item.result?.archived === "true").length;
+}
+
+async function flushOnce(force: boolean): Promise<FlushStats> {
   try {
     return await flushOnceBody(force);
   } finally {
@@ -203,7 +215,7 @@ async function flushOnce(force: boolean): Promise<{ synced: number; interrupted:
   }
 }
 
-async function flushOnceBody(force: boolean): Promise<{ synced: number; interrupted: boolean }> {
+async function flushOnceBody(force: boolean): Promise<FlushStats> {
   const user = readPosSession()?.user;
   clearAuthSyncPause();
   await reclaimStuckSyncing();
@@ -220,12 +232,14 @@ async function flushOnceBody(force: boolean): Promise<{ synced: number; interrup
   }
   if (!queue.some((i) => isUnsynced(i) && !isFailed(i))) {
     await persistQueueNow();
-    return { synced: 0, interrupted: false };
+    lastFlushStats = { synced: 0, archived: 0, interrupted: false };
+    return lastFlushStats;
   }
   const support = await detectSupport();
   const { full } = support;
   if (isBrowserOffline()) {
-    return { synced: 0, interrupted: true };
+    lastFlushStats = { synced: 0, archived: 0, interrupted: true };
+    return lastFlushStats;
   }
   let ids = { ...(await readState([])).meta.ids };
   const done: SyncItem[] = [];
@@ -303,7 +317,8 @@ async function flushOnceBody(force: boolean): Promise<{ synced: number; interrup
   if (result.interrupted) {
     void scheduleBackgroundSync();
   }
-  return { synced: done.length, interrupted: result.interrupted };
+  lastFlushStats = { synced: done.length, archived: archivedCount(done), interrupted: result.interrupted };
+  return lastFlushStats;
 }
 
 let flushing: Promise<void> | null = null;
@@ -600,9 +615,44 @@ export async function resumeAuthPausedOutbox(): Promise<void> {
   await flushQueue({ force: true });
 }
 
-/** Resets attempts and retry times on every pending or failed item, then flushes immediately. */
-export async function forceSyncNow(): Promise<void> {
+export type ForceSyncResult = {
+  ok: boolean;
+  synced: number;
+  archived: number;
+  pending: number;
+  failed: number;
+  at: string;
+};
+
+const LAST_SYNC_KEY = instanceScoped("manzuma.last-sync-at");
+
+export function readLastSyncAt(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    return window.localStorage.getItem(LAST_SYNC_KEY);
+  } catch (error) {
+    console.warn("last sync time unreadable", error);
+    return null;
+  }
+}
+
+function writeLastSyncAt(at: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(LAST_SYNC_KEY, at);
+  } catch (error) {
+    console.warn("last sync time not stored", error);
+  }
+}
+
+/** Resets attempts, retry times, and a stuck flush lock, then flushes immediately. */
+export async function forceSyncNow(): Promise<ForceSyncResult> {
   clearAuthSyncPause();
+  releaseStuckFlush();
   await reclaimStuckSyncing();
   await mutateState((state) => {
     state.queue = state.queue.map((item) =>
@@ -635,6 +685,16 @@ export async function forceSyncNow(): Promise<void> {
     await pingSupabaseReachability();
   }
   await flushQueue({ force: true });
+  const queue = await readQueue();
+  const pending = queue.filter((item) => isUnsynced(item) && !isFailed(item)).length + pendingOfflineSales().filter((sale) => sale.status !== "failed").length;
+  const failed = queue.filter(isFailed).length + pendingOfflineSales().filter((sale) => sale.status === "failed").length;
+  const stats = readLastFlushStats();
+  const at = now();
+  const ok = pending === 0 && failed === 0 && !isBrowserOffline();
+  if (ok) {
+    writeLastSyncAt(at);
+  }
+  return { ok, synced: stats.synced, archived: stats.archived, pending, failed, at };
 }
 
 export async function retryFailedOperations(): Promise<void> {

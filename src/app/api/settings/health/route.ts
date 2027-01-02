@@ -39,7 +39,10 @@ export async function GET() {
       ]);
       databaseReachable = !settings.error;
       dataAccessReady = settings.data !== null;
-      setupReady = !setup.error;
+      setupReady =
+        !setup.error ||
+        setup.error.code === "PGRST202" ||
+        setup.status === 404;
       snapshotsReady = !snapshots.error || snapshots.error.code === "PGRST205" || snapshots.status === 404;
       if (listed.error) {
         bucketMessage = "تخزين الشعار غير جاهز.";

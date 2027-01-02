@@ -228,7 +228,17 @@ export function recordedRoot(item: SyncItem, rows: readonly Row[]): Row | undefi
     return undefined;
   }
   const key = item.idempotency_key || item.id;
-  return rows.find((row) => row.id === root.id || row.id === item.id || row.idempotency_key === key || row.client_sync_id === key);
+  const payloadId = item.kind === "sale_complete" ? item.payload.id : undefined;
+  return rows.find((row) => row.id === root.id || row.id === item.id || row.id === payloadId || row.idempotency_key === key || row.client_sync_id === key);
+}
+
+/** A sale is already on the server when its lines are present, even if the sale id changed. */
+export function recordedSaleLines(item: SyncItem, saleItems: readonly Row[]): boolean {
+  if (item.kind !== "sale_complete") {
+    return false;
+  }
+  const saleIds = new Set([item.id, item.payload.id, item.idempotency_key, item.client_sync_id].filter((value): value is string => Boolean(value)));
+  return saleItems.some((row) => typeof row.sale_id === "string" && saleIds.has(row.sale_id));
 }
 
 /**
@@ -249,6 +259,9 @@ export function rebase(
     const table = rootTable(item);
     const rows = table ? fresh[table] : undefined;
     if (rows && !confirmedBefore.has(item.id) && recordedRoot(item, rows)) {
+      applied.add(item.id);
+    }
+    if (!applied.has(item.id) && !confirmedBefore.has(item.id) && fresh.sale_items && recordedSaleLines(item, fresh.sale_items)) {
       applied.add(item.id);
     }
   }

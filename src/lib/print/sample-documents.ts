@@ -57,6 +57,8 @@ export function buildSampleDocument(
     balance_minor: remaining,
     is_active: true,
     created_at: ISSUED_AT,
+    oldest_unpaid_at: ISSUED_AT,
+    aging_days: 0,
   };
   const ledger: CustomerLedger = {
     sales: [

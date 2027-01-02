@@ -335,6 +335,8 @@ test("a sale the database already holds is not deducted twice", () => {
   assert.equal(local.products.get("p1")?.stock_qty, "3.000");
   rebase(local, { products }, [item], new Set());
   assert.equal(local.products.get("p1")?.stock_qty, "1.000");
+  rebase(local, { products, sale_items: [{ id: "line-1", sale_id: "a" }] }, [item], new Set());
+  assert.equal(local.products.get("p1")?.stock_qty, "3.000");
   assert.equal(recordedRoot(item, [{ id: "z" }]), undefined);
 });
 

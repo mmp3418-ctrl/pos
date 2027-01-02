@@ -26,7 +26,7 @@ export async function loadExpensesModule(
   locale: string;
   timezone: string;
 }> {
-  const db = await readerFor(remote, ["shifts", "sales", "expenses"]);
+  const db = await readerFor(remote, ["shifts", "sales", "expenses", "sale_refunds", "payments"]);
   const store = await loadStoreSettings(db);
   const scale = getCurrencyScale(store.currency_code, store.locale);
   const shift = await loadLiveShift(db, userId, store.currency_code, store.locale);
