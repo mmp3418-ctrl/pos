@@ -4,6 +4,7 @@ import { currentId, readerFor } from "@/lib/offline/reader";
 import type { RefundRecord } from "@/lib/print/documents";
 import { qtyToMilli } from "@/lib/qty";
 import { refundLineTotalMinor } from "@/lib/sales/refund-math";
+import { logHttp400 } from "@/lib/offline/remote";
 import { isMissingRelation } from "@/lib/sales/schema";
 import type { SaleDetails, SalesStore } from "@/lib/sales/types";
 
@@ -62,9 +63,10 @@ export async function loadSaleRefunds(
     .order("created_at", { ascending: false })
     .limit(50);
   if (refunds.error) {
-    if (isMissingRelation(refunds.error, "sale_refunds")) {
+    if (isMissingRelation(refunds.error, "sale_refunds", refunds.status)) {
       return null;
     }
+    logHttp400("sale_refunds", { status: refunds.status, error: refunds.error });
     throw new Error("تعذر تحميل إشعارات المرتجع.");
   }
 
@@ -81,7 +83,8 @@ export async function loadSaleRefunds(
       .limit(1000),
     withCodes ? loadProductCodes(db, details.items.map((item) => item.product_id)) : {},
   ]);
-  if (items.error && !isMissingRelation(items.error, "sale_refund_items")) {
+  if (items.error && !isMissingRelation(items.error, "sale_refund_items", items.status)) {
+    logHttp400("sale_refund_items", { status: items.status, error: items.error });
     throw new Error("تعذر تحميل أصناف المرتجع.");
   }
   const itemRows = (items.data ?? []) as unknown as Row[];

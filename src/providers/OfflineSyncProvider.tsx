@@ -140,8 +140,8 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
         await syncNow();
         return;
       }
-      await ensureMirror();
       flush();
+      void ensureMirror().catch((error: unknown) => console.warn("local copy refresh failed", error));
     }
 
     function onConnectivity() {

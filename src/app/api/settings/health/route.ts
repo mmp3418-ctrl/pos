@@ -40,7 +40,7 @@ export async function GET() {
       databaseReachable = !settings.error;
       dataAccessReady = settings.data !== null;
       setupReady = !setup.error;
-      snapshotsReady = !snapshots.error;
+      snapshotsReady = !snapshots.error || snapshots.error.code === "PGRST205" || snapshots.status === 404;
       if (listed.error) {
         bucketMessage = "تخزين الشعار غير جاهز.";
       } else {

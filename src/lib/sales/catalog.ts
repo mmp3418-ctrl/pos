@@ -2,6 +2,8 @@ import type { AppDb } from "@/lib/data/db";
 import { loadStoreSettings } from "@/lib/data/settings";
 import { getCurrencyScale, majorToMinor } from "@/lib/money";
 
+import { logHttp400 } from "@/lib/offline/remote";
+
 import { isMissingColumn, isMissingRelation } from "./schema";
 import { getSaleDisplayStatus } from "./status";
 import type { SaleListRow, SalesStore } from "./types";
@@ -105,7 +107,8 @@ export async function loadSalesModule(supabase: AppDb): Promise<{
   );
   const refundedBySaleId = new Map<string, number>();
 
-  if (!refundsResult.error || isMissingRelation(refundsResult.error, "sale_refunds")) {
+  const refundStatus = "status" in refundsResult ? Number(refundsResult.status) : undefined;
+  if (!refundsResult.error || isMissingRelation(refundsResult.error, "sale_refunds", refundStatus)) {
     if (!refundsResult.error) {
       for (const refund of refundsResult.data ?? []) {
         refundedBySaleId.set(
@@ -114,6 +117,8 @@ export async function loadSalesModule(supabase: AppDb): Promise<{
         );
       }
     }
+  } else {
+    logHttp400("sale_refunds", { status: refundStatus, error: refundsResult.error });
   }
 
   const currency = storeRow?.currency_code ?? "LYD";

@@ -56,8 +56,29 @@ export function isMissingFunction({ error }: RemoteResponse): boolean {
   return error?.code === "PGRST202";
 }
 
-export function isMissingTable({ error }: RemoteResponse): boolean {
-  return error?.code === "PGRST205" || error?.code === "42P01";
+export function isMissingTable({ error, status }: { error?: { code?: string } | null; status?: number }): boolean {
+  return status === 404 || error?.code === "PGRST205" || error?.code === "42P01";
+}
+
+const OPTIONAL_READ_TABLES = new Set(["sale_refunds", "sale_refund_items", "document_store_snapshots"]);
+
+/** Optional catalog tables may be absent on older live schemas. */
+export function isOptionalReadMiss(table: string, response: { status?: number; error?: { code?: string } | null }): boolean {
+  return OPTIONAL_READ_TABLES.has(table) && isMissingTable(response);
+}
+
+/** Logs a remaining HTTP 400 with the database code, message, and details. */
+export function logHttp400(scope: string, response: { status?: number; error?: { code?: string; message?: string; details?: string | null } | null }): void {
+  if (response.status !== 400 || !response.error) {
+    return;
+  }
+  console.error("sync request failed", {
+    scope,
+    status: 400,
+    code: response.error.code ?? null,
+    message: response.error.message ?? "",
+    details: response.error.details ?? null,
+  });
 }
 
 export function observe<T extends RemoteResponse>(response: T): T {
@@ -70,7 +91,7 @@ export function observe<T extends RemoteResponse>(response: T): T {
 }
 
 /** Logs the RPC name, HTTP status, and error text without request payloads. */
-export function logRpcFailure(name: string, response: { status?: number; error?: { code?: string; message?: string } | null }): void {
+export function logRpcFailure(name: string, response: { status?: number; error?: { code?: string; message?: string; details?: string | null } | null }): void {
   if (!response.error) {
     return;
   }
@@ -79,7 +100,9 @@ export function logRpcFailure(name: string, response: { status?: number; error?:
     status: response.status ?? 0,
     code: response.error.code ?? null,
     message: response.error.message ?? "",
+    details: response.error.details ?? null,
   });
+  logHttp400(name, response);
 }
 
 /** A message safe to show; business rules in the database raise Arabic text. */

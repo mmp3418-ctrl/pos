@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { AppDb } from "@/lib/data/db";
+import { logHttp400 } from "@/lib/offline/remote";
 
 /** The single store_settings row of the compact schema. */
 export const CANONICAL_SETTINGS_ID = "default";
@@ -33,6 +34,9 @@ export async function fetchSettingsRow(
       query = query.abortSignal(options.signal);
     }
     const { data, error, status } = await query.maybeSingle();
+    if (error && status === 400) {
+      logHttp400("store_settings", { status, error });
+    }
     return { data: (data as Row | null) ?? null, error, status };
   };
 

@@ -4,7 +4,7 @@ import { remapIds, remapItem } from "@/lib/offline/ids";
 import { deriveRefunds, normalizeRow } from "@/lib/offline/normalize";
 import type { SyncItem } from "@/lib/offline/operations";
 import { isUnsynced, rebase, recordedRoot, rootTable } from "@/lib/offline/queue";
-import { deadline, isMissingTable, isTransient, observe, type RemoteResponse } from "@/lib/offline/remote";
+import { deadline, isMissingTable, isOptionalReadMiss, isTransient, logHttp400, observe, type RemoteResponse } from "@/lib/offline/remote";
 import { localStoreAvailable, mutateState, readState, type LocalState, type MirrorMeta } from "@/lib/offline/store";
 import { MIRRORED_TABLES, emptyTables, type MirroredTable, type Row } from "@/lib/offline/tables";
 import { createSyncClient } from "@/lib/supabase/client";
@@ -35,6 +35,7 @@ const CHILDREN: Partial<Record<MirroredTable, { parent: MirroredTable; key: stri
 const PARENTS_PER_REQUEST = 100;
 
 const pulledAt = new Map<MirroredTable, number>();
+const missingOptional = new Set<string>();
 const inflight = new Map<MirroredTable, Promise<boolean>>();
 /** Tables changed while a pull of them was already reading. */
 const outdated = new Set<MirroredTable>();
@@ -44,6 +45,7 @@ let watching = false;
 export function invalidateMirror(tables: readonly MirroredTable[] = MIRRORED_TABLES): void {
   for (const table of tables) {
     pulledAt.delete(table);
+    missingOptional.delete(table);
     if (inflight.has(table) && !batch?.tables.has(table)) {
       outdated.add(table);
     }
@@ -77,6 +79,9 @@ const pullError = (table: string, response: RemoteResponse) =>
 const CORE_TABLES: readonly MirroredTable[] = ["products", "categories", "shifts", "sales", "sale_items"];
 
 async function fetchTable(table: MirroredTable): Promise<Row[] | null> {
+  if (missingOptional.has(table)) {
+    return null;
+  }
   const { max, order } = LIMITS[table] ?? { max: 5000 };
   const rows: Row[] = [];
   while (rows.length < max) {
@@ -87,9 +92,13 @@ async function fetchTable(table: MirroredTable): Promise<Row[] | null> {
     }
     const response = observe((await query.order("id").range(rows.length, rows.length + size - 1).abortSignal(deadline())) as RemoteResponse<Row[]>);
     if (response.error) {
-      if (isMissingTable(response)) {
+      if (isOptionalReadMiss(table, response) || isMissingTable(response)) {
+        if (isOptionalReadMiss(table, response)) {
+          missingOptional.add(table);
+        }
         return null;
       }
+      logHttp400(table, response);
       throw pullError(table, response);
     }
     const page = response.data ?? [];
@@ -103,6 +112,9 @@ async function fetchTable(table: MirroredTable): Promise<Row[] | null> {
 
 /** Lines of the given parents, newest parents first, up to the table's limit. */
 async function fetchChildren(table: MirroredTable, key: string, parents: string[]): Promise<Row[]> {
+  if (missingOptional.has(table)) {
+    return [];
+  }
   const max = LIMITS[table]?.max ?? 5000;
   const rows: Row[] = [];
   for (let start = 0; start < parents.length && rows.length < max; start += PARENTS_PER_REQUEST) {
@@ -110,6 +122,13 @@ async function fetchChildren(table: MirroredTable, key: string, parents: string[
     for (let offset = 0; ; offset += PAGE) {
       const response = observe((await createSyncClient().from(table).select("*").in(key, ids).order("id").range(offset, offset + PAGE - 1).abortSignal(deadline())) as RemoteResponse<Row[]>);
       if (response.error) {
+        if (isOptionalReadMiss(table, response) || isMissingTable(response)) {
+          if (isOptionalReadMiss(table, response)) {
+            missingOptional.add(table);
+          }
+          return [];
+        }
+        logHttp400(table, response);
         throw pullError(table, response);
       }
       const page = response.data ?? [];
@@ -136,17 +155,26 @@ async function attachSnapshots(fresh: Partial<Record<MirroredTable, Row[]>>): Pr
   if (targets.length === 0) {
     return;
   }
-  const response = (await createSyncClient()
+  if (missingOptional.has("document_store_snapshots")) {
+    return;
+  }
+  const response = observe((await createSyncClient()
     .from("document_store_snapshots")
     .select("document_type, document_key, store_snapshot")
     .in("document_type", targets.map(([type]) => type))
     .order("created_at", { ascending: false })
     .limit(PAGE)
-    .abortSignal(deadline())) as RemoteResponse<Array<{ document_type: string; document_key: string; store_snapshot: unknown }>>;
+    .abortSignal(deadline())) as RemoteResponse<Array<{ document_type: string; document_key: string; store_snapshot: unknown }>>);
   if (response.error) {
-    if (!isMissingTable(response) && !isTransient(response)) {
-      console.warn("document snapshots unavailable", response.error.code);
+    if (isOptionalReadMiss("document_store_snapshots", response) || isMissingTable(response)) {
+      missingOptional.add("document_store_snapshots");
+      return;
     }
+    if (isTransient(response)) {
+      return;
+    }
+    logHttp400("document_store_snapshots", response);
+    console.warn("document snapshots unavailable", response.error.code, response.error.message, response.error.details);
     return;
   }
   const byKey = new Map((response.data ?? []).map((s) => [`${s.document_type}.${s.document_key}`, s.store_snapshot]));
@@ -183,6 +211,13 @@ async function recordedOperations(items: SyncItem[], fresh: Partial<Record<Mirro
     }
     const response = observe((await createSyncClient().from(table).select("*").in("id", ids).abortSignal(deadline())) as RemoteResponse<Row[]>);
     if (response.error) {
+      if (isOptionalReadMiss(table, response) || isMissingTable(response)) {
+        if (isOptionalReadMiss(table, response)) {
+          missingOptional.add(table);
+        }
+        continue;
+      }
+      logHttp400(table, response);
       if (isTransient(response)) {
         throw new PullError(`${table}: ${response.error.code || response.error.message}`);
       }

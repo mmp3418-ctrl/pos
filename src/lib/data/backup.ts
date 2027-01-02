@@ -4,6 +4,7 @@ import type { LiveStoreSettings } from "@/lib/data/settings";
 import { getCurrencyScale, minorToDecimalString } from "@/lib/money";
 import { catalogToCsv } from "@/lib/products/csv";
 import { milliToQtyString } from "@/lib/qty";
+import { logHttp400 } from "@/lib/offline/remote";
 import { isMissingRelation } from "@/lib/sales/schema";
 import { rowsToCsv, type BackupRow } from "@/lib/settings/backup-csv";
 import type { UserRole } from "@/types/database";
@@ -33,15 +34,16 @@ const MAX_ROWS = 50_000;
 async function readTable(db: AppDb, table: BackupTable): Promise<BackupRow[] | null> {
   const rows: BackupRow[] = [];
   for (let from = 0; from < MAX_ROWS; from += PAGE_SIZE) {
-    const { data, error } = await db
+    const { data, error, status } = await db
       .from(table)
       .select("*")
       .order("id")
       .range(from, from + PAGE_SIZE - 1);
     if (error) {
-      if (isMissingRelation(error, table)) {
+      if (isMissingRelation(error, table, status)) {
         return null;
       }
+      logHttp400(table, { status, error });
       console.warn("backup read failed", table, error.code);
       throw new Error("تعذر قراءة البيانات من قاعدة البيانات.");
     }

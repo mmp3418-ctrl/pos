@@ -26,6 +26,15 @@ test("batch answers with ok archived or replay are synced", () => {
   assert.equal(outcomes?.get("sale-2")?.status, "synced");
   assert.equal(outcomes?.get("prod-1")?.status, "synced");
   assert.equal(outcomes?.get("sale-3")?.status, "failed");
+  const nested = parseBatchOutcomes(JSON.stringify([{ idempotency_key: "sale-9", result: { ok: true, archived: true } }]), [{ id: "sale-9", idempotency_key: "sale-9" } as SyncItem]);
+  assert.equal(nested?.get("sale-9")?.status, "synced");
+  const archived = parseBatchOutcomes([{ id: "sale-4", archived: true }]);
+  assert.equal(archived?.get("sale-4")?.status, "synced");
+  const live = parseBatchOutcomes(
+    { ok: true, results: [{ ok: true, idempotencyKey: "sale-5" }] },
+    [{ id: "sale-5", idempotency_key: "sale-5" } as SyncItem],
+  );
+  assert.equal(live?.get("sale-5")?.status, "synced");
 });
 
 test("a failed job keeps lastError and failedAt", () => {

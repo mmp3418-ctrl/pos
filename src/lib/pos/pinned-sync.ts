@@ -1,5 +1,6 @@
 import { isOnline } from "@/lib/offline/connectivity";
 import { deadline, isMissingFunction, observe } from "@/lib/offline/remote";
+import { fetchSettingsRow } from "@/lib/settings/canonical-row";
 import { createSyncClient } from "@/lib/supabase/client";
 import {
   hydratePinnedState,
@@ -66,8 +67,11 @@ async function pushProducts(state: PinnedState, previous: string[] | null): Prom
 
 async function pullSettings(): Promise<PinnedState | null> {
   const client = createSyncClient();
-  const response = observe(await client.from("store_settings").select("*").eq("id", "default").abortSignal(deadline()).maybeSingle());
-  if (response.error || !response.data || typeof response.data !== "object") {
+  const response = observe(await fetchSettingsRow(client, "*", { signal: deadline() }));
+  if (response.error) {
+    return null;
+  }
+  if (!response.data || typeof response.data !== "object") {
     return null;
   }
   const row = response.data as { pinned_pos_items?: unknown; pinned_product_ids?: unknown; updated_at?: unknown };

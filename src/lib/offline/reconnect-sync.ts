@@ -241,7 +241,11 @@ export async function runReconnectSync(input: {
       return lastStatus;
     }
     await Promise.all([flushPendingSettings(), flushPendingOperations({ force: true })]);
-    await refreshOfflineCatalogs(input.userId);
+    try {
+      await refreshOfflineCatalogs(input.userId);
+    } catch (error) {
+      console.warn("catalog refresh after flush failed", error);
+    }
     emitSyncEvent("all");
     const { pending, failed } = countQueue(await readQueue());
     setStatus({

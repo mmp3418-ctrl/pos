@@ -17,17 +17,20 @@ export function isMissingColumn(
 }
 
 export function isMissingRelation(
-  error: { code?: string; message?: string } | null | undefined,
+  error: { code?: string; message?: string; status?: number } | null | undefined,
   relation: string,
+  status?: number,
 ): boolean {
-  if (!error) {
+  if (!error && status !== 404) {
     return false;
   }
 
-  const message = error.message ?? "";
+  const message = error?.message ?? "";
   return (
-    error.code === "42P01" ||
-    error.code === "PGRST205" ||
+    status === 404 ||
+    error?.status === 404 ||
+    error?.code === "42P01" ||
+    error?.code === "PGRST205" ||
     message.includes(relation) ||
     message.includes("Could not find the table")
   );

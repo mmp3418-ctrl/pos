@@ -4,7 +4,7 @@ import { remapItem } from "@/lib/offline/ids";
 import type { OperationPayloads, SyncItem } from "@/lib/offline/operations";
 import type { Outcome } from "@/lib/offline/queue";
 import { asFields, compactShiftArgs, confirmsWrite, isAcceptedSyncAnswer, isBrokenFunction, isDuplicateAnswer, rpcBody, rpcRejection, saleAnswer, salePayload, saleStatus, shiftAnswer } from "@/lib/offline/rpc-contracts";
-import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, logRpcFailure, mayHaveApplied, observe, type RemoteResponse } from "@/lib/offline/remote";
+import { deadline, describeRemoteError, isAuthFailure, isMissingFunction, isTransient, logHttp400, logRpcFailure, mayHaveApplied, observe, type RemoteResponse } from "@/lib/offline/remote";
 import type { MirrorMeta } from "@/lib/offline/store";
 import type { MirroredTable } from "@/lib/offline/tables";
 import { createSyncClient } from "@/lib/supabase/client";
@@ -49,6 +49,7 @@ async function send<T = unknown>(request: PromiseLike<unknown>): Promise<RemoteR
 async function must<T = unknown>(request: PromiseLike<unknown>, keyed = true): Promise<T | null> {
   const response = await send<T>(request);
   if (response.error) {
+    logHttp400("sync", response);
     throw failure(response, keyed);
   }
   return response.data;

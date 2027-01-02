@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
-import { CloudAlert, CloudCheck, CloudUpload, RefreshCw, WifiOff } from "lucide-react";
+import { CloudAlert, CloudCheck, CloudUpload, RefreshCw, WifiOff, Zap } from "lucide-react";
 
 import { StoragePersistence } from "@/components/offline/StoragePersistence";
 import { Dialog } from "@/components/ui/Dialog";
@@ -132,15 +132,14 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
         <span role="status" className={cn(compact && "max-w-48 truncate max-md:hidden")}>{label}</span>
         {compact && total > 0 ? <span aria-hidden="true" className="md:hidden">{total}</span> : null}
       </button>
-      <button type="button" disabled={!online} onClick={() => void syncNow()} className="btn-ghost">
+      <button type="button" disabled={!online} onClick={() => void syncNow()} className="btn-ghost" aria-label="مزامنة الآن" title="مزامنة الآن">
         <Icon icon={RefreshCw} className={syncing ? "animate-spin motion-reduce:animate-none" : undefined} />
         {compact ? <span className="max-lg:sr-only">مزامنة الآن</span> : "مزامنة الآن"}
       </button>
-      {compact ? null : (
-        <button type="button" disabled={!online} onClick={() => void forceSync()} className="btn-ghost">
-          مزامنة قسرية الآن
-        </button>
-      )}
+      <button type="button" disabled={!online} onClick={() => void forceSync()} className="btn-ghost" aria-label="مزامنة قسرية الآن" title="مزامنة قسرية الآن">
+        <Icon icon={Zap} />
+        {compact ? <span className="max-lg:sr-only">مزامنة قسرية الآن</span> : "مزامنة قسرية الآن"}
+      </button>
 
       {/* The header's backdrop filter would otherwise clip a fixed dialog. */}
       {open

@@ -170,19 +170,18 @@ async function reclaimStuckSyncing(): Promise<void> {
 async function applyBatchOutcomes(outcomes: Map<string, Outcome>, done: SyncItem[]): Promise<void> {
   const at = now();
   await mutateState((state) => {
-    state.queue = state.queue.map((item) => {
-      const outcome = outcomes.get(item.id);
-      if (!outcome || !isUnsynced(item) || isFailed(item)) {
-        return item;
+    const next: SyncItem[] = [];
+    for (const item of state.queue) {
+      const outcome = outcomes.get(item.id) ?? (item.idempotency_key ? outcomes.get(item.idempotency_key) : undefined);
+      if (!outcome || !isUnsynced(item) || isFailed(item) || outcome.status !== "synced") {
+        next.push(item);
+        continue;
       }
-      if (outcome.status === "synced") {
-        const next = { ...item, status: "synced" as const, error: null, lastError: null, failedAt: null, uncertain: false, next_retry_at: null, synced_at: at, result: outcome.result ?? null };
-        done.push(next);
-        return next;
-      }
-      // Batch failures stay pending so each job can still try its dedicated RPC and fallbacks.
-      return item;
-    });
+      const synced = { ...item, status: "synced" as const, error: null, lastError: null, failedAt: null, uncertain: false, next_retry_at: null, synced_at: at, result: outcome.result ?? null };
+      done.push(synced);
+    }
+    // Confirmed jobs leave the outbox immediately so the pending counter can fall to zero.
+    state.queue = next;
   });
   await persistQueueNow();
 }
@@ -193,18 +192,6 @@ function isLocallySaved(item: SyncItem): boolean {
 
 function isAuthPausedItem(item: SyncItem): boolean {
   return item.authPaused === true || isAuthErrorText(item.error) || isAuthErrorText(item.lastError);
-}
-
-const SALE_KINDS = new Set<SyncItem["kind"]>(["sale_complete", "sale_refund"]);
-const SHIFT_KINDS = new Set<SyncItem["kind"]>(["shift_open", "shift_close"]);
-const PRODUCT_KINDS = new Set<SyncItem["kind"]>(["product_create", "product_update", "stock_adjust", "category_create", "category_rename", "category_delete"]);
-
-function independentBatches(items: SyncItem[]): SyncItem[][] {
-  const sales = items.filter((item) => SALE_KINDS.has(item.kind));
-  const shifts = items.filter((item) => SHIFT_KINDS.has(item.kind));
-  const products = items.filter((item) => PRODUCT_KINDS.has(item.kind));
-  const rest = items.filter((item) => !SALE_KINDS.has(item.kind) && !SHIFT_KINDS.has(item.kind) && !PRODUCT_KINDS.has(item.kind));
-  return [sales, shifts, products, rest].filter((group) => group.length > 0);
 }
 
 async function flushOnce(force: boolean): Promise<{ synced: number; interrupted: boolean }> {
@@ -231,7 +218,7 @@ async function flushOnceBody(force: boolean): Promise<{ synced: number; interrup
     });
     queue = await readQueue();
   }
-  if (!user || !queue.some((i) => isUnsynced(i) && !isFailed(i))) {
+  if (!queue.some((i) => isUnsynced(i) && !isFailed(i))) {
     await persistQueueNow();
     return { synced: 0, interrupted: false };
   }
@@ -243,20 +230,22 @@ async function flushOnceBody(force: boolean): Promise<{ synced: number; interrup
   let ids = { ...(await readState([])).meta.ids };
   const done: SyncItem[] = [];
   let idsLock = Promise.resolve();
-  const allowed = (item: SyncItem) => readPosSession()?.user.id === user.id && (item.actor_id === user.id || user.role === "admin");
-  const ready = queue.filter((item) => isUnsynced(item) && !isFailed(item) && allowed(item) && (force || !isBackingOff(item, Date.parse(now()))));
-  const batched = await Promise.all(independentBatches(ready).map((group) => flushOutboxBatch(group)));
-  const outcomes = new Map<string, Outcome>();
-  for (const result of batched) {
-    if (result.status === "ok") {
-      for (const [id, outcome] of result.outcomes) {
-        outcomes.set(id, outcome);
-      }
+  const startedUser = user;
+  const allowed = (item: SyncItem) => {
+    const session = readPosSession()?.user ?? startedUser;
+    if (!session) {
+      return true;
     }
-  }
-  if (outcomes.size > 0) {
-    await applyBatchOutcomes(outcomes, done);
+    return item.actor_id === session.id || session.role === "admin";
+  };
+  const ready = queue.filter((item) => isUnsynced(item) && !isFailed(item) && allowed(item) && (force || !isBackingOff(item, Date.parse(now()))));
+  const batched = await flushOutboxBatch(ready);
+  if (batched.status === "ok" && batched.outcomes.size > 0) {
+    await applyBatchOutcomes(batched.outcomes, done);
     queue = await readQueue();
+    if (done.length > 0) {
+      announce(done);
+    }
   }
 
   const result = await drainQueue(queue, {
@@ -292,7 +281,8 @@ async function flushOnceBody(force: boolean): Promise<{ synced: number; interrup
         done.push(item);
       }
       await mutateState((state) => {
-        state.queue = state.queue.map((i) => (i.id === item.id ? item : i));
+        // A confirmed write leaves the outbox immediately; IndexedDB tables keep the business copy.
+        state.queue = item.status === "synced" ? state.queue.filter((i) => i.id !== item.id) : state.queue.map((i) => (i.id === item.id ? item : i));
       });
       await persistQueueNow();
     },
@@ -301,8 +291,9 @@ async function flushOnceBody(force: boolean): Promise<{ synced: number; interrup
   if (done.length > 0) {
     const tables = touchedTables(done);
     invalidateMirror(tables);
-    await refreshMirror(tables);
     announce(done);
+    // Hydration reads stay independent from a confirmed outbox flush.
+    void refreshMirror(tables).catch((error: unknown) => console.warn("refresh after flush failed", error));
   }
   await mutateState((state) => {
     state.queue = state.queue.filter((item) => isUnsynced(item));
@@ -384,6 +375,7 @@ export function flushQueue(options?: { force?: boolean }): Promise<void> {
       flushStartedAt = 0;
       try {
         await reclaimStuckSyncing();
+        await persistQueueNow();
       } catch (error: unknown) {
         console.warn("reclaiming syncing jobs failed", error);
       }
@@ -611,9 +603,10 @@ export async function resumeAuthPausedOutbox(): Promise<void> {
 /** Resets attempts and retry times on every pending or failed item, then flushes immediately. */
 export async function forceSyncNow(): Promise<void> {
   clearAuthSyncPause();
+  await reclaimStuckSyncing();
   await mutateState((state) => {
     state.queue = state.queue.map((item) =>
-      isUnsynced(item) && isLocallySaved(item) && item.status !== "syncing"
+      isUnsynced(item)
         ? { ...item, status: "pending", error: null, lastError: null, failedAt: null, authPaused: false, uncertain: false, attempts: 0, retry_count: 0, next_retry_at: null }
         : item,
     );

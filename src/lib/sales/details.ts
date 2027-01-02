@@ -3,6 +3,8 @@ import { getCurrencyScale, majorToMinor } from "@/lib/money";
 import { qtyToMilli } from "@/lib/qty";
 import { createClient } from "@/lib/supabase/client";
 
+import { logHttp400 } from "@/lib/offline/remote";
+
 import { isMissingColumn, isMissingRelation } from "./schema";
 import type { SaleDetailItem, SaleDetails, SaleListRow, SalesStore } from "./types";
 
@@ -72,7 +74,8 @@ export async function fetchSaleDetails(
     .select("id")
     .eq("sale_id", sale.id);
 
-  if (refundsResult.error && !isMissingRelation(refundsResult.error, "sale_refunds")) {
+  if (refundsResult.error && !isMissingRelation(refundsResult.error, "sale_refunds", refundsResult.status)) {
+    logHttp400("sale_refunds", { status: refundsResult.status, error: refundsResult.error });
     throw new Error("تعذر تحميل مرتجعات الفاتورة.");
   }
 
@@ -89,8 +92,9 @@ export async function fetchSaleDetails(
 
   if (
     refundItemsResult.error &&
-    !isMissingRelation(refundItemsResult.error, "sale_refund_items")
+    !isMissingRelation(refundItemsResult.error, "sale_refund_items", "status" in refundItemsResult ? refundItemsResult.status : undefined)
   ) {
+    logHttp400("sale_refund_items", { status: "status" in refundItemsResult ? refundItemsResult.status : undefined, error: refundItemsResult.error });
     throw new Error("تعذر تحميل كميات المرتجع.");
   }
 

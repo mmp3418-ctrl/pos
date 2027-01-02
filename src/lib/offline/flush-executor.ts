@@ -144,20 +144,69 @@ function batchPayload(item: SyncItem): unknown {
     };
   }
   if ((item.kind === "product_create" || item.kind === "product_update") && "fields" in item.payload) {
-    return { id: item.payload.id, ...item.payload.fields };
+    // pos1_flush_outbox reads payload.fields, not a flattened product object.
+    return { id: item.payload.id, fields: { id: item.payload.id, ...item.payload.fields } };
   }
   return item.payload;
 }
 
-export function parseBatchOutcomes(data: unknown): Map<string, Outcome> | null {
-  const rows = Array.isArray(data) ? data : Array.isArray(asFields(data).results) ? (asFields(data).results as unknown[]) : null;
+function parseJson(data: unknown): unknown {
+  if (typeof data !== "string") {
+    return data;
+  }
+  try {
+    return JSON.parse(data) as unknown;
+  } catch (error) {
+    console.warn("pos1_flush_outbox answer was not JSON", error);
+    return data;
+  }
+}
+
+function jobAccepted(body: Record<string, unknown>): boolean {
+  const result = asFields(body.result);
+  return (
+    body.ok === true ||
+    body.ok === "true" ||
+    body.archived === true ||
+    body.archived === "true" ||
+    result.ok === true ||
+    result.archived === true ||
+    isAcceptedSyncAnswer(body) ||
+    isAcceptedSyncAnswer(body.result) ||
+    body.status === "synced"
+  );
+}
+
+function jobKey(body: Record<string, unknown>): string {
+  for (const key of [body.id, body.job_id, body.idempotency_key, body.idempotencyKey, body.client_sync_id, body.clientSyncId]) {
+    if (typeof key === "string" && key) {
+      return key;
+    }
+  }
+  return "";
+}
+
+export function parseBatchOutcomes(data: unknown, items: SyncItem[] = []): Map<string, Outcome> | null {
+  const payload = parseJson(data);
+  const rows = Array.isArray(payload) ? payload : Array.isArray(asFields(payload).results) ? (asFields(payload).results as unknown[]) : null;
   if (!rows) {
     return null;
+  }
+  const aliases = new Map<string, string>();
+  for (const item of items) {
+    aliases.set(item.id, item.id);
+    if (item.idempotency_key) {
+      aliases.set(item.idempotency_key, item.id);
+    }
+    if (item.client_sync_id) {
+      aliases.set(item.client_sync_id, item.id);
+    }
   }
   const outcomes = new Map<string, Outcome>();
   for (const row of rows) {
     const body = asFields(row);
-    const id = typeof body.id === "string" ? body.id : typeof body.job_id === "string" ? body.job_id : "";
+    const raw = jobKey(body);
+    const id = aliases.get(raw) || raw;
     if (!id) {
       continue;
     }
@@ -167,7 +216,7 @@ export function parseBatchOutcomes(data: unknown): Map<string, Outcome> | null {
       outcomes.set(id, { status: "failed", error });
       continue;
     }
-    if (isAcceptedSyncAnswer(body) || isAcceptedSyncAnswer(body.result) || body.ok === true || body.status === "synced") {
+    if (jobAccepted(body)) {
       outcomes.set(id, { status: "synced", result: rpcBody(body.result ?? body) });
     }
   }
@@ -176,25 +225,30 @@ export function parseBatchOutcomes(data: unknown): Map<string, Outcome> | null {
 
 export type BatchFlushResult = { status: "ok"; outcomes: Map<string, Outcome> } | { status: "skip" };
 
-/** Tier 1: one batch RPC. `skip` means the function is missing or the answer is unusable. */
+/** Primary path: `supabase.rpc('pos1_flush_outbox', { p_jobs: batch })`. */
 export async function flushOutboxBatch(items: SyncItem[]): Promise<BatchFlushResult> {
   if (items.length === 0) {
     return { status: "ok", outcomes: new Map() };
   }
-  const jobs = items.map((item) => ({ ...toOutboxRecord(item), actor_id: item.actor_id, kind: item.kind, payload: batchPayload(item) }));
+  const batch = items.map((item) => ({ ...toOutboxRecord(item), actor_id: item.actor_id, kind: item.kind, payload: batchPayload(item) }));
   try {
-    const response = await rpc("pos1_flush_outbox", { p_jobs: jobs });
+    const response = await rpc("pos1_flush_outbox", { p_jobs: batch });
     if (response.error) {
       return { status: "skip" };
     }
-    if (isAcceptedSyncAnswer(response.data) && !Array.isArray(response.data) && !Array.isArray(asFields(response.data).results)) {
-      const outcomes = new Map(items.map((item) => [item.id, { status: "synced" as const, result: rpcBody(response.data) }]));
+    const data = parseJson(response.data);
+    if (isAcceptedSyncAnswer(data) && !Array.isArray(data) && !Array.isArray(asFields(data).results)) {
+      const outcomes = new Map(items.map((item) => [item.id, { status: "synced" as const, result: rpcBody(data) }]));
       return { status: "ok", outcomes };
     }
-    const outcomes = parseBatchOutcomes(response.data);
+    const outcomes = parseBatchOutcomes(data, items);
     return outcomes ? { status: "ok", outcomes } : { status: "skip" };
   } catch (error) {
-    console.warn("pos1_flush_outbox unavailable", error);
+    console.error("sync RPC failed", {
+      rpc: "pos1_flush_outbox",
+      status: -1,
+      message: error instanceof Error ? error.message : String(error),
+    });
     return { status: "skip" };
   }
 }

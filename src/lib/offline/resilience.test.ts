@@ -9,12 +9,21 @@ import { DASHBOARD_ROUTES, resolveAppHref } from "@/lib/navigation/routes";
 import { isOnline, reportConnectivity } from "@/lib/offline/connectivity";
 import type { SyncItem } from "@/lib/offline/operations";
 import { drainQueue } from "@/lib/offline/queue";
-import { isTransient } from "@/lib/offline/remote";
+import { isMissingTable, isOptionalReadMiss, isTransient } from "@/lib/offline/remote";
 import { DEFAULT_ENABLED_ROUTES, isPathEnabled } from "@/lib/settings/enabled-routes";
 import { isConfirmedEmpty } from "@/lib/setup/access";
 import { READ_TIMEOUT_MS, WRITE_TIMEOUT_MS, createGuardedFetch, timeoutFor, withinTime } from "@/lib/supabase/network";
 
 const user = (id: string, extra: Partial<PosUser> = {}) => ({ ...parsePosUser({ id, username: id, role: "cashier" })!, ...extra });
+
+test("optional tables treat 404 and PGRST205 as a missing read", () => {
+  assert.equal(isMissingTable({ status: 404, error: { code: "PGRST205" } }), true);
+  assert.equal(isOptionalReadMiss("sale_refunds", { status: 404, error: { code: "PGRST205" } }), true);
+  assert.equal(isOptionalReadMiss("sale_refund_items", { status: 404, error: null }), true);
+  assert.equal(isOptionalReadMiss("document_store_snapshots", { status: 404, error: { code: "PGRST205" } }), true);
+  assert.equal(isOptionalReadMiss("sales", { status: 404, error: { code: "PGRST205" } }), false);
+  assert.equal(isOptionalReadMiss("sale_refunds", { status: 400, error: { code: "22P02" } }), false);
+});
 
 test("only a definite answer revokes a session", () => {
   assert.equal(judgeSession([user("a")], "a").status, "active");
