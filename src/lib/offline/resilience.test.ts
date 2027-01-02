@@ -10,6 +10,7 @@ import { isOnline, reportConnectivity } from "@/lib/offline/connectivity";
 import type { SyncItem } from "@/lib/offline/operations";
 import { drainQueue } from "@/lib/offline/queue";
 import { invalidateMirror, pulledTableIsStale } from "@/lib/offline/mirror";
+import { parseCloudSnapshot, snapshotRpcUnavailable } from "@/lib/offline/pull-snapshot";
 import { isMissingTable, isOptionalReadMiss, isTransient } from "@/lib/offline/remote";
 import { DEFAULT_ENABLED_ROUTES, isPathEnabled } from "@/lib/settings/enabled-routes";
 import { isConfirmedEmpty } from "@/lib/setup/access";
@@ -22,6 +23,23 @@ test("a products pull that started before a local sale is stale", () => {
   invalidateMirror(["products"]);
   assert.equal(pulledTableIsStale("products", startedAt), true);
   assert.equal(pulledTableIsStale("products", Date.now() + 60_000), false);
+});
+
+test("cloud snapshot aliases returns and debts and keeps archive keys", () => {
+  const parsed = parseCloudSnapshot({
+    ok: true,
+    products: [{ id: "p1", name: "صابون", stock_qty: 4, sale_price: 2 }],
+    returns: [{ id: "r1", total: 3 }],
+    debts: [{ id: "c1", name: "عميل", balance: 10 }],
+    store_settings: [{ id: true, name: "احمد لمواد التنظيف", currency: "LYD" }],
+    sync_archive: [{ id: "job-1", payload: { idempotency_key: "sale-9" } }],
+  });
+  assert.equal(parsed.tables.products?.[0]?.id, "p1");
+  assert.equal(parsed.tables.sale_refunds?.[0]?.id, "r1");
+  assert.equal(parsed.tables.customers?.[0]?.id, "c1");
+  assert.equal(parsed.settings?.name, "احمد لمواد التنظيف");
+  assert.equal(parsed.archiveKeys.has("sale-9"), true);
+  assert.equal(snapshotRpcUnavailable({ status: 400, error: { code: "42703" }, data: null }), true);
 });
 
 test("optional tables treat 404 and PGRST205 as a missing read", () => {

@@ -16,6 +16,7 @@ import { flushPendingSettings, pullStoreSettings } from "@/lib/dual-write-settin
 import { persistOfflineStoreSettings } from "@/lib/offline-db";
 import { isBrowserOffline } from "@/lib/offline/connectivity";
 import { acceptsOnlySyncFunctions } from "@/lib/offline/engine";
+import { pullFromCloud } from "@/lib/offline/cloud-pull";
 import { refreshMirror } from "@/lib/offline/mirror";
 import { MIRRORED_TABLES } from "@/lib/offline/tables";
 import { saveLocalSetupFlag } from "@/lib/setup/state";
@@ -56,6 +57,7 @@ export async function pullModules(user: PosUser, domains: SyncDomain[] = ["all"]
   const db = createClient();
   // Tables no module reads directly are still needed offline.
   if (domains.includes("all") && !isBrowserOffline()) {
+    await pullFromCloud();
     await refreshMirror(MIRRORED_TABLES);
   }
   const loaders = MODULE_LOADERS.filter(

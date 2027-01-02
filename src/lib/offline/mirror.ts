@@ -7,6 +7,7 @@ import { isUnsynced, rebase, recordedRoot, rootTable } from "@/lib/offline/queue
 import { deadline, isMissingTable, isOptionalReadMiss, isTransient, logHttp400, observe, type RemoteResponse } from "@/lib/offline/remote";
 import { localStoreAvailable, mutateState, readState, type LocalState, type MirrorMeta } from "@/lib/offline/store";
 import { MIRRORED_TABLES, emptyTables, type MirroredTable, type Row, type Tables } from "@/lib/offline/tables";
+import { fetchCloudSnapshot } from "@/lib/offline/pull-snapshot";
 import { isLocalResetHold } from "@/lib/setup/local-reset";
 import { createSyncClient } from "@/lib/supabase/client";
 import { subscribeSync } from "@/lib/sync/bus";
@@ -309,6 +310,24 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
     const columns: MirrorMeta["columns"] = {};
     const truncated = new Map<MirroredTable, boolean>();
     const skipped: MirroredTable[] = [];
+    const snapshot = [...tables].some((table) => CORE_TABLES.includes(table) || table === "expenses" || table === "customers")
+      ? await fetchCloudSnapshot()
+      : null;
+    if (snapshot) {
+      for (const table of tables) {
+        const rows = snapshot.tables[table];
+        // An empty core table in the snapshot still gets a direct read, so a
+        // broken or truncated RPC cannot hide products or sales from a new device.
+        if (!rows || (rows.length === 0 && CORE_TABLES.includes(table))) {
+          continue;
+        }
+        truncated.set(table, rows.length >= (LIMITS[table]?.max ?? 5000));
+        fresh[table] = rows;
+        if (rows.length > 0) {
+          columns[table] = Object.keys(rows[0]);
+        }
+      }
+    }
     const load = (list: MirroredTable[]) =>
       Promise.all(
         list.map(async (table) => {
@@ -335,7 +354,7 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
           }
         }),
       );
-    await load([...tables]);
+    await load([...tables].filter((table) => !fresh[table]));
     if (Object.keys(fresh).length === 0) {
       return false;
     }
@@ -361,6 +380,14 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
     await attachSnapshots(fresh);
     const unconfirmed = before.queue.filter((i) => !confirmed.has(i.id)).map((i) => remapItem(i, before.meta.ids));
     const recorded = await recordedOperations(unconfirmed, fresh);
+    if (snapshot) {
+      for (const item of unconfirmed) {
+        const key = item.idempotency_key || item.client_sync_id || item.id;
+        if (snapshot.archiveKeys.has(item.id) || snapshot.archiveKeys.has(key)) {
+          recorded.add(item.id);
+        }
+      }
+    }
     if (readPosSession()?.user.id !== owner) {
       return false;
     }
@@ -393,10 +420,40 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
         pulledAt.set(table, Date.now());
       }
     }
+    void persistPulledMirror(snapshot?.settings ?? null);
     return true;
   } catch (error) {
     console.warn("refreshing local data failed", error instanceof Error ? error.message : error);
     return false;
+  }
+}
+
+async function persistPulledMirror(settings: Record<string, unknown> | null): Promise<void> {
+  try {
+    const state = await readState();
+    const { scheduleComputerSnapshot } = await import("@/lib/offline/durable/computer-store");
+    scheduleComputerSnapshot({
+      products: [...state.tables.products.values()],
+      categories: [...state.tables.categories.values()],
+      sales: [...state.tables.sales.values()],
+      sale_items: [...state.tables.sale_items.values()],
+      shifts: [...state.tables.shifts.values()],
+      returns: [...state.tables.sale_refunds.values()],
+      return_items: [...state.tables.sale_refund_items.values()],
+      debts: [...state.tables.customers.values()],
+      payments: [...state.tables.payments.values()],
+      expenses: [...state.tables.expenses.values()],
+      sessionUser: readPosSession()?.user ?? null,
+      outbox: state.queue.filter((item) => item.status !== "synced"),
+    });
+    if (settings) {
+      const { mapSettingsRow } = await import("@/lib/data/settings");
+      const { persistOfflineStoreSettings } = await import("@/lib/offline-db");
+      const mapped = mapSettingsRow(settings);
+      await persistOfflineStoreSettings(mapped);
+    }
+  } catch (error) {
+    console.warn("saving the pulled snapshot locally failed", error);
   }
 }
 

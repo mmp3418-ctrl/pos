@@ -892,15 +892,26 @@ export function PosWorkspace({
                 </p>
               ) : null}
               {sync.online ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void sync.forceSync();
-                  }}
-                  className="btn-secondary"
-                >
-                  مزامنة قسرية الآن
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void sync.forceSync();
+                    }}
+                    className="btn-secondary"
+                  >
+                    مزامنة قسرية الآن
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void sync.pullCloud();
+                    }}
+                    className="btn-secondary"
+                  >
+                    سحب البيانات من السحابة
+                  </button>
+                </>
               ) : null}
             </div>
           }

@@ -20,7 +20,8 @@ import {
 } from "@/lib/offline/connectivity";
 import { onBackgroundSync, scheduleBackgroundSync, schedulePeriodicSync } from "@/lib/offline/durable/background-sync";
 import { discardOperation, forceSyncNow, readLastSyncAt, retryFailedOperations, retryOperation, type ForceSyncResult } from "@/lib/offline/engine";
-import { ensureMirror, pullAllTables } from "@/lib/offline/mirror";
+import { pullFromCloud } from "@/lib/offline/cloud-pull";
+import { ensureMirror } from "@/lib/offline/mirror";
 import type { SyncItem } from "@/lib/offline/operations";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
 import {
@@ -54,6 +55,7 @@ type OfflineSyncContextValue = {
   lastSyncAt: string | null;
   syncNow: () => Promise<void>;
   forceSync: () => Promise<ForceSyncResult>;
+  pullCloud: () => Promise<void>;
   retry: (id: string) => Promise<void>;
   retryFailed: () => Promise<void>;
   discard: (id: string) => Promise<void>;
@@ -113,7 +115,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
   const forceSync = useCallback(async () => {
     const result = await forceSyncNow();
     await flushEverything({ force: true });
-    await pullAllTables().catch((error: unknown) => console.warn("refresh after force sync failed", error));
+    await pullFromCloud({ liftHold: true }).catch((error: unknown) => console.warn("cloud pull after force sync failed", error));
     refreshLocalState();
     const queue = await readQueue();
     const pending = queue.filter((item) => isUnsynced(item) && item.status !== "failed" && item.status !== "conflict").length + pendingOfflineSales().filter((sale) => sale.status !== "failed").length;
@@ -132,6 +134,16 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       setMessage(`المزامنة جزئية — بالانتظار: ${pending + (settingsWaiting ? 1 : 0)}${result.archived > 0 ? ` · مؤرشف: ${result.archived}` : ""}`);
     }
     return { ...result, ok: pending === 0 && failed === 0 && !settingsWaiting && result.ok, pending, failed };
+  }, [refreshLocalState]);
+
+  const pullCloud = useCallback(async () => {
+    const result = await pullFromCloud({ liftHold: true });
+    refreshLocalState();
+    if (result.ok) {
+      setToast("نجح — تم سحب البيانات من السحابة");
+    } else {
+      setMessage("تعذر سحب البيانات من السحابة. أعد المحاولة.");
+    }
   }, [refreshLocalState]);
 
   useEffect(() => {
@@ -161,9 +173,11 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       if (wasOffline) {
         wasOffline = false;
         await syncNow();
+        await pullFromCloud().catch((error: unknown) => console.warn("cloud pull after reconnect failed", error));
         return;
       }
       flush();
+      void pullFromCloud().catch((error: unknown) => console.warn("cloud pull failed", error));
       void ensureMirror().catch((error: unknown) => console.warn("local copy refresh failed", error));
     }
 
@@ -174,6 +188,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       } else if (wasOffline) {
         wasOffline = false;
         void syncNow();
+        void pullFromCloud().catch((error: unknown) => console.warn("cloud pull after reconnect failed", error));
       }
     }
     function onOffline() {
@@ -185,6 +200,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       wasOffline = true;
       flush();
       void check();
+      void pullFromCloud().catch((error: unknown) => console.warn("cloud pull after online failed", error));
     }
     function onFocus() {
       if (document.visibilityState === "visible") {
@@ -196,6 +212,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       if (document.visibilityState === "visible") {
         flush();
         void check();
+        void pullFromCloud().catch((error: unknown) => console.warn("cloud pull after visibility failed", error));
       } else {
         // The browser may freeze this page; let the service worker carry on.
         void scheduleBackgroundSync();
@@ -217,6 +234,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       .then(() => {
         refreshLocalState();
         flush();
+        void pullFromCloud().catch((error: unknown) => console.warn("startup cloud pull failed", error));
         return check();
       })
       .catch((error: unknown) => console.warn("connection check failed", error));
@@ -282,6 +300,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       lastSyncAt,
       syncNow,
       forceSync,
+      pullCloud,
       retry: retryOperation,
       retryFailed: async () => {
         await retryFailedOperations();
@@ -289,7 +308,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       },
       discard: discardOperation,
     };
-  }, [forceSync, items, lastSyncAt, legacyFailed, legacySales, message, online, settingsFailed, settingsPending, syncNow, syncing]);
+  }, [forceSync, items, lastSyncAt, legacyFailed, legacySales, message, online, pullCloud, settingsFailed, settingsPending, syncNow, syncing]);
 
   return (
     <OfflineSyncContext.Provider value={value}>

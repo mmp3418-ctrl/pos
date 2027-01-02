@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
-import { CloudAlert, CloudCheck, CloudUpload, RefreshCw, WifiOff, Zap } from "lucide-react";
+import { CloudAlert, CloudCheck, CloudDownload, CloudUpload, RefreshCw, WifiOff, Zap } from "lucide-react";
 
 import { StoragePersistence } from "@/components/offline/StoragePersistence";
 import { Dialog } from "@/components/ui/Dialog";
@@ -102,7 +102,7 @@ function QueueRow({ item, dependents }: { item: SyncItem; dependents: number }) 
 }
 
 export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
-  const { online, pending, failed, items, legacySales, legacyFailed, settingsPending, settingsFailed, syncing, message, lastSyncAt, syncNow, forceSync, retryFailed } = useOfflineSync();
+  const { online, pending, failed, items, legacySales, legacyFailed, settingsPending, settingsFailed, syncing, message, lastSyncAt, syncNow, forceSync, pullCloud, retryFailed } = useOfflineSync();
   const { storeSettings } = useAppSync();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
@@ -141,6 +141,10 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
         <Icon icon={Zap} />
         {compact ? <span className="max-md:sr-only">مزامنة قسرية الآن</span> : "مزامنة قسرية الآن"}
       </button>
+      <button type="button" disabled={!online || syncing} onClick={() => void pullCloud()} className="btn-secondary" aria-label="سحب البيانات من السحابة" title="سحب البيانات من السحابة">
+        <Icon icon={CloudDownload} />
+        {compact ? <span className="max-lg:sr-only">سحب البيانات من السحابة</span> : "سحب البيانات من السحابة"}
+      </button>
 
       {/* The header's backdrop filter would otherwise clip a fixed dialog. */}
       {open
@@ -158,6 +162,9 @@ export function SyncStatusBar({ compact = false }: { compact?: boolean }) {
                     </button>
                     <button type="button" className="btn-secondary" disabled={!online} onClick={() => void forceSync()}>
                       مزامنة قسرية الآن
+                    </button>
+                    <button type="button" className="btn-secondary" disabled={!online} onClick={() => void pullCloud()}>
+                      سحب البيانات من السحابة
                     </button>
                     {failed > 0 ? (
                       <button type="button" className="btn-secondary" disabled={syncing || !online} onClick={() => void retryFailed()}>

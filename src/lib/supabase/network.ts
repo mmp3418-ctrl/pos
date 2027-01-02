@@ -8,7 +8,7 @@ const UPLOAD_TIMEOUT_MS = 30_000;
 const LONG_WRITE_TIMEOUT_MS = 65_000;
 const SERVER_TIMEOUT_MS = 5000;
 
-const READ_FUNCTIONS = /\/rpc\/(list_pos_users|has_pos_users|get_setup_status|get_public_store_branding)(\?|$)/;
+const READ_FUNCTIONS = /\/rpc\/(list_pos_users|has_pos_users|get_setup_status|get_public_store_branding|pos1_pull_snapshot)(\?|$)/;
 const LONG_FUNCTIONS = /\/rpc\/reset_system(\?|$)/;
 const NO_BODY = [101, 204, 205, 304];
 

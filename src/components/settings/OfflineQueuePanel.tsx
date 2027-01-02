@@ -31,7 +31,7 @@ function describeImport(result: ImportResult): string {
 
 export function OfflineQueuePanel() {
   const { storeSettings, profile } = useAppSync();
-  const { pending, failed, online, syncing, syncNow, forceSync, retryFailed } = useOfflineSync();
+  const { pending, failed, online, syncing, syncNow, forceSync, pullCloud, retryFailed } = useOfflineSync();
   const input = useRef<HTMLInputElement>(null);
   const running = useRef(false);
   const [busy, setBusy] = useState<"export" | "read" | "import" | null>(null);
@@ -114,6 +114,9 @@ export function OfflineQueuePanel() {
             </button>
             <button type="button" className="btn-secondary" disabled={busy !== null || !online} onClick={() => void forceSync()}>
               مزامنة قسرية الآن
+            </button>
+            <button type="button" className="btn-secondary" disabled={busy !== null || !online} onClick={() => void pullCloud()}>
+              سحب البيانات من السحابة
             </button>
             {failed > 0 ? (
               <button type="button" className="btn-secondary" disabled={busy !== null || syncing || !online} onClick={() => void retryFailed()}>

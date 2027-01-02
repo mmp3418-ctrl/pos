@@ -16,6 +16,7 @@ import {
 } from "@/lib/pos/offline-queue";
 import { isBrowserOffline, pingSupabaseReachability } from "@/lib/offline/connectivity";
 import { flushQueue, sendStandalone } from "@/lib/offline/engine";
+import { pullFromCloud } from "@/lib/offline/cloud-pull";
 import { pullAllTables } from "@/lib/offline/mirror";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
 import { readQueue } from "@/lib/offline/store";
@@ -202,7 +203,7 @@ export async function flushEverything(options?: { force?: boolean }): Promise<bo
 }
 
 async function refreshOfflineCatalogs(userId: string): Promise<void> {
-  const pulled = await pullAllTables();
+  const pulled = (await pullFromCloud()).ok || (await pullAllTables());
   const shell = await loadLiveShellState(createClient(), userId);
 
   if (shell.profile?.is_active) {
