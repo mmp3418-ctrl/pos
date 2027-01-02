@@ -1,10 +1,11 @@
 const DB_NAME = "manzuma-pos";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 export const POS_PRODUCTS = "products";
 export const POS_INVOICES = "invoices";
 export const POS_HELD = "held_invoices";
+export const STOCK_APPLIED = "stock_applied";
 
-type StoreName = typeof POS_PRODUCTS | typeof POS_INVOICES | typeof POS_HELD;
+type StoreName = typeof POS_PRODUCTS | typeof POS_INVOICES | typeof POS_HELD | typeof STOCK_APPLIED;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -23,6 +24,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(POS_HELD)) {
         db.createObjectStore(POS_HELD, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(STOCK_APPLIED)) {
+        db.createObjectStore(STOCK_APPLIED, { keyPath: "idempotency_key" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -53,6 +57,16 @@ export async function idbPutAll<T>(store: StoreName, values: T[]): Promise<void>
   });
 }
 
+export async function idbGet<T>(store: StoreName, id: string): Promise<T | undefined> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readonly");
+    const request = tx.objectStore(store).get(id);
+    request.onsuccess = () => resolve(request.result as T | undefined);
+    request.onerror = () => reject(request.error ?? new Error("تعذر القراءة المحلية."));
+  });
+}
+
 export async function idbGetAll<T>(store: StoreName): Promise<T[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
@@ -70,5 +84,29 @@ export async function idbDelete(store: StoreName, id: string): Promise<void> {
     tx.objectStore(store).delete(id);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error("تعذر الحذف المحلي."));
+  });
+}
+
+export async function persistStockDeduction<T>(idempotencyKey: string, products: T[]): Promise<boolean> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([POS_PRODUCTS, STOCK_APPLIED], "readwrite");
+    const appliedStore = tx.objectStore(STOCK_APPLIED);
+    const lookup = appliedStore.get(idempotencyKey);
+    let wrote = false;
+    lookup.onsuccess = () => {
+      if (lookup.result) {
+        return;
+      }
+      wrote = true;
+      appliedStore.put({ idempotency_key: idempotencyKey, applied_at: new Date().toISOString() });
+      const productStore = tx.objectStore(POS_PRODUCTS);
+      for (const product of products) {
+        productStore.put(product);
+      }
+    };
+    lookup.onerror = () => reject(lookup.error ?? new Error("تعذر التحقق من خصم المخزون."));
+    tx.oncomplete = () => resolve(wrote);
+    tx.onerror = () => reject(tx.error ?? new Error("تعذر حفظ خصم المخزون."));
   });
 }

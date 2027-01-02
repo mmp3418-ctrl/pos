@@ -1,42 +1,75 @@
 import { createClient } from "@/lib/supabase/client";
-import { idbGetAll, idbPutAll, POS_PRODUCTS } from "@/lib/pos/idb";
-import { majorToMinor, qtyToMilli } from "@/lib/pos/money";
+import { idbGet, idbGetAll, idbPutAll, persistStockDeduction, POS_PRODUCTS, STOCK_APPLIED } from "@/lib/pos/idb";
+import { majorToMinor, milliToQtyString, qtyToMilli } from "@/lib/pos/money";
+import { notifyProductsChanged } from "@/lib/products/bus";
+import { deductStockOnce, mirroredStockQuantity, shouldKeepLocalStock } from "@/lib/products/stock";
 import type { CartItem, PosProduct } from "@/lib/pos/types";
 
 function asText(value: unknown): string {
   return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
 }
 
-function firstQty(row: Record<string, unknown>): unknown {
-  for (const key of ["stock_qty", "stock", "quantity"]) {
-    const value = row[key];
-    if (value !== undefined && value !== null && value !== "") {
-      const amount = qtyToMilli(value as string | number);
-      if (amount !== 0) {
-        return value;
-      }
-    }
+function asInteger(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) {
+    return value;
   }
-  return row.stock_qty ?? row.stock ?? row.quantity ?? 0;
+  return null;
+}
+
+function readStockMilli(row: Record<string, unknown>): number {
+  const direct = asInteger(row.stock_milli);
+  if (direct !== null) {
+    return direct;
+  }
+  for (const key of ["stock", "quantity", "stock_qty"]) {
+    if (row[key] === undefined || row[key] === null || row[key] === "") {
+      continue;
+    }
+    return qtyToMilli(row[key] as string | number);
+  }
+  return 0;
+}
+
+function readPriceMinor(row: Record<string, unknown>): number {
+  const direct = asInteger(row.price_minor) ?? asInteger(row.sale_price_minor);
+  if (direct !== null) {
+    return direct;
+  }
+  for (const key of ["price", "sale_price"]) {
+    if (row[key] === undefined || row[key] === null || row[key] === "") {
+      continue;
+    }
+    return majorToMinor(row[key] as string | number);
+  }
+  return 0;
+}
+
+function withMirroredStock<T extends Record<string, unknown>>(row: T, stockMilli: number): T & { stock: string; quantity: string; stock_milli: number } {
+  return { ...row, ...mirroredStockQuantity(milliToQtyString(stockMilli)), stock_milli: stockMilli };
 }
 
 export function mapProductRow(row: Record<string, unknown>, pinnedIds: ReadonlySet<string>): PosProduct {
   const id = asText(row.id);
+  const wholesaleDirect = asInteger(row.wholesale_price_minor);
   return {
     id,
-    name: asText(row.name) || "صنف",
+    name: asText(row.name),
     barcode: asText(row.barcode) || null,
     sku: asText(row.sku) || null,
-    sale_price_minor: majorToMinor(asText(row.sale_price) || "0"),
-    stock_milli: qtyToMilli(firstQty(row) as string | number),
+    sale_price_minor: readPriceMinor(row),
+    wholesale_price_minor: wholesaleDirect ?? (row.wholesale_price != null && row.wholesale_price !== "" ? majorToMinor(row.wholesale_price as string | number) : 0),
+    stock_milli: readStockMilli(row),
     is_pinned: row.is_pinned === true || pinnedIds.has(id),
     is_active: row.is_active !== false,
+    updated_at: asText(row.updated_at) || asText(row.stock_updated_at) || undefined,
+    stock_updated_at: asText(row.stock_updated_at) || asText(row.updated_at) || undefined,
   };
 }
 
 export async function loadLocalProducts(): Promise<PosProduct[]> {
   try {
-    return await idbGetAll<PosProduct>(POS_PRODUCTS);
+    const rows = await idbGetAll<Record<string, unknown>>(POS_PRODUCTS);
+    return rows.map((row) => mapProductRow(row, new Set()));
   } catch (error) {
     console.warn("reading local products failed", error);
     return [];
@@ -44,63 +77,103 @@ export async function loadLocalProducts(): Promise<PosProduct[]> {
 }
 
 export async function saveLocalProducts(products: PosProduct[]): Promise<void> {
-  await idbPutAll(POS_PRODUCTS, products);
+  const existing = await idbGetAll<Record<string, unknown>>(POS_PRODUCTS);
+  const previous = new Map(existing.map((row) => [asText(row.id), row]));
+  const records = products.map((product) => {
+    const current = previous.get(product.id) ?? {};
+    return withMirroredStock(
+      {
+        ...current,
+        ...product,
+        sale_price_minor: product.sale_price_minor,
+        price_minor: product.sale_price_minor,
+        wholesale_price_minor: product.wholesale_price_minor ?? asInteger(current.wholesale_price_minor) ?? 0,
+        updated_at: product.updated_at || product.stock_updated_at || asText(current.updated_at) || new Date().toISOString(),
+        stock_updated_at: product.stock_updated_at || product.updated_at || asText(current.stock_updated_at) || undefined,
+      },
+      product.stock_milli,
+    );
+  });
+  await idbPutAll(POS_PRODUCTS, records);
+  notifyProductsChanged();
 }
 
-export function deductLocalStock(products: PosProduct[], items: CartItem[]): PosProduct[] {
-  const sold = new Map<string, number>();
-  for (const item of items) {
-    sold.set(item.product_id, (sold.get(item.product_id) ?? 0) + item.qty_milli);
+export async function applySaleStockOnce(
+  idempotencyKey: string,
+  products: PosProduct[],
+  items: CartItem[],
+): Promise<PosProduct[]> {
+  const already = await idbGet<{ idempotency_key: string }>(STOCK_APPLIED, idempotencyKey);
+  if (already) {
+    return loadLocalProducts();
   }
-  return products.map((product) => {
-    const qty = sold.get(product.id);
-    if (!qty) {
-      return product;
-    }
-    return { ...product, stock_milli: Math.max(0, product.stock_milli - qty) };
-  });
-}
-
-export function restoreLocalStock(products: PosProduct[], items: CartItem[]): PosProduct[] {
-  const restored = new Map<string, number>();
-  for (const item of items) {
-    restored.set(item.product_id, (restored.get(item.product_id) ?? 0) + item.qty_milli);
+  const now = new Date().toISOString();
+  const deducted = deductStockOnce(products, items, new Set(), idempotencyKey, now);
+  if (!deducted.applied) {
+    return products;
   }
-  return products.map((product) => {
-    const qty = restored.get(product.id);
-    if (!qty) {
-      return product;
-    }
-    return { ...product, stock_milli: product.stock_milli + qty };
-  });
+  const existing = await idbGetAll<Record<string, unknown>>(POS_PRODUCTS);
+  const previous = new Map(existing.map((row) => [asText(row.id), row]));
+  const records = deducted.products.map((product) =>
+    withMirroredStock(
+      {
+        ...(previous.get(product.id) ?? {}),
+        ...product,
+        sale_price_minor: product.sale_price_minor,
+        price_minor: product.sale_price_minor,
+        wholesale_price_minor: product.wholesale_price_minor ?? 0,
+        updated_at: product.updated_at || now,
+        stock_updated_at: product.stock_updated_at || now,
+      },
+      product.stock_milli,
+    ),
+  );
+  const wrote = await persistStockDeduction(idempotencyKey, records);
+  if (!wrote) {
+    return loadLocalProducts();
+  }
+  notifyProductsChanged();
+  return deducted.products;
 }
 
 export async function fetchCloudProducts(pinnedIds: ReadonlySet<string>): Promise<PosProduct[]> {
   const client = createClient();
   const query = await client
     .from("products")
-    .select("id, name, barcode, sku, sale_price, stock_qty, stock, quantity, is_pinned, is_active")
+    .select("id, name, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at")
     .order("name");
-  if (query.error) {
-    const fallback = await client.from("products").select("id, name, barcode, sku, sale_price, stock_qty, is_active");
-    if (fallback.error) {
-      throw new Error(fallback.error.message || query.error.message || "تعذر تحميل المنتجات من السحابة.");
-    }
-    return (fallback.data ?? []).map((row) => mapProductRow(row as Record<string, unknown>, pinnedIds));
+  const rows = query.error
+    ? await client.from("products").select("id, name, sale_price, wholesale_price, stock_qty, stock, quantity, is_pinned, is_active, updated_at")
+    : query;
+  if (rows.error) {
+    throw new Error(rows.error.message || query.error?.message || "تعذر تحميل المنتجات من السحابة.");
   }
-  return (query.data ?? []).map((row) => mapProductRow(row as Record<string, unknown>, pinnedIds));
+  return (rows.data ?? []).map((row) => mapProductRow(row as Record<string, unknown>, pinnedIds));
 }
 
 export function mergeProducts(local: PosProduct[], remote: PosProduct[], heldStock: Map<string, number>): PosProduct[] {
   const byId = new Map(local.map((product) => [product.id, product]));
   for (const product of remote) {
-    const hold = heldStock.get(product.id);
     const current = byId.get(product.id);
-    if (hold !== undefined) {
-      byId.set(product.id, { ...product, stock_milli: Math.min(product.stock_milli, hold), is_pinned: product.is_pinned || current?.is_pinned === true });
+    const hold = heldStock.get(product.id);
+    if (current && shouldKeepLocalStock(current, product)) {
+      byId.set(product.id, {
+        ...product,
+        name: current.name || product.name,
+        stock_milli: hold !== undefined ? Math.min(current.stock_milli, hold) : current.stock_milli,
+        wholesale_price_minor: current.wholesale_price_minor ?? product.wholesale_price_minor,
+        updated_at: current.updated_at,
+        stock_updated_at: current.stock_updated_at || current.updated_at,
+        is_pinned: product.is_pinned || current.is_pinned,
+      });
       continue;
     }
-    byId.set(product.id, { ...product, is_pinned: product.is_pinned || current?.is_pinned === true });
+    const stock = hold !== undefined ? Math.min(product.stock_milli, hold) : product.stock_milli;
+    byId.set(product.id, {
+      ...product,
+      stock_milli: stock,
+      is_pinned: product.is_pinned || current?.is_pinned === true,
+    });
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, "ar"));
 }

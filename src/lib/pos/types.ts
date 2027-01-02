@@ -6,9 +6,12 @@ export type PosProduct = {
   barcode: string | null;
   sku: string | null;
   sale_price_minor: number;
+  wholesale_price_minor?: number;
   stock_milli: number;
   is_pinned: boolean;
   is_active: boolean;
+  updated_at?: string;
+  stock_updated_at?: string;
 };
 
 export type CartItem = {

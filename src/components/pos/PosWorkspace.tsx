@@ -15,12 +15,13 @@ import { createHeldInvoice, loadHeldInvoices, pullHeldInvoices, removeHeldInvoic
 import { QTY_UNIT } from "@/lib/pos/money";
 import { persistPinnedFlag, readPinnedIds, writePinnedIds } from "@/lib/pos/pinned";
 import {
-  deductLocalStock,
+  applySaleStockOnce,
   fetchCloudProducts,
   loadLocalProducts,
   mergeProducts,
   saveLocalProducts,
 } from "@/lib/pos/products";
+import { subscribeProductsChanged } from "@/lib/products/bus";
 import { subscribePosRealtime } from "@/lib/pos/realtime";
 import { buildInvoice, flushPendingSales, pendingInvoices, saveInvoice, syncInvoice } from "@/lib/pos/sales";
 import type { CartItem, HeldInvoice, PaymentMethod, PosProduct, SplitTender } from "@/lib/pos/types";
@@ -148,10 +149,19 @@ export function PosWorkspace() {
         void refreshHeld();
         return;
       }
-      void refreshCatalog();
+      if (table === "products") {
+        void refreshCatalog();
+        return;
+      }
       if (table === "sales") {
         void flush();
       }
+    });
+    const stopLocal = subscribeProductsChanged(() => {
+      void loadLocalProducts().then((rows) => {
+        const pins = new Set(readPinnedIds());
+        setProducts(rows.map((product) => ({ ...product, is_pinned: pins.has(product.id) || product.is_pinned })));
+      });
     });
     const onOnline = () => {
       void flush();
@@ -167,6 +177,7 @@ export function PosWorkspace() {
     return () => {
       alive = false;
       stopLive();
+      stopLocal();
       window.removeEventListener("online", onOnline);
       window.clearInterval(timer);
     };
@@ -238,9 +249,9 @@ export function PosWorkspace() {
     const invoice = buildInvoice({ items: cart, payment_method: method, split });
     try {
       await saveInvoice(invoice);
-      const nextProducts = deductLocalStock(products, cart);
+      const nextProducts = await applySaleStockOnce(invoice.idempotency_key, products, cart);
       rememberStock(nextProducts);
-      await applyProducts(nextProducts);
+      setProducts(nextProducts);
       setCart([]);
       setSplitOpen(false);
       const synced = await syncInvoice(invoice);
@@ -300,6 +311,9 @@ export function PosWorkspace() {
           <p role="status" className="text-sm tabular-nums text-zinc-600">
             {pending > 0 ? `${pending} بانتظار المزامنة` : "متزامن"}
           </p>
+          <Link href="/products" className="text-sm font-medium text-zinc-800 underline-offset-4 hover:underline">
+            المنتجات
+          </Link>
           <Link href="/settings" className="text-sm font-medium text-zinc-800 underline-offset-4 hover:underline">
             الإعدادات
           </Link>
