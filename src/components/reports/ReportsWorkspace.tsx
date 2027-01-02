@@ -4,8 +4,9 @@ import { useMemo, useState } from "react";
 
 import { AppShell } from "@/components/nav/AppShell";
 import { useOpsLive } from "@/components/ops/useOpsLive";
+import { useShell } from "@/components/shell/ShellProvider";
 import { downloadCsv, toCsv } from "@/lib/ops/csv";
-import { inRange, occurredOnInRange, rangeForPreset, toDateInput } from "@/lib/ops/dates";
+import { inRange, occurredOnInRange, toDateInput } from "@/lib/ops/dates";
 import { financeTotals, productMovement, salesByPayment } from "@/lib/ops/metrics";
 import { PAYMENT_LABELS, type DatePreset, type ReportKind } from "@/lib/ops/types";
 import { cartLineTotal, formatMinor, formatQty } from "@/lib/pos/money";
@@ -24,14 +25,12 @@ const KINDS: Array<{ id: ReportKind; label: string }> = [
   { id: "profit", label: "تقرير الأرباح وحركة المنتجات" },
 ];
 
-export function ReportsWorkspace() {
+function ReportsBody() {
   const { sales, returns, expenses, products, loading, error } = useOpsLive();
-  const [preset, setPreset] = useState<DatePreset>("today");
-  const [customFrom, setCustomFrom] = useState(() => toDateInput(new Date()));
-  const [customTo, setCustomTo] = useState(() => toDateInput(new Date()));
+  const shell = useShell();
   const [kind, setKind] = useState<ReportKind>("sales");
-
-  const range = useMemo(() => rangeForPreset(preset, new Date(), customFrom, customTo), [preset, customFrom, customTo]);
+  const range = shell.range;
+  const preset = shell.preset;
   const rangedSales = useMemo(() => sales.filter((row) => inRange(row.created_at, range.from, range.to)), [sales, range]);
   const rangedReturns = useMemo(() => returns.filter((row) => inRange(row.created_at, range.from, range.to)), [returns, range]);
   const rangedExpenses = useMemo(
@@ -107,20 +106,15 @@ export function ReportsWorkspace() {
   }
 
   return (
-    <AppShell
-      title="صفحة التقارير"
-      page="reports"
-      actions={
-        <div className="flex gap-2 print:hidden">
-          <button type="button" className="btn-pos min-h-10" onClick={exportCsv}>
-            تصدير CSV
-          </button>
-          <button type="button" className="btn-pos min-h-10" onClick={() => window.print()}>
-            طباعة
-          </button>
-        </div>
-      }
-    >
+    <>
+      <div className="mb-4 flex flex-wrap gap-2 print:hidden">
+        <button type="button" className="btn-pos min-h-10" onClick={exportCsv}>
+          تصدير CSV
+        </button>
+        <button type="button" className="btn-pos min-h-10" onClick={() => window.print()}>
+          طباعة
+        </button>
+      </div>
       {error ? (
         <p role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
@@ -134,7 +128,7 @@ export function ReportsWorkspace() {
               key={item.id}
               type="button"
               className={preset === item.id ? "btn-pos-primary min-h-11" : "btn-pos min-h-11"}
-              onClick={() => setPreset(item.id)}
+              onClick={() => shell.setPreset(item.id)}
             >
               {item.label}
             </button>
@@ -146,18 +140,18 @@ export function ReportsWorkspace() {
               من
               <input
                 type="date"
-                value={customFrom}
-                onChange={(event) => setCustomFrom(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5"
+                value={shell.customFrom}
+                onChange={(event) => shell.setCustomFrom(event.target.value)}
+                className="input-app mt-1"
               />
             </label>
             <label className="text-sm font-medium">
               إلى
               <input
                 type="date"
-                value={customTo}
-                onChange={(event) => setCustomTo(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5"
+                value={shell.customTo}
+                onChange={(event) => shell.setCustomTo(event.target.value)}
+                className="input-app mt-1"
               />
             </label>
           </div>
@@ -335,6 +329,14 @@ export function ReportsWorkspace() {
           )}
         </section>
       ) : null}
+    </>
+  );
+}
+
+export function ReportsWorkspace() {
+  return (
+    <AppShell title="التقارير المالية" page="reports">
+      <ReportsBody />
     </AppShell>
   );
 }

@@ -51,6 +51,7 @@ export type HeldInvoice = {
   subtotal_minor: number;
   total_minor: number;
   sync_status: "pending" | "synced" | "failed";
+  discarded?: boolean;
 };
 
 export type CartTotals = {

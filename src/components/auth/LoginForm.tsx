@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import { useStoreBranding } from "@/components/store/useStoreBranding";
+import { ensureDefaultCredentials } from "@/lib/auth/credentials";
 import { signIn } from "@/lib/auth/login";
 import { readSession } from "@/lib/auth/session";
 
@@ -17,6 +18,7 @@ export function LoginForm() {
   const lock = useRef(false);
 
   useEffect(() => {
+    void ensureDefaultCredentials();
     if (readSession()) {
       router.replace("/pos");
     }
@@ -45,8 +47,8 @@ export function LoginForm() {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-6 py-12">
-      <section className="surface-card p-6">
+    <main className="flex min-h-dvh items-center justify-center bg-[var(--shell)] px-6 py-12">
+      <section className="surface-card w-full max-w-md p-6">
         <p className="text-sm font-medium text-[var(--muted)]">{branding.store_name}</p>
         <h1 className="mt-1 text-2xl font-semibold text-[var(--ink)]">تسجيل الدخول</h1>
         <p className="mt-2 text-sm leading-6 text-[var(--muted)]">أدخل اسم المستخدم وكلمة المرور للمتابعة إلى نقطة البيع.</p>
@@ -58,7 +60,7 @@ export function LoginForm() {
               autoComplete="username"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
-              className="min-h-11 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm outline-none focus:border-[var(--ink)]"
+              className="input-app"
               required
             />
           </label>
@@ -70,7 +72,7 @@ export function LoginForm() {
               autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="min-h-11 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm outline-none focus:border-[var(--ink)]"
+              className="input-app"
               required
             />
           </label>

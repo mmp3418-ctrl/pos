@@ -39,8 +39,8 @@ export function AuthGate({ children, page }: { children: ReactNode; page?: PageK
 
   if (!ready) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-zinc-50 px-6">
-        <p className="text-sm text-zinc-700">جارٍ التحقق من الجلسة...</p>
+      <main className="flex min-h-dvh items-center justify-center bg-[var(--shell)] px-6">
+        <p className="text-sm text-[var(--shell-muted)]">جارٍ التحقق من الجلسة...</p>
       </main>
     );
   }

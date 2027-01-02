@@ -21,19 +21,30 @@ export async function withOutbox<T>(
     return current;
   }
   const job = (async () => {
-    const result = await run();
-    if (ok(result)) {
-      await completeOp(op.op_key);
-      await recordSyncOp(op);
+    try {
+      const result = await run();
+      if (ok(result)) {
+        await completeOp(op.op_key);
+        await recordSyncOp(op);
+        return result;
+      }
+      await saveOutboxOp({
+        ...op,
+        attempts: op.attempts + 1,
+        status: "failed",
+        last_error: "تعذر الدفع إلى السحابة. ستتم إعادة المحاولة تلقائياً.",
+      });
       return result;
+    } catch (error) {
+      console.warn("outbox run failed", error instanceof Error ? error.name : "unknown");
+      await saveOutboxOp({
+        ...op,
+        attempts: op.attempts + 1,
+        status: "failed",
+        last_error: "تعذر الدفع إلى السحابة. ستتم إعادة المحاولة تلقائياً.",
+      });
+      throw error;
     }
-    await saveOutboxOp({
-      ...op,
-      attempts: op.attempts + 1,
-      status: "failed",
-      last_error: "تعذر الدفع إلى السحابة. ستتم إعادة المحاولة تلقائياً.",
-    });
-    return result;
   })();
   inflight.set(op.op_key, job);
   try {

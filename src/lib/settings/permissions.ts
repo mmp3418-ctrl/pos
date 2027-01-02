@@ -4,12 +4,15 @@ export type PageKey = (typeof PAGE_KEYS)[number];
 
 export const PAGE_ITEMS: Array<{ key: PageKey; href: string; label: string }> = [
   { key: "pos", href: "/pos", label: "نقطة البيع" },
-  { key: "products", href: "/products", label: "المنتجات" },
+  { key: "products", href: "/products", label: "الأصناف والمخزون" },
   { key: "sales", href: "/sales", label: "المبيعات والمرتجعات" },
-  { key: "finance", href: "/finance", label: "المالية" },
-  { key: "reports", href: "/reports", label: "التقارير" },
+  { key: "finance", href: "/finance", label: "المصروفات" },
+  { key: "reports", href: "/reports", label: "التقارير المالية" },
   { key: "settings", href: "/settings", label: "الإعدادات" },
 ];
+
+export const DASHBOARD_HREF = "/";
+export const DASHBOARD_LABEL = "لوحة التحكم";
 
 export const ALL_PAGE_KEYS: PageKey[] = [...PAGE_KEYS];
 

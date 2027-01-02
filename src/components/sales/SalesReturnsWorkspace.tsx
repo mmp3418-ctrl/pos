@@ -4,9 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 
 import { AppShell } from "@/components/nav/AppShell";
 import { useOpsLive } from "@/components/ops/useOpsLive";
+import { useShell } from "@/components/shell/ShellProvider";
 import { ReturnDrawer } from "@/components/sales/ReturnDrawer";
 import { cartLineTotal, formatMinor, formatQty } from "@/lib/pos/money";
 import type { PosInvoice } from "@/lib/pos/types";
+import { inRange } from "@/lib/ops/dates";
 import { returnableItems } from "@/lib/ops/returns";
 import { PAYMENT_LABELS } from "@/lib/ops/types";
 
@@ -15,8 +17,20 @@ function formatWhen(iso: string): string {
   return Number.isFinite(time) ? new Date(time).toLocaleString("ar") : iso;
 }
 
-export function SalesReturnsWorkspace() {
+function SalesBody() {
   const { sales, returns, loading, error, refreshSales, refreshReturns } = useOpsLive();
+  const shell = useShell();
+  const query = shell.query.trim();
+  const visibleSales = sales.filter(
+    (sale) =>
+      inRange(sale.created_at, shell.range.from, shell.range.to) &&
+      (!query || sale.invoice_number.includes(query) || sale.items.some((item) => item.name.includes(query))),
+  );
+  const visibleReturns = returns.filter(
+    (entry) =>
+      inRange(entry.created_at, shell.range.from, shell.range.to) &&
+      (!query || entry.invoice_number.includes(query) || entry.items.some((item) => item.name.includes(query))),
+  );
   const [selected, setSelected] = useState<PosInvoice | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -33,7 +47,7 @@ export function SalesReturnsWorkspace() {
   const lines = useMemo(() => (selected ? returnableItems(selected, returns) : []), [selected, returns]);
 
   return (
-    <AppShell title="صفحة المبيعات والمرتجعات" page="sales">
+    <>
       {error ? (
         <p role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
@@ -48,12 +62,12 @@ export function SalesReturnsWorkspace() {
         <section className="surface-card p-4">
           <h2 className="text-base font-semibold">فواتير المبيعات</h2>
           {loading && sales.length === 0 ? (
-            <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل المبيعات...</p>
-          ) : sales.length === 0 ? (
-            <p className="mt-4 text-sm text-zinc-600">لا توجد فواتير مكتملة بعد.</p>
+            <p className="mt-4 text-sm text-[var(--muted)]">جارٍ تحميل المبيعات...</p>
+          ) : visibleSales.length === 0 ? (
+            <p className="mt-4 text-sm text-[var(--muted)]">لا توجد فواتير مكتملة بعد.</p>
           ) : (
             <ul className="mt-4 space-y-3">
-              {sales.map((sale) => {
+              {visibleSales.map((sale) => {
                 const remaining = returnableItems(sale, returns);
                 return (
                   <li key={sale.id} className="surface-card p-4">
@@ -96,12 +110,12 @@ export function SalesReturnsWorkspace() {
         <section className="surface-card p-4">
           <h2 className="text-base font-semibold">سجل المرتجعات</h2>
           {loading && returns.length === 0 ? (
-            <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل المرتجعات...</p>
-          ) : returns.length === 0 ? (
-            <p className="mt-4 text-sm text-zinc-600">لا توجد مرتجعات بعد.</p>
+            <p className="mt-4 text-sm text-[var(--muted)]">جارٍ تحميل المرتجعات...</p>
+          ) : visibleReturns.length === 0 ? (
+            <p className="mt-4 text-sm text-[var(--muted)]">لا توجد مرتجعات بعد.</p>
           ) : (
             <ul className="mt-4 space-y-3">
-              {returns.map((entry) => (
+              {visibleReturns.map((entry) => (
                 <li key={entry.id} className="surface-card p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
@@ -140,6 +154,14 @@ export function SalesReturnsWorkspace() {
           void refreshReturns();
         }}
       />
+    </>
+  );
+}
+
+export function SalesReturnsWorkspace() {
+  return (
+    <AppShell title="المبيعات والمرتجعات" page="sales">
+      <SalesBody />
     </AppShell>
   );
 }

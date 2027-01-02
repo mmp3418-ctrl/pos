@@ -2,11 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { AuthGate } from "@/components/auth/AuthGate";
-import { AppNav } from "@/components/nav/AppNav";
 import { ProductForm } from "@/components/products/ProductForm";
 import { ProductList } from "@/components/products/ProductList";
-import { useStoreBranding } from "@/components/store/useStoreBranding";
+import { AppFrame } from "@/components/shell/AppFrame";
+import { useShell } from "@/components/shell/ShellProvider";
 import { subscribeProductsChanged } from "@/lib/products/bus";
 import {
   flushPendingCatalog,
@@ -18,8 +17,8 @@ import type { CatalogProduct } from "@/lib/products/types";
 
 const FLUSH_MS = 8_000;
 
-export function ProductsWorkspace() {
-  const branding = useStoreBranding();
+function ProductsBody() {
+  const shell = useShell();
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [selected, setSelected] = useState<CatalogProduct | null>(null);
   const [loading, setLoading] = useState(true);
@@ -85,27 +84,26 @@ export function ProductsWorkspace() {
     setSelected(product);
   }
 
+  const visible = products.filter((product) => {
+    const query = shell.query.trim();
+    if (!query) {
+      return true;
+    }
+    return product.name.includes(query) || product.name.toLowerCase().includes(query.toLowerCase());
+  });
+
   return (
-    <AuthGate page="products">
-      <div className="min-h-dvh bg-zinc-50">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4 py-3">
-          <div>
-            <p className="text-xs font-medium text-zinc-600">{branding.store_name}</p>
-            <h1 className="text-lg font-semibold">صفحة إضافة المنتجات</h1>
-          </div>
-          <AppNav />
-        </header>
-        <main className="mx-auto grid max-w-5xl gap-4 px-4 py-6 md:grid-cols-2">
-          <ProductForm selected={selected} onSaved={onSaved} onClear={() => setSelected(null)} />
-          <ProductList
-            products={products}
-            selectedId={selected?.id ?? null}
-            loading={loading}
-            error={error}
-            onEdit={setSelected}
-          />
-        </main>
-      </div>
-    </AuthGate>
+    <div className="grid gap-4 md:grid-cols-2">
+      <ProductForm selected={selected} onSaved={onSaved} onClear={() => setSelected(null)} />
+      <ProductList products={visible} selectedId={selected?.id ?? null} loading={loading} error={error} onEdit={setSelected} />
+    </div>
+  );
+}
+
+export function ProductsWorkspace() {
+  return (
+    <AppFrame title="الأصناف والمخزون" page="products">
+      <ProductsBody />
+    </AppFrame>
   );
 }

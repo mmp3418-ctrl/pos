@@ -20,9 +20,33 @@ export type OrganizationSettings = {
   currency: CurrencyCode;
 };
 
+export type DeviceTransport = "usb" | "bluetooth" | "bridge" | "browser";
+
+export type DeviceLinkStatus = "verified" | "disconnected" | "unsupported" | "pending";
+
+export type UsbPairing = {
+  vendorId: number | null;
+  productId: number | null;
+  productName: string;
+  serialNumber: string;
+};
+
+export type BluetoothPairing = {
+  id: string;
+  name: string;
+  status: string;
+};
+
 export type DeviceProfile = {
   name: string;
   enabled: boolean;
+  transport: DeviceTransport;
+  bridge_url: string;
+  usb: UsbPairing;
+  bluetooth: BluetoothPairing;
+  last_status: DeviceLinkStatus;
+  last_error: string | null;
+  last_checked_at: string | null;
 };
 
 export type HardwareSettings = {
@@ -32,6 +56,8 @@ export type HardwareSettings = {
   cash_drawer: DeviceProfile & { open_on_cash_sale: boolean };
   silent_print: boolean;
 };
+
+export type HardwareDeviceKey = "invoice_printer" | "label_printer" | "barcode_scanner" | "cash_drawer";
 
 export type InvoiceSettings = {
   header_text: string;

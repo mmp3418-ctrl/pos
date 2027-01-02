@@ -1,4 +1,4 @@
-export type SyncKind = "product" | "sale" | "held" | "return" | "expense" | "settings";
+export type SyncKind = "product" | "sale" | "held" | "return" | "expense" | "settings" | "user";
 
 export type OutboxOp = {
   op_key: string;
@@ -10,7 +10,7 @@ export type OutboxOp = {
   status: "pending" | "syncing" | "failed";
 };
 
-export const LATEST_WINS: ReadonlySet<SyncKind> = new Set(["product", "settings", "held"]);
+export const LATEST_WINS: ReadonlySet<SyncKind> = new Set(["product", "settings", "held", "user"]);
 
 export function sortOutbox(ops: OutboxOp[]): OutboxOp[] {
   return [...ops].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.op_key.localeCompare(b.op_key));

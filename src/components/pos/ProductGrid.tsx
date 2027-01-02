@@ -9,7 +9,7 @@ type ProductGridProps = {
   disabled: boolean;
   loading: boolean;
   error: string | null;
-  onSearch: (value: string) => void;
+  onSearch?: (value: string) => void;
   onAdd: (product: PosProduct) => void;
   onTogglePin: (product: PosProduct) => void;
 };
@@ -26,23 +26,25 @@ export function ProductGrid({
 }: ProductGridProps) {
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4">
-      <label className="block text-sm">
-        <span className="mb-1.5 block font-medium">بحث عن صنف</span>
-        <input
-          value={search}
-          onChange={(event) => onSearch(event.target.value)}
-          placeholder="الاسم أو الباركود"
-          className="min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm outline-none focus:border-[var(--ink)]"
-        />
-      </label>
-      {loading ? <p className="text-zinc-600">جارٍ تحميل الأصناف...</p> : null}
+      {onSearch ? (
+        <label className="block text-sm">
+          <span className="mb-1.5 block font-medium">بحث عن صنف</span>
+          <input
+            value={search}
+            onChange={(event) => onSearch(event.target.value)}
+            placeholder="الاسم أو الباركود"
+            className="input-app"
+          />
+        </label>
+      ) : null}
+      {loading ? <p className="text-[var(--muted)]">جارٍ تحميل الأصناف...</p> : null}
       {error ? (
-        <p role="alert" className="text-sm font-medium text-zinc-900">
+        <p role="alert" className="text-sm font-medium text-[var(--ink)]">
           {error}
         </p>
       ) : null}
       {!loading && products.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-zinc-300 p-6 text-zinc-600">لا توجد أصناف مطابقة.</p>
+        <p className="rounded-xl border border-dashed border-[var(--border)] p-6 text-[var(--muted)]">لا توجد أصناف مطابقة.</p>
       ) : (
         <ul className="grid min-h-0 auto-rows-max grid-cols-2 gap-3 overflow-y-auto sm:grid-cols-3 xl:grid-cols-4">
           {products.map((product) => (
@@ -54,15 +56,15 @@ export function ProductGrid({
                   onClick={() => onAdd(product)}
                   className="min-h-16 flex-1 text-start disabled:opacity-50"
                 >
-                  <p className="text-sm font-semibold leading-6 text-zinc-900">{product.name}</p>
-                  <p className="mt-1 font-medium tabular-nums text-zinc-800">{formatMinor(product.sale_price_minor)}</p>
-                  <p className="mt-1 text-xs tabular-nums text-zinc-600">المتوفر: {formatQty(product.stock_milli)}</p>
+                  <p className="text-sm font-semibold leading-6 text-[var(--ink)]">{product.name}</p>
+                  <p className="mt-1 font-medium tabular-nums">{formatMinor(product.sale_price_minor)}</p>
+                  <p className="mt-1 text-xs tabular-nums text-[var(--muted)]">المتوفر: {formatQty(product.stock_milli)}</p>
                 </button>
                 <button
                   type="button"
                   aria-pressed={product.is_pinned}
                   onClick={() => onTogglePin(product)}
-                  className="mt-2 min-h-10 rounded-xl border border-zinc-200 text-sm"
+                  className="mt-2 min-h-10 rounded-xl border border-[var(--border)] text-sm"
                 >
                   {product.is_pinned ? "إلغاء التثبيت" : "تثبيت"}
                 </button>

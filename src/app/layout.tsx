@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ar" dir="rtl" className={`${ibmPlexArabic.variable} ${ibmPlexArabic.className} min-h-dvh antialiased`}>
-      <body className="min-h-dvh bg-[var(--surface)] font-sans text-sm text-[var(--ink)]">
+      <body className="min-h-dvh bg-[var(--shell)] font-sans text-sm text-[var(--ink)]">
         <SyncRuntime />
         {children}
       </body>

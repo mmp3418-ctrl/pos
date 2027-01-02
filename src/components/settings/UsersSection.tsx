@@ -138,7 +138,13 @@ export function UsersSection() {
           permissions: result.user.permissions,
         });
       }
-      setFormNotice(form.id ? "تم تحديث المستخدم." : "تمت إضافة المستخدم.");
+      setFormNotice(
+        result.user.sync_status === "synced"
+          ? form.id
+            ? "تم تحديث المستخدم."
+            : "تمت إضافة المستخدم."
+          : "حُفظ المستخدم محلياً وستتم مزامنته تلقائياً.",
+      );
       setForm(EMPTY_FORM);
       await refreshUsers();
     } finally {

@@ -12,8 +12,9 @@ function asHeld(value: unknown): HeldInvoice | null {
   }
   const row = value as Record<string, unknown>;
   const id = typeof row.id === "string" ? row.id : "";
+  const discarded = row.discarded === true || row.status === "discarded";
   const items = Array.isArray(row.items) ? (row.items as CartItem[]) : [];
-  if (!id || items.length === 0) {
+  if (!id || (!discarded && items.length === 0)) {
     return null;
   }
   const totals = computeCartTotals(items);
@@ -25,16 +26,21 @@ function asHeld(value: unknown): HeldInvoice | null {
     subtotal_minor: typeof row.subtotal_minor === "number" ? row.subtotal_minor : totals.subtotalMinor,
     total_minor: typeof row.total_minor === "number" ? row.total_minor : totals.totalMinor,
     sync_status: row.sync_status === "synced" ? "synced" : row.sync_status === "failed" ? "failed" : "pending",
+    discarded,
   };
 }
 
-export async function loadHeldInvoices(): Promise<HeldInvoice[]> {
+export async function loadAllHeldRecords(): Promise<HeldInvoice[]> {
   try {
     return (await idbGetAll<HeldInvoice>(POS_HELD)).sort((a, b) => b.created_at.localeCompare(a.created_at));
   } catch (error) {
     console.warn("reading held invoices failed", error);
     return [];
   }
+}
+
+export async function loadHeldInvoices(): Promise<HeldInvoice[]> {
+  return (await loadAllHeldRecords()).filter((row) => !row.discarded);
 }
 
 export async function saveHeldLocal(invoice: HeldInvoice): Promise<void> {
@@ -59,6 +65,7 @@ export function createHeldInvoice(items: CartItem[]): HeldInvoice {
     subtotal_minor: totals.subtotalMinor,
     total_minor: totals.totalMinor,
     sync_status: "pending",
+    discarded: false,
   };
 }
 
@@ -68,6 +75,18 @@ export async function syncHeldInvoice(invoice: HeldInvoice): Promise<HeldInvoice
     invoice.id,
     async () => {
       const client = createClient();
+      if (invoice.discarded) {
+        const result = await client.from("held_invoices").delete().eq("id", invoice.id);
+        if (result.error && result.error.code !== "PGRST205" && result.error.code !== "42P01") {
+          console.warn("held invoice cloud delete failed", result.error.message);
+          const failed = { ...invoice, sync_status: "failed" as const };
+          await saveHeldLocal(failed);
+          return failed;
+        }
+        await deleteHeldLocal(invoice.id);
+        await completeOp(`held:${invoice.id}`);
+        return { ...invoice, sync_status: "synced" };
+      }
       const payload = {
         id: invoice.id,
         items: invoice.items,
@@ -90,31 +109,51 @@ export async function syncHeldInvoice(invoice: HeldInvoice): Promise<HeldInvoice
 }
 
 export async function removeHeldInvoice(id: string): Promise<void> {
-  await deleteHeldLocal(id);
-  await completeOp(`held:${id}`);
-  const result = await createClient().from("held_invoices").delete().eq("id", id);
-  if (result.error) {
-    console.warn("held invoice cloud delete failed", result.error.message);
+  const current = (await loadAllHeldRecords()).find((row) => row.id === id);
+  const discarded: HeldInvoice = {
+    id,
+    created_at: current?.created_at || new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    items: current?.items ?? [],
+    subtotal_minor: current?.subtotal_minor ?? 0,
+    total_minor: current?.total_minor ?? 0,
+    sync_status: "pending",
+    discarded: true,
+  };
+  await saveHeldLocal(discarded);
+  try {
+    await syncHeldInvoice(discarded);
+  } catch (error) {
+    console.warn("held invoice discard sync failed", error instanceof Error ? error.name : "unknown");
   }
 }
 
 export async function pullHeldInvoices(): Promise<HeldInvoice[]> {
-  const local = await loadHeldInvoices();
-  const result = await createClient().from("held_invoices").select("id, items, subtotal_minor, total_minor, created_at, updated_at, status");
-  if (result.error) {
-    return local;
-  }
-  const remote = (result.data ?? []).map((row) => asHeld(row)).filter((row): row is HeldInvoice => Boolean(row));
-  const byId = new Map(local.map((row) => [row.id, row]));
-  for (const invoice of remote) {
-    const current = byId.get(invoice.id);
-    if (!current || invoice.updated_at >= current.updated_at) {
-      byId.set(invoice.id, { ...invoice, sync_status: "synced" });
+  const local = await loadAllHeldRecords();
+  const discarded = new Set(local.filter((row) => row.discarded).map((row) => row.id));
+  try {
+    const result = await createClient().from("held_invoices").select("id, items, subtotal_minor, total_minor, created_at, updated_at, status");
+    if (result.error) {
+      return local.filter((row) => !row.discarded);
     }
+    const remote = (result.data ?? []).map((row) => asHeld(row)).filter((row): row is HeldInvoice => Boolean(row));
+    const byId = new Map(local.map((row) => [row.id, row]));
+    for (const invoice of remote) {
+      if (discarded.has(invoice.id)) {
+        continue;
+      }
+      const current = byId.get(invoice.id);
+      if (!current || invoice.updated_at >= current.updated_at) {
+        byId.set(invoice.id, { ...invoice, sync_status: "synced", discarded: false });
+      }
+    }
+    const merged = [...byId.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    for (const invoice of merged) {
+      await idbPut(POS_HELD, invoice);
+    }
+    return merged.filter((row) => !row.discarded);
+  } catch (error) {
+    console.warn("held invoices pull failed", error);
+    return local.filter((row) => !row.discarded);
   }
-  const merged = [...byId.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
-  for (const invoice of merged) {
-    await saveHeldLocal(invoice);
-  }
-  return merged;
 }

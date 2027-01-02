@@ -1,6 +1,28 @@
 import { DEFAULT_STORE_NAME } from "@/lib/store-defaults";
 
-import type { HardwareSettings, InvoiceSettings, OrganizationSettings, StoreSettings } from "@/lib/settings/types";
+import type { DeviceProfile, HardwareSettings, InvoiceSettings, OrganizationSettings, StoreSettings } from "@/lib/settings/types";
+
+export function emptyUsbPairing() {
+  return { vendorId: null, productId: null, productName: "", serialNumber: "" };
+}
+
+export function emptyBluetoothPairing() {
+  return { id: "", name: "", status: "pending" };
+}
+
+export function defaultDevice(name: string, enabled: boolean, transport: DeviceProfile["transport"] = "browser"): DeviceProfile {
+  return {
+    name,
+    enabled,
+    transport,
+    bridge_url: "",
+    usb: emptyUsbPairing(),
+    bluetooth: emptyBluetoothPairing(),
+    last_status: "pending",
+    last_error: null,
+    last_checked_at: null,
+  };
+}
 
 export function defaultOrganization(): OrganizationSettings {
   return {
@@ -14,10 +36,10 @@ export function defaultOrganization(): OrganizationSettings {
 
 export function defaultHardware(): HardwareSettings {
   return {
-    invoice_printer: { name: "طابعة فواتير حرارية 80مم", enabled: true },
-    label_printer: { name: "Xprinter XP-246B", enabled: false },
-    barcode_scanner: { name: "ماسح باركود USB", enabled: true },
-    cash_drawer: { name: "درج النقود", enabled: false, open_on_cash_sale: true },
+    invoice_printer: defaultDevice("طابعة فواتير حرارية 80مم", true, "browser"),
+    label_printer: defaultDevice("Xprinter XP-246B", false, "usb"),
+    barcode_scanner: defaultDevice("ماسح باركود USB", true, "usb"),
+    cash_drawer: { ...defaultDevice("درج النقود", false, "usb"), open_on_cash_sale: true },
     silent_print: false,
   };
 }

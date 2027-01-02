@@ -1,4 +1,11 @@
-import { localCredentialsMatch, normalizeUsername, validatePassword, validateUsername } from "@/lib/auth/credentials";
+import {
+  ensureDefaultCredentials,
+  localCredentialsMatch,
+  normalizeUsername,
+  saveLocalCredentials,
+  validatePassword,
+  validateUsername,
+} from "@/lib/auth/credentials";
 import { rpcErrorMessage, rpcSession, unwrapRpc } from "@/lib/auth/rpc-envelope";
 import { saveSession, type PosSession } from "@/lib/auth/session";
 import { hydrateBranding } from "@/lib/branding";
@@ -42,6 +49,10 @@ function publicLoginError(error: { message?: string; code?: string } | null): st
   return "تعذر التحقق من الدخول على الخادم. أعد المحاولة بعد قليل.";
 }
 
+function isOnline(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
 async function invokeLogin(username: string, password: string) {
   const client = createClient();
   const primary = await client.rpc("pos_verify_login", {
@@ -57,6 +68,34 @@ async function invokeLogin(username: string, password: string) {
   });
 }
 
+async function finishLocal(session: PosSession): Promise<{ session: PosSession }> {
+  saveSession(session);
+  resetClient();
+  await hydrateBranding();
+  return { session };
+}
+
+async function tryCloudSession(username: string, password: string): Promise<PosSession | null> {
+  if (!isOnline()) {
+    return null;
+  }
+  try {
+    const result = await invokeLogin(username, password);
+    if (result.error) {
+      return null;
+    }
+    const session = rpcSession(result.data, username);
+    if (!session) {
+      return null;
+    }
+    await saveLocalCredentials(username, password);
+    return session;
+  } catch (error) {
+    console.warn("cloud login skipped", error instanceof Error ? error.name : "unknown");
+    return null;
+  }
+}
+
 export async function signIn(usernameInput: string, password: string): Promise<{ session: PosSession } | { error: string }> {
   const username = normalizeUsername(usernameInput);
   const usernameError = validateUsername(username);
@@ -68,25 +107,26 @@ export async function signIn(usernameInput: string, password: string): Promise<{
     return { error: passwordError };
   }
 
+  await ensureDefaultCredentials();
+
+  if (await localCredentialsMatch(username, password)) {
+    const cloud = await tryCloudSession(username, password);
+    return finishLocal(cloud ?? localAdminSession(username));
+  }
+
   try {
     const result = await invokeLogin(username, password);
     if (!result.error) {
       const session = rpcSession(result.data, username);
       if (session) {
-        saveSession(session);
-        resetClient();
-        await hydrateBranding();
-        return { session };
+        await saveLocalCredentials(username, password);
+        return finishLocal(session);
       }
       return { error: rpcErrorMessage(unwrapRpc(result.data), "تعذر التحقق من بيانات الدخول.") };
     }
 
     if (await localCredentialsMatch(username, password)) {
-      const session = localAdminSession(username);
-      saveSession(session);
-      resetClient();
-      await hydrateBranding();
-      return { session };
+      return finishLocal(localAdminSession(username));
     }
 
     console.warn("login rpc failed", result.error.code ?? "unknown");
@@ -94,11 +134,7 @@ export async function signIn(usernameInput: string, password: string): Promise<{
   } catch (error) {
     console.warn("login failed", error instanceof Error ? error.name : "unknown");
     if (await localCredentialsMatch(username, password)) {
-      const session = localAdminSession(username);
-      saveSession(session);
-      resetClient();
-      await hydrateBranding();
-      return { session };
+      return finishLocal(localAdminSession(username));
     }
     return { error: "تعذر الاتصال للتحقق من الدخول. تحقق من الشبكة ثم أعد المحاولة." };
   }

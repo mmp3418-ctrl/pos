@@ -3,17 +3,69 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { HardwareStatusStrip } from "@/components/hardware/HardwareStatusStrip";
-import { PrinterStatusBadge } from "@/components/hardware/PrinterStatusBadge";
-import { SETTINGS_FIELD } from "@/components/settings/field";
+import { DeviceCard } from "@/components/settings/DeviceCard";
 import {
-  PRINTER_TITLES,
+  isTransportUnsupported,
+  KIND_TO_KEY,
   probePrinters,
-  readPrinterStatus,
-  testPrinterConnection,
+  resolveDeviceStatus,
+  testDeviceConnection,
   type PrinterKind,
-  type PrinterProbe,
 } from "@/lib/settings/hardware-status";
-import type { StoreSettings } from "@/lib/settings/types";
+import type { DeviceProfile, DeviceTransport, HardwareDeviceKey, HardwareSettings, StoreSettings } from "@/lib/settings/types";
+import { BROWSER_UNSUPPORTED_AR, reconnectBluetooth, reconnectUsb, requestBluetoothDevice, requestUsbDevice } from "@/lib/settings/web-device";
+
+const DEVICE_CARDS: Array<{
+  key: HardwareDeviceKey;
+  kind: PrinterKind;
+  title: string;
+  description: string;
+  enableLabel: string;
+}> = [
+  {
+    key: "invoice_printer",
+    kind: "invoice",
+    title: "طابعة الفواتير",
+    description: "طابعة حرارية 80مم للإيصالات اليومية.",
+    enableLabel: "تفعيل طابعة الفواتير",
+  },
+  {
+    key: "label_printer",
+    kind: "label",
+    title: "طابعة الملصقات",
+    description: "طابعة ملصقات مثل Xprinter XP-246B عبر USB أو Bluetooth أو الجسر المحلي.",
+    enableLabel: "تفعيل طابعة الملصقات",
+  },
+  {
+    key: "barcode_scanner",
+    kind: "scanner",
+    title: "ماسح الباركود",
+    description: "ماسح USB أو Bluetooth. بعض الماسحات تعمل كلوحة مفاتيح ولا تحتاج ربط WebUSB.",
+    enableLabel: "تفعيل الماسح",
+  },
+  {
+    key: "cash_drawer",
+    kind: "drawer",
+    title: "درج النقود",
+    description: "درج نقدي يُفتح عبر USB أو الجسر المحلي عند البيع نقداً.",
+    enableLabel: "تفعيل درج النقود",
+  },
+];
+
+function stamp(profile: DeviceProfile, status: DeviceProfile["last_status"], error: string | null, extra: Partial<DeviceProfile> = {}): DeviceProfile {
+  return {
+    ...profile,
+    ...extra,
+    last_status: status,
+    last_error: error,
+    last_checked_at: new Date().toISOString(),
+  };
+}
+
+function withTransport(profile: DeviceProfile, transport: DeviceTransport, kind: PrinterKind): DeviceProfile {
+  const unsupported = isTransportUnsupported(transport, kind);
+  return stamp(profile, unsupported ? "unsupported" : "pending", unsupported ? BROWSER_UNSUPPORTED_AR : null, { transport });
+}
 
 export function HardwareSection({
   settings,
@@ -26,18 +78,89 @@ export function HardwareSection({
 }) {
   const [draft, setDraft] = useState(settings.hardware);
   const [busy, setBusy] = useState(false);
+  const [pairing, setPairing] = useState<HardwareDeviceKey | null>(null);
   const [testing, setTesting] = useState<PrinterKind | null>(null);
   const [printNotice, setPrintNotice] = useState<string | null>(null);
-  const [probes, setProbes] = useState<PrinterProbe[]>(() => readPrinterStatus());
   const lock = useRef(false);
+  const reconnecting = useRef<string | null>(null);
 
   useEffect(() => {
     setDraft(settings.hardware);
   }, [settings]);
 
   useEffect(() => {
-    void probePrinters(settings).then(setProbes);
+    void probePrinters(settings);
   }, [settings]);
+
+  useEffect(() => {
+    const stampKey = settings.updated_at;
+    if (reconnecting.current === stampKey) {
+      return;
+    }
+    reconnecting.current = stampKey;
+    void (async () => {
+      let next = settings.hardware;
+      let changed = false;
+      for (const item of DEVICE_CARDS) {
+        const profile = next[item.key];
+        if (!profile.enabled) {
+          continue;
+        }
+        if (profile.transport === "usb") {
+          const result = await reconnectUsb(profile.usb);
+          if ("unsupported" in result) {
+            if (profile.last_status !== "unsupported") {
+              next = patchDevice(next, item.key, stamp(profile, "unsupported", result.message));
+              changed = true;
+            }
+          } else if ("matched" in result) {
+            const nextStatus = profile.last_status === "verified" ? "verified" : "pending";
+            if (
+              profile.last_status !== nextStatus ||
+              profile.usb.vendorId !== result.matched.vendorId ||
+              profile.usb.productId !== result.matched.productId ||
+              profile.usb.productName !== result.matched.productName ||
+              profile.usb.serialNumber !== result.matched.serialNumber
+            ) {
+              next = patchDevice(next, item.key, { ...profile, usb: result.matched, last_status: nextStatus, last_error: null });
+              changed = true;
+            }
+          } else if ("missing" in result && profile.usb.vendorId != null && profile.last_status === "verified") {
+            next = patchDevice(next, item.key, stamp(profile, "disconnected", "الجهاز غير متصل."));
+            changed = true;
+          }
+        }
+        if (profile.transport === "bluetooth") {
+          const result = await reconnectBluetooth(profile.bluetooth);
+          if ("unsupported" in result) {
+            if (profile.last_status !== "unsupported") {
+              next = patchDevice(next, item.key, stamp(profile, "unsupported", result.message));
+              changed = true;
+            }
+          } else if ("matched" in result) {
+            const nextStatus = profile.last_status === "verified" ? "verified" : "pending";
+            if (
+              profile.last_status !== nextStatus ||
+              profile.bluetooth.id !== result.matched.id ||
+              profile.bluetooth.name !== result.matched.name
+            ) {
+              next = patchDevice(next, item.key, { ...profile, bluetooth: result.matched, last_status: nextStatus, last_error: null });
+              changed = true;
+            }
+          }
+        }
+      }
+      if (changed) {
+        setDraft(next);
+      }
+    })();
+  }, [settings]);
+
+  async function persist(next: HardwareSettings) {
+    setDraft(next);
+    await onSave({ ...settings, hardware: next });
+    void probePrinters({ ...settings, hardware: next });
+  }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -47,139 +170,157 @@ export function HardwareSection({
     lock.current = true;
     setBusy(true);
     try {
-      await onSave({ ...settings, hardware: draft });
+      await persist(draft);
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
 
-  async function runConnectionTest(kind: PrinterKind) {
-    setTesting(kind);
+  function updateDevice(key: HardwareDeviceKey, profile: DeviceProfile) {
+    const next = patchDevice(draft, key, profile);
+    setDraft(next);
+    return next;
+  }
+
+  async function saveDevice(key: HardwareDeviceKey, profile: DeviceProfile) {
+    await persist(patchDevice(draft, key, profile));
+  }
+
+  async function pairUsb(key: HardwareDeviceKey) {
+    setPairing(key);
+    setPrintNotice(null);
     try {
-      const result = await testPrinterConnection(kind, { ...settings, hardware: draft });
-      setProbes(result.probes);
+      const result = await requestUsbDevice();
+      const profile = draft[key];
+      if ("unsupported" in result) {
+        await saveDevice(key, stamp(profile, "unsupported", result.message));
+        setPrintNotice(result.message);
+        return;
+      }
+      if ("cancelled" in result) {
+        setPrintNotice("تم إلغاء اختيار جهاز USB.");
+        return;
+      }
+      if ("error" in result) {
+        await saveDevice(key, stamp(profile, "disconnected", result.error));
+        setPrintNotice(result.error);
+        return;
+      }
+      await saveDevice(key, stamp(profile, "pending", null, { usb: result.usb, transport: "usb" }));
+      setPrintNotice("تم حفظ جهاز USB. اضغط اختبار الاتصال للتأكيد.");
+    } finally {
+      setPairing(null);
+    }
+  }
+
+  async function pairBluetooth(key: HardwareDeviceKey) {
+    setPairing(key);
+    setPrintNotice(null);
+    try {
+      const result = await requestBluetoothDevice();
+      const profile = draft[key];
+      if ("unsupported" in result) {
+        await saveDevice(key, stamp(profile, "unsupported", result.message));
+        setPrintNotice(result.message);
+        return;
+      }
+      if ("cancelled" in result) {
+        setPrintNotice("تم إلغاء اختيار جهاز Bluetooth.");
+        return;
+      }
+      if ("error" in result) {
+        await saveDevice(key, stamp(profile, "disconnected", result.error));
+        setPrintNotice(result.error);
+        return;
+      }
+      await saveDevice(key, stamp(profile, "pending", null, { bluetooth: result.bluetooth, transport: "bluetooth" }));
+      setPrintNotice("تم حفظ جهاز Bluetooth. اضغط اختبار الاتصال للتأكيد.");
+    } finally {
+      setPairing(null);
+    }
+  }
+
+  async function runTest(kind: PrinterKind) {
+    setTesting(kind);
+    setPrintNotice(null);
+    try {
+      const result = await testDeviceConnection(kind, { ...settings, hardware: draft });
+      const key = KIND_TO_KEY[kind];
+      await saveDevice(key, result.profile);
       setPrintNotice(result.notice);
     } finally {
       setTesting(null);
     }
   }
 
-  const probeFor = (kind: PrinterKind) => probes.find((row) => row.kind === kind);
-
   return (
-    <section className="surface-card p-5">
-      <h2 className="text-lg font-semibold">إعدادات الطابعات والأجهزة</h2>
-      <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
-        طابعة الفواتير 80مم، طابعة الملصقات، الماسح، درج النقود، والطباعة الصامتة. يُفحص الاتصال عبر جسر سطح المكتب إن وُجد، وإلا عبر مسار المتصفح.
-      </p>
-      <div className="mt-4">
-        <HardwareStatusStrip />
+    <section className="grid gap-4">
+      <div className="surface-card p-5">
+        <h2 className="text-lg font-semibold">إعدادات الطابعات والأجهزة</h2>
+        <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+          اربط طابعة الفواتير، طابعة الملصقات، ماسح الباركود، ودرج النقود عبر USB أو Bluetooth أو جسر ويندوز المحلي. يُحفظ الاختيار محلياً ويُرسل تلقائياً دون زر مزامنة.
+        </p>
+        <div className="mt-4">
+          <HardwareStatusStrip />
+        </div>
       </div>
-      <form className="mt-5 grid gap-4" onSubmit={(event) => void onSubmit(event)}>
-        <label className="grid gap-1.5">
-          <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
-            {PRINTER_TITLES.invoice}
-            <PrinterStatusBadge status={probeFor("invoice")?.status ?? "unverified"} />
-          </span>
-          <input
-            value={draft.invoice_printer.name}
-            onChange={(event) => setDraft({ ...draft, invoice_printer: { ...draft.invoice_printer, name: event.target.value } })}
-            className={SETTINGS_FIELD}
-          />
-          <label className="mt-1 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={draft.invoice_printer.enabled}
-              onChange={(event) => setDraft({ ...draft, invoice_printer: { ...draft.invoice_printer, enabled: event.target.checked } })}
+      <form className="grid gap-4" onSubmit={(event) => void onSubmit(event)}>
+        {DEVICE_CARDS.map((item) => {
+          const profile = draft[item.key];
+          return (
+            <DeviceCard
+              key={item.key}
+              id={item.key}
+              title={item.title}
+              description={item.description}
+              enableLabel={item.enableLabel}
+              status={resolveDeviceStatus(profile, item.kind)}
+              profile={profile}
+              pairing={pairing === item.key}
+              testing={testing === item.kind}
+              onNameChange={(value) => updateDevice(item.key, { ...profile, name: value })}
+              onNameBlur={() => void saveDevice(item.key, draft[item.key])}
+              onEnabledChange={(value) => void saveDevice(item.key, { ...profile, enabled: value })}
+              onTransportChange={(value) => void saveDevice(item.key, withTransport(profile, value, item.kind))}
+              onBridgeUrlChange={(value) => updateDevice(item.key, { ...profile, bridge_url: value })}
+              onBridgeBlur={() => void saveDevice(item.key, draft[item.key])}
+              onPairUsb={() => void pairUsb(item.key)}
+              onPairBluetooth={() => void pairBluetooth(item.key)}
+              onTest={() => void runTest(item.kind)}
+              extra={
+                item.key === "cash_drawer" ? (
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={draft.cash_drawer.open_on_cash_sale}
+                      onChange={(event) =>
+                        void persist({
+                          ...draft,
+                          cash_drawer: { ...draft.cash_drawer, open_on_cash_sale: event.target.checked },
+                        })
+                      }
+                    />
+                    فتح الدرج عند البيع نقداً
+                  </label>
+                ) : null
+              }
             />
-            تفعيل طابعة الفواتير
-          </label>
-          <p className="text-xs leading-5 text-[var(--muted)]">{probeFor("invoice")?.detail}</p>
-          <button type="button" className="btn-pos w-fit" disabled={!draft.invoice_printer.enabled || testing !== null} onClick={() => void runConnectionTest("invoice")}>
-            {testing === "invoice" ? "جارٍ الاختبار..." : "اختبار اتصال وطباعة"}
-          </button>
-        </label>
-        <label className="grid gap-1.5">
-          <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
-            {PRINTER_TITLES.label}
-            <PrinterStatusBadge status={probeFor("label")?.status ?? "unverified"} />
-          </span>
-          <input
-            value={draft.label_printer.name}
-            onChange={(event) => setDraft({ ...draft, label_printer: { ...draft.label_printer, name: event.target.value } })}
-            className={SETTINGS_FIELD}
-            placeholder="Xprinter XP-246B"
-          />
-          <label className="mt-1 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={draft.label_printer.enabled}
-              onChange={(event) => setDraft({ ...draft, label_printer: { ...draft.label_printer, enabled: event.target.checked } })}
-            />
-            تفعيل طابعة الملصقات
-          </label>
-          <p className="text-xs leading-5 text-[var(--muted)]">{probeFor("label")?.detail}</p>
-          <button type="button" className="btn-pos w-fit" disabled={!draft.label_printer.enabled || testing !== null} onClick={() => void runConnectionTest("label")}>
-            {testing === "label" ? "جارٍ الاختبار..." : "اختبار اتصال وطباعة"}
-          </button>
-        </label>
-        <div className="grid gap-1.5">
-          <span className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium">
-            {PRINTER_TITLES.silent}
-            <PrinterStatusBadge status={probeFor("silent")?.status ?? "unverified"} />
-          </span>
+          );
+        })}
+        <div className="surface-card grid gap-3 p-4">
+          <h3 className="text-base font-semibold leading-7">طباعة المتصفح الصامتة</h3>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={draft.silent_print} onChange={(event) => setDraft({ ...draft, silent_print: event.target.checked })} />
+            <input
+              type="checkbox"
+              checked={draft.silent_print}
+              onChange={(event) => void persist({ ...draft, silent_print: event.target.checked })}
+            />
             الطباعة الصامتة (بدون حوار عندما يدعم الجسر ذلك)
           </label>
-          <p className="text-xs leading-5 text-[var(--muted)]">{probeFor("silent")?.detail}</p>
-          <button type="button" className="btn-pos w-fit" disabled={testing !== null} onClick={() => void runConnectionTest("silent")}>
-            {testing === "silent" ? "جارٍ الاختبار..." : "اختبار اتصال وطباعة"}
-          </button>
         </div>
-        <label className="grid gap-1.5">
-          <span className="text-sm font-medium">ماسح الباركود</span>
-          <input
-            value={draft.barcode_scanner.name}
-            onChange={(event) => setDraft({ ...draft, barcode_scanner: { ...draft.barcode_scanner, name: event.target.value } })}
-            className={SETTINGS_FIELD}
-          />
-          <label className="mt-1 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={draft.barcode_scanner.enabled}
-              onChange={(event) => setDraft({ ...draft, barcode_scanner: { ...draft.barcode_scanner, enabled: event.target.checked } })}
-            />
-            تفعيل الماسح
-          </label>
-        </label>
-        <label className="grid gap-1.5">
-          <span className="text-sm font-medium">درج النقود</span>
-          <input
-            value={draft.cash_drawer.name}
-            onChange={(event) => setDraft({ ...draft, cash_drawer: { ...draft.cash_drawer, name: event.target.value } })}
-            className={SETTINGS_FIELD}
-          />
-          <label className="mt-1 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={draft.cash_drawer.enabled}
-              onChange={(event) => setDraft({ ...draft, cash_drawer: { ...draft.cash_drawer, enabled: event.target.checked } })}
-            />
-            تفعيل درج النقود
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={draft.cash_drawer.open_on_cash_sale}
-              onChange={(event) => setDraft({ ...draft, cash_drawer: { ...draft.cash_drawer, open_on_cash_sale: event.target.checked } })}
-            />
-            فتح الدرج عند البيع نقداً
-          </label>
-        </label>
         {printNotice ? (
-          <p role="status" className="text-sm leading-6 text-[var(--ink)]">
+          <p role="status" className="rounded-2xl bg-[var(--success-bg)] px-4 py-3 text-sm leading-6 text-[var(--ink)]">
             {printNotice}
           </p>
         ) : null}
@@ -189,4 +330,11 @@ export function HardwareSection({
       </form>
     </section>
   );
+}
+
+function patchDevice(hardware: HardwareSettings, key: HardwareDeviceKey, profile: DeviceProfile): HardwareSettings {
+  if (key === "cash_drawer") {
+    return { ...hardware, cash_drawer: { ...hardware.cash_drawer, ...profile } };
+  }
+  return { ...hardware, [key]: profile };
 }

@@ -31,7 +31,7 @@ export function ProductList({
 }) {
   return (
     <section className="surface-card p-5">
-      <h2 className="text-lg font-semibold">المنتجات</h2>
+      <h2 className="text-lg font-semibold">الأصناف</h2>
       {loading ? <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل المنتجات...</p> : null}
       {error ? (
         <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">

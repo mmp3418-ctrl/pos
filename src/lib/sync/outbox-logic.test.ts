@@ -14,6 +14,14 @@ function op(partial: Partial<OutboxOp> & Pick<OutboxOp, "op_key" | "kind">): Out
   };
 }
 
+test("later user edits replace the pending user op", () => {
+  const first = op({ op_key: "user:u1", kind: "user", entity_id: "u1" });
+  const next = op({ op_key: "user:u1", kind: "user", entity_id: "u1" });
+  const queued = upsertOutbox(upsertOutbox([], first), next);
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0]?.status, "pending");
+});
+
 test("the same sale op_key is never queued twice", () => {
   const first = op({ op_key: "sale:1", kind: "sale", created_at: "2027-01-02T00:00:00.000Z" });
   const again = op({ op_key: "sale:1", kind: "sale", created_at: "2027-01-02T00:01:00.000Z" });

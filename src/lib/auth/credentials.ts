@@ -1,4 +1,6 @@
 export const CREDENTIALS_STORAGE_KEY = "manzuma.admin-credentials.v1";
+export const DEFAULT_ADMIN_USERNAME = "admin";
+export const DEFAULT_ADMIN_PASSWORD = "123456";
 
 export type LocalCredentialRecord = {
   username: string;
@@ -77,4 +79,11 @@ export async function localCredentialsMatch(username: string, password: string):
   }
   const incoming = await hashCredential(username, password);
   return stored.username === normalizeUsername(username) && stored.password_hash === incoming;
+}
+
+export async function ensureDefaultCredentials(): Promise<void> {
+  if (readLocalCredentials()) {
+    return;
+  }
+  await saveLocalCredentials(DEFAULT_ADMIN_USERNAME, DEFAULT_ADMIN_PASSWORD);
 }

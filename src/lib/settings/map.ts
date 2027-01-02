@@ -1,7 +1,20 @@
 import { resolveStoreName } from "@/lib/branding";
-import { defaultStoreSettings } from "@/lib/settings/defaults";
+import { defaultStoreSettings, emptyBluetoothPairing, emptyUsbPairing } from "@/lib/settings/defaults";
 import { ALL_PAGE_KEYS, normalizePermissions, type PageKey } from "@/lib/settings/permissions";
-import type { CurrencyCode, HardwareSettings, InvoiceSettings, OrganizationSettings, PaperSize, StaffUser, StoreSettings } from "@/lib/settings/types";
+import type {
+  BluetoothPairing,
+  CurrencyCode,
+  DeviceLinkStatus,
+  DeviceProfile,
+  DeviceTransport,
+  HardwareSettings,
+  InvoiceSettings,
+  OrganizationSettings,
+  PaperSize,
+  StaffUser,
+  StoreSettings,
+  UsbPairing,
+} from "@/lib/settings/types";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -29,11 +42,55 @@ function asPaper(value: unknown, fallback: PaperSize): PaperSize {
   return value === "A4" || value === "80mm" ? value : fallback;
 }
 
-function asDevice(value: unknown, fallbackName: string, fallbackEnabled: boolean) {
+function asInteger(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    return Number.parseInt(value.trim(), 10);
+  }
+  return null;
+}
+
+function asTransport(value: unknown, fallback: DeviceTransport): DeviceTransport {
+  return value === "usb" || value === "bluetooth" || value === "bridge" || value === "browser" ? value : fallback;
+}
+
+function asLinkStatus(value: unknown, fallback: DeviceLinkStatus): DeviceLinkStatus {
+  return value === "verified" || value === "disconnected" || value === "unsupported" || value === "pending" ? value : fallback;
+}
+
+function asUsb(value: unknown, fallback: UsbPairing = emptyUsbPairing()): UsbPairing {
   const body = asRecord(value);
   return {
-    name: asText(body?.name) || fallbackName,
-    enabled: asBool(body?.enabled ?? body?.is_enabled, fallbackEnabled),
+    vendorId: asInteger(body?.vendorId ?? body?.vendor_id) ?? fallback.vendorId,
+    productId: asInteger(body?.productId ?? body?.product_id) ?? fallback.productId,
+    productName: asText(body?.productName ?? body?.product_name) || fallback.productName,
+    serialNumber: asText(body?.serialNumber ?? body?.serial_number) || fallback.serialNumber,
+  };
+}
+
+function asBluetooth(value: unknown, fallback: BluetoothPairing = emptyBluetoothPairing()): BluetoothPairing {
+  const body = asRecord(value);
+  return {
+    id: asText(body?.id) || fallback.id,
+    name: asText(body?.name) || fallback.name,
+    status: asText(body?.status) || fallback.status,
+  };
+}
+
+function asDevice(value: unknown, fallback: DeviceProfile): DeviceProfile {
+  const body = asRecord(value);
+  return {
+    name: asText(body?.name) || fallback.name,
+    enabled: asBool(body?.enabled ?? body?.is_enabled, fallback.enabled),
+    transport: asTransport(body?.transport ?? body?.connection_mode, fallback.transport),
+    bridge_url: asText(body?.bridge_url ?? body?.bridgeUrl) || fallback.bridge_url,
+    usb: asUsb(body?.usb, fallback.usb),
+    bluetooth: asBluetooth(body?.bluetooth, fallback.bluetooth),
+    last_status: asLinkStatus(body?.last_status ?? body?.status, fallback.last_status),
+    last_error: body && "last_error" in body ? asText(body.last_error) || null : fallback.last_error,
+    last_checked_at: asText(body?.last_checked_at) || fallback.last_checked_at,
   };
 }
 
@@ -68,11 +125,11 @@ export function mapHardware(row: Record<string, unknown>, fallback: HardwareSett
   const nested = asRecord(row.hardware) ?? asRecord(row.printers) ?? {};
   const drawer = asRecord(nested.cash_drawer);
   return {
-    invoice_printer: asDevice(nested.invoice_printer ?? nested.receipt_printer, fallback.invoice_printer.name, fallback.invoice_printer.enabled),
-    label_printer: asDevice(nested.label_printer, fallback.label_printer.name, fallback.label_printer.enabled),
-    barcode_scanner: asDevice(nested.barcode_scanner ?? nested.scanner, fallback.barcode_scanner.name, fallback.barcode_scanner.enabled),
+    invoice_printer: asDevice(nested.invoice_printer ?? nested.receipt_printer, fallback.invoice_printer),
+    label_printer: asDevice(nested.label_printer, fallback.label_printer),
+    barcode_scanner: asDevice(nested.barcode_scanner ?? nested.scanner, fallback.barcode_scanner),
     cash_drawer: {
-      ...asDevice(nested.cash_drawer, fallback.cash_drawer.name, fallback.cash_drawer.enabled),
+      ...asDevice(nested.cash_drawer, fallback.cash_drawer),
       open_on_cash_sale: asBool(drawer?.open_on_cash_sale ?? nested.open_cash_drawer, fallback.cash_drawer.open_on_cash_sale),
     },
     silent_print: asBool(nested.silent_print ?? row.silent_print, fallback.silent_print),

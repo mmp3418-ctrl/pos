@@ -7,8 +7,7 @@ import type { CatalogProduct, ProductDraft, ProductFieldErrors } from "@/lib/pro
 
 const EMPTY: ProductDraft = { name: "", price: "", wholesale_price: "", stock: "" };
 
-const FIELD_CLASS =
-  "min-h-11 rounded-xl border border-zinc-300 bg-white px-3 text-sm outline-none focus:border-zinc-900";
+const FIELD_CLASS = "input-app";
 
 export function ProductForm({
   selected,
@@ -62,7 +61,7 @@ export function ProductForm({
   return (
     <section className="surface-card p-5">
       <h2 className="text-lg font-semibold">{selected ? "تعديل المنتج" : "إضافة منتج"}</h2>
-      <p className="mt-1 text-sm leading-6 text-zinc-600">أدخل الاسم والسعر وسعر الجملة والكمية فقط.</p>
+      <p className="mt-1 text-sm leading-6 text-[var(--muted)]">أدخل الاسم والسعر وسعر الجملة والكمية فقط.</p>
       <form className="mt-5 grid gap-4" onSubmit={(event) => void onSubmit(event)}>
         <label className="grid gap-1.5">
           <span className="text-sm font-medium">اسم المنتج</span>

@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { HardwareStatusStrip } from "@/components/hardware/HardwareStatusStrip";
-import { AppNav } from "@/components/nav/AppNav";
-import { useStoreBranding } from "@/components/store/useStoreBranding";
+import { AppFrame } from "@/components/shell/AppFrame";
+import { useShell } from "@/components/shell/ShellProvider";
 import { flushAllPending } from "@/lib/sync/engine";
 import { pendingOutboxCount } from "@/lib/sync/outbox";
 
@@ -27,17 +26,18 @@ import {
 import { subscribeProductsChanged } from "@/lib/products/bus";
 import { subscribePosRealtime } from "@/lib/pos/realtime";
 import { buildInvoice, pendingInvoices, saveInvoice, syncInvoice } from "@/lib/pos/sales";
+import { clearCart, readCart, writeCart } from "@/lib/pos/cart";
 import type { CartItem, HeldInvoice, PaymentMethod, PosProduct, SplitTender } from "@/lib/pos/types";
 
 const FLUSH_MS = 8_000;
 const STOCK_HOLD_MS = 60_000;
 
-export function PosWorkspace() {
-  const branding = useStoreBranding();
+function PosBody() {
+  const shell = useShell();
   const [products, setProducts] = useState<PosProduct[]>([]);
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cart, setCart] = useState<CartItem[]>(() => readCart());
   const [held, setHeld] = useState<HeldInvoice[]>([]);
-  const [search, setSearch] = useState("");
+  const search = shell.query;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -127,6 +127,10 @@ export function PosWorkspace() {
     await flushAllPending();
     await refreshPending();
   }, [refreshPending]);
+
+  useEffect(() => {
+    writeCart(cart);
+  }, [cart]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -283,13 +287,19 @@ export function PosWorkspace() {
       rememberStock(nextProducts);
       setProducts(nextProducts);
       setCart([]);
+      clearCart();
       setSplitOpen(false);
-      const synced = await syncInvoice(invoice);
-      setNotice(synced.sync_status === "synced" ? `تم البيع ${synced.invoice_number}.` : `حُفظت الفاتورة محلياً ${synced.invoice_number}.`);
+      try {
+        const synced = await syncInvoice(invoice);
+        setNotice(synced.sync_status === "synced" ? `تم البيع ${synced.invoice_number}.` : `حُفظت الفاتورة محلياً ${synced.invoice_number}.`);
+      } catch (cause) {
+        console.warn("checkout sync deferred", cause);
+        setNotice(`حُفظت الفاتورة محلياً ${invoice.invoice_number}. ستتم المزامنة تلقائياً.`);
+      }
       await refreshPending();
     } catch (cause) {
       console.warn("checkout failed", cause);
-      setNotice("تعذر إتمام البيع. أُعيدت المحاولة تلقائياً عند عودة الاتصال.");
+      setNotice("تعذر حفظ البيع على هذا الجهاز.");
     } finally {
       lock.current = false;
       setBusy(false);
@@ -305,13 +315,19 @@ export function PosWorkspace() {
     try {
       const invoice = createHeldInvoice(cart);
       await saveHeldLocal(invoice);
-      const synced = await syncHeldInvoice(invoice);
-      setHeld((current) => [synced, ...current.filter((row) => row.id !== synced.id)]);
       setCart([]);
+      clearCart();
+      try {
+        const synced = await syncHeldInvoice(invoice);
+        setHeld((current) => [synced, ...current.filter((row) => row.id !== synced.id)]);
+      } catch (cause) {
+        console.warn("holding invoice sync deferred", cause);
+        setHeld((current) => [invoice, ...current.filter((row) => row.id !== invoice.id)]);
+      }
       setNotice("عُلّقت الفاتورة.");
     } catch (cause) {
       console.warn("holding invoice failed", cause);
-      setNotice("حُفظ التعليق على هذا الجهاز. ستتم المزامنة تلقائياً.");
+      setNotice("تعذر تعليق الفاتورة على هذا الجهاز.");
     } finally {
       lock.current = false;
       setBusy(false);
@@ -331,20 +347,10 @@ export function PosWorkspace() {
   }
 
   return (
-    <div className="flex h-dvh min-h-0 flex-col bg-[var(--surface)] text-[var(--ink)]">
-      <header className="nav-glass flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-[var(--muted)]">{branding.store_name}</p>
-          <h1 className="text-lg font-semibold leading-7">نقطة البيع</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <HardwareStatusStrip compact />
-          <p role="status" className="text-sm tabular-nums text-[var(--muted)]">
-            {pending > 0 ? `${pending} بانتظار المزامنة` : "متزامن"}
-          </p>
-          <AppNav />
-        </div>
-      </header>
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--workspace)] text-[var(--ink)]">
+      <p className="sr-only" role="status">
+        {pending > 0 ? `${pending} بانتظار المزامنة` : "متزامن"}
+      </p>
       <PinnedStrip products={pinnedProducts} disabled={busy} onAdd={addProduct} onUnpin={(id) => {
         const product = products.find((row) => row.id === id);
         if (product) {
@@ -358,7 +364,6 @@ export function PosWorkspace() {
           disabled={busy}
           loading={loading}
           error={error}
-          onSearch={setSearch}
           onAdd={addProduct}
           onTogglePin={(product) => void togglePin(product)}
         />
@@ -399,5 +404,13 @@ export function PosWorkspace() {
         onDiscard={(id) => void discardHeld(id)}
       />
     </div>
+  );
+}
+
+export function PosWorkspace() {
+  return (
+    <AppFrame title="نقطة البيع" page="pos" fill>
+      <PosBody />
+    </AppFrame>
   );
 }

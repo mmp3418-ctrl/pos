@@ -3,7 +3,8 @@ import { flushPendingOps as flushDomainOps } from "@/lib/ops/flush";
 import { loadExpenses, pullExpenses, syncExpense } from "@/lib/ops/expenses";
 import { loadReturns, pullReturns, syncReturn } from "@/lib/ops/returns";
 import { loadSalesHistory } from "@/lib/ops/sales";
-import { loadHeldInvoices, pullHeldInvoices, syncHeldInvoice } from "@/lib/pos/held";
+import { loadAllHeldRecords, pullHeldInvoices, syncHeldInvoice } from "@/lib/pos/held";
+import { flushPendingUsers, readLocalUsers, syncUser } from "@/lib/settings/users";
 import { loadInvoices, syncInvoice } from "@/lib/pos/sales";
 import { flushStoreSettings, pullStoreSettings } from "@/lib/settings/rpc";
 import { completeOp, pendingOutbox, saveOutboxOp } from "@/lib/sync/outbox";
@@ -68,7 +69,7 @@ async function dispatch(op: OutboxOp): Promise<void> {
     return;
   }
   if (op.kind === "held") {
-    const invoice = (await loadHeldInvoices()).find((row) => row.id === op.entity_id);
+    const invoice = (await loadAllHeldRecords()).find((row) => row.id === op.entity_id);
     if (!invoice) {
       await completeOp(op.op_key);
       return;
@@ -79,6 +80,18 @@ async function dispatch(op: OutboxOp): Promise<void> {
       return;
     }
     await syncHeldInvoice(invoice);
+    return;
+  }
+  if (op.kind === "user") {
+    const user = readLocalUsers().find((row) => row.id === op.entity_id);
+    if (!user || user.sync_status === "synced") {
+      await completeOp(op.op_key);
+      if (user) {
+        await recordSyncOp(op);
+      }
+      return;
+    }
+    await syncUser(user);
     return;
   }
   await flushStoreSettings();
@@ -122,6 +135,7 @@ export async function flushAllPending(): Promise<void> {
   await flushPendingCatalog();
   await flushDomainOps();
   await flushStoreSettings();
+  await flushPendingUsers();
 }
 
 export async function reconcileCloud(): Promise<void> {

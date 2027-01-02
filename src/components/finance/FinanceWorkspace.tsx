@@ -4,9 +4,11 @@ import { useMemo, useRef, useState, type FormEvent } from "react";
 
 import { AppShell } from "@/components/nav/AppShell";
 import { useOpsLive } from "@/components/ops/useOpsLive";
+import { KpiCard } from "@/components/shell/KpiCard";
+import { useShell } from "@/components/shell/ShellProvider";
+import { inRange, occurredOnInRange, toDateInput } from "@/lib/ops/dates";
 import { createExpense } from "@/lib/ops/expenses";
 import { financeTotals } from "@/lib/ops/metrics";
-import { toDateInput } from "@/lib/ops/dates";
 import { EXPENSE_CATEGORIES, type ExpenseCategory } from "@/lib/ops/types";
 import { formatMinor } from "@/lib/pos/money";
 
@@ -15,8 +17,9 @@ function formatWhen(iso: string): string {
   return Number.isFinite(time) ? new Date(time).toLocaleString("ar") : iso;
 }
 
-export function FinanceWorkspace() {
+function FinanceBody() {
   const { sales, returns, expenses, products, loading, error, refreshExpenses } = useOpsLive();
+  const shell = useShell();
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<ExpenseCategory>("أخرى");
   const [amount, setAmount] = useState("");
@@ -31,17 +34,27 @@ export function FinanceWorkspace() {
     () => new Map(products.map((product) => [product.id, product.wholesale_price_minor ?? 0])),
     [products],
   );
-  const totals = useMemo(
-    () => financeTotals(sales, returns, expenses, catalogWholesale),
-    [sales, returns, expenses, catalogWholesale],
+  const rangedSales = useMemo(() => sales.filter((row) => inRange(row.created_at, shell.range.from, shell.range.to)), [sales, shell.range]);
+  const rangedReturns = useMemo(() => returns.filter((row) => inRange(row.created_at, shell.range.from, shell.range.to)), [returns, shell.range]);
+  const rangedExpenses = useMemo(
+    () => expenses.filter((row) => occurredOnInRange(row.occurred_on, shell.range.from, shell.range.to)),
+    [expenses, shell.range],
   );
+  const totals = useMemo(
+    () => financeTotals(rangedSales, rangedReturns, rangedExpenses, catalogWholesale),
+    [rangedSales, rangedReturns, rangedExpenses, catalogWholesale],
+  );
+  const visibleExpenses = useMemo(() => {
+    const query = shell.query.trim();
+    return rangedExpenses.filter((row) => !query || row.title.includes(query) || row.category.includes(query));
+  }, [rangedExpenses, shell.query]);
 
   const cards = [
-    { label: "إجمالي المبيعات", value: totals.sales_minor },
-    { label: "إجمالي المرتجعات", value: totals.returns_minor },
-    { label: "تكلفة الجملة للمباع", value: totals.wholesale_minor },
-    { label: "إجمالي المصروفات", value: totals.expenses_minor },
-    { label: "صافي الأرباح", value: totals.profit_minor },
+    { label: "إجمالي المبيعات", value: totals.sales_minor, highlight: true },
+    { label: "إجمالي المرتجعات", value: totals.returns_minor, highlight: false },
+    { label: "تكلفة الجملة للمباع", value: totals.wholesale_minor, highlight: false },
+    { label: "إجمالي المصروفات", value: totals.expenses_minor, highlight: false },
+    { label: "صافي الأرباح", value: totals.profit_minor, highlight: false },
   ];
 
   async function submitExpense(event: FormEvent) {
@@ -82,24 +95,21 @@ export function FinanceWorkspace() {
   }
 
   return (
-    <AppShell title="صفحة المالية" page="finance">
+    <>
       {error ? (
-        <p role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+        <p role="alert" className="mb-4 rounded-2xl bg-[var(--danger-bg)] px-4 py-3 text-sm text-[var(--danger)]">
           {error}
         </p>
       ) : null}
       {loading && sales.length === 0 && expenses.length === 0 ? (
-        <p className="mb-4 text-sm text-zinc-600">جارٍ تحميل الملخص المالي...</p>
+        <p className="mb-4 text-sm text-[var(--muted)]">جارٍ تحميل الملخص المالي...</p>
       ) : null}
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {cards.map((card) => (
-          <article key={card.label} className="surface-card p-4">
-            <h2 className="text-sm font-medium text-zinc-600">{card.label}</h2>
-            <p className="mt-2 text-xl font-semibold tabular-nums">{formatMinor(card.value)}</p>
-          </article>
+          <KpiCard key={card.label} label={card.label} value={formatMinor(card.value)} highlight={card.highlight} />
         ))}
       </section>
-      <p className="mt-3 text-sm leading-6 text-zinc-600">
+      <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
         صافي الأرباح = المبيعات − المرتجعات − تكلفة الجملة الصافية − المصروفات. تكلفة الجملة تُحسب من سعر الجملة للصنف بعد خصم المرتجع.
       </p>
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
@@ -112,7 +122,7 @@ export function FinanceWorkspace() {
               name="title"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5"
+              className="input-app mt-1"
               placeholder="مثل فاتورة الكهرباء"
             />
           </label>
@@ -122,7 +132,7 @@ export function FinanceWorkspace() {
               name="category"
               value={category}
               onChange={(event) => setCategory(event.target.value as ExpenseCategory)}
-              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5"
+              className="input-app mt-1"
             >
               {EXPENSE_CATEGORIES.map((option) => (
                 <option key={option} value={option}>
@@ -139,7 +149,7 @@ export function FinanceWorkspace() {
               inputMode="decimal"
               value={amount}
               onChange={(event) => setAmount(event.target.value)}
-              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 tabular-nums"
+              className="input-app mt-1 tabular-nums"
               placeholder="0.000"
             />
           </label>
@@ -151,7 +161,7 @@ export function FinanceWorkspace() {
               name="occurred_on"
               value={occurredOn}
               onChange={(event) => setOccurredOn(event.target.value)}
-              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5"
+              className="input-app mt-1"
             />
           </label>
           <label className="mt-3 block text-sm font-medium">
@@ -161,7 +171,7 @@ export function FinanceWorkspace() {
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
               rows={3}
-              className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5"
+              className="input-app mt-1"
               placeholder="اختياري"
             />
           </label>
@@ -181,16 +191,16 @@ export function FinanceWorkspace() {
         </form>
         <section className="surface-card p-4">
           <h2 className="text-base font-semibold">سجل المصروفات</h2>
-          {expenses.length === 0 ? (
-            <p className="mt-4 text-sm text-zinc-600">لا توجد مصروفات بعد.</p>
+          {visibleExpenses.length === 0 ? (
+            <p className="mt-4 text-sm text-[var(--muted)]">لا توجد مصروفات بعد.</p>
           ) : (
             <ul className="mt-4 space-y-3">
-              {expenses.map((row) => (
-                <li key={row.id} className="surface-card p-4">
+              {visibleExpenses.map((row) => (
+                <li key={row.id} className="rounded-2xl border border-[var(--border)] p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold">{row.title}</p>
-                      <p className="mt-1 text-sm text-zinc-600">
+                      <p className="mt-1 text-sm text-[var(--muted)]">
                         {row.category} · {row.occurred_on}
                       </p>
                     </div>
@@ -207,6 +217,14 @@ export function FinanceWorkspace() {
           )}
         </section>
       </div>
+    </>
+  );
+}
+
+export function FinanceWorkspace() {
+  return (
+    <AppShell title="المصروفات" page="finance">
+      <FinanceBody />
     </AppShell>
   );
 }

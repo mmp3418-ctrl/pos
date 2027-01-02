@@ -1,4 +1,4 @@
-import { normalizeUsername, validatePassword, validateUsername } from "@/lib/auth/credentials";
+import { localCredentialsMatch, normalizeUsername, saveLocalCredentials, validatePassword, validateUsername } from "@/lib/auth/credentials";
 import { rpcErrorMessage, rpcSucceeded, unwrapRpc } from "@/lib/auth/rpc-envelope";
 import { newId } from "@/lib/pos/id";
 import { invokePayloadRpc } from "@/lib/ops/rpc";
@@ -6,8 +6,48 @@ import { createClient } from "@/lib/supabase/client";
 import { mapStaffUser } from "@/lib/settings/map";
 import { ALL_PAGE_KEYS, defaultPermissionsForRole, normalizePermissions, type PageKey } from "@/lib/settings/permissions";
 import type { StaffRole, StaffUser } from "@/lib/settings/types";
+import { enqueueOp } from "@/lib/sync/outbox";
+import { withOutbox } from "@/lib/sync/track";
 
 export const USERS_STORAGE_KEY = "manzuma.pos-users.v1";
+const USER_PENDING_SECRET_KEY = "manzuma.pos-user-pending.v1";
+
+function readPendingSecrets(): Record<string, string> {
+  if (typeof window === "undefined") {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(USER_PENDING_SECRET_KEY) ?? "{}") as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePendingSecret(id: string, password: string): void {
+  if (typeof window === "undefined" || !password) {
+    return;
+  }
+  try {
+    const next = { ...readPendingSecrets(), [id]: password };
+    window.localStorage.setItem(USER_PENDING_SECRET_KEY, JSON.stringify(next));
+  } catch (error) {
+    console.warn("pending user secret could not be saved", error);
+  }
+}
+
+function clearPendingSecret(id: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const next = { ...readPendingSecrets() };
+    delete next[id];
+    window.localStorage.setItem(USER_PENDING_SECRET_KEY, JSON.stringify(next));
+  } catch (error) {
+    console.warn("pending user secret could not be cleared", error);
+  }
+}
 
 function isMissingRpc(error: { message?: string; code?: string } | null, functionName: string): boolean {
   if (!error) {
@@ -131,48 +171,98 @@ export async function upsertUser(input: UpsertUserInput): Promise<{ user: StaffU
     last_error: null,
   };
   writeLocalUsers([localUser, ...existing.filter((row) => row.id !== id && normalizeUsername(row.username) !== username)]);
-  const payload = {
-    id,
-    username,
-    full_name,
-    display_name: full_name,
-    password: input.password || undefined,
-    role: input.role,
-    is_active: input.is_active,
-    permissions: Object.fromEntries(ALL_PAGE_KEYS.map((key) => [key, localUser.permissions.includes(key)])),
-    pages: localUser.permissions,
-  };
+  if (input.password) {
+    writePendingSecret(id, input.password);
+  }
+  await enqueueOp("user", id);
   try {
-    const result = await invokePayloadRpc("pos_upsert_user", payload, {
-      p_id: id,
-      p_username: username,
-      p_full_name: full_name,
-      p_password: input.password || null,
-      p_role: input.role,
-      p_is_active: input.is_active,
-      p_permissions: payload.permissions,
-      p_payload: payload,
-    });
-    if (result.error) {
-      if (isMissingRpc(result.error, "pos_upsert_user")) {
-        const saved = { ...localUser, sync_status: "synced" as const, last_error: null };
-        writeLocalUsers(readLocalUsers().map((row) => (row.id === id ? saved : row)));
-        return { user: saved };
-      }
-      const failed = { ...localUser, sync_status: "failed" as const, last_error: "تعذر مزامنة المستخدم. ستتم إعادة المحاولة تلقائياً." };
-      writeLocalUsers(readLocalUsers().map((row) => (row.id === id ? failed : row)));
-      return { user: failed };
-    }
-    const body = unwrapRpc(result.data);
-    if (body && !rpcSucceeded(body)) {
-      return { error: rpcErrorMessage(body, "تعذر حفظ المستخدم.") };
-    }
-    const mapped = mapStaffUser(body) ?? { ...localUser, sync_status: "synced" as const, last_error: null };
-    writeLocalUsers(readLocalUsers().map((row) => (row.id === id ? mapped : row)));
-    return { user: mapped };
+    const synced = await syncUser(localUser, input.password);
+    return { user: synced };
   } catch (error) {
     console.warn("upsert user failed", error instanceof Error ? error.name : "unknown");
-    return { error: "تعذر حفظ المستخدم. حاول مرة أخرى." };
+    return { user: { ...localUser, sync_status: "failed", last_error: "تعذر مزامنة المستخدم. ستتم إعادة المحاولة تلقائياً." } };
+  }
+}
+
+export async function syncUser(user: StaffUser, password?: string): Promise<StaffUser> {
+  const secret = password || readPendingSecrets()[user.id] || "";
+  return withOutbox(
+    "user",
+    user.id,
+    async () => {
+      const payload = {
+        id: user.id,
+        username: user.username,
+        full_name: user.full_name,
+        display_name: user.full_name,
+        password: secret || undefined,
+        role: user.role,
+        is_active: user.is_active,
+        permissions: Object.fromEntries(ALL_PAGE_KEYS.map((key) => [key, user.permissions.includes(key)])),
+        pages: user.permissions,
+      };
+      const working = { ...user, sync_status: "syncing" as const, last_error: null };
+      writeLocalUsers(readLocalUsers().map((row) => (row.id === user.id ? working : row)));
+      try {
+        const result = await invokePayloadRpc("pos_upsert_user", payload, {
+          p_id: user.id,
+          p_username: user.username,
+          p_full_name: user.full_name,
+          p_password: secret || null,
+          p_role: user.role,
+          p_is_active: user.is_active,
+          p_permissions: payload.permissions,
+          p_payload: payload,
+        });
+        if (result.error) {
+          if (isMissingRpc(result.error, "pos_upsert_user")) {
+            const saved = { ...user, sync_status: "synced" as const, last_error: null };
+            writeLocalUsers(readLocalUsers().map((row) => (row.id === user.id ? saved : row)));
+            clearPendingSecret(user.id);
+            return saved;
+          }
+          const failed = { ...user, sync_status: "failed" as const, last_error: "تعذر مزامنة المستخدم. ستتم إعادة المحاولة تلقائياً." };
+          writeLocalUsers(readLocalUsers().map((row) => (row.id === user.id ? failed : row)));
+          return failed;
+        }
+        const body = unwrapRpc(result.data);
+        if (body && !rpcSucceeded(body)) {
+          const failed = { ...user, sync_status: "failed" as const, last_error: rpcErrorMessage(body, "تعذر حفظ المستخدم.") };
+          writeLocalUsers(readLocalUsers().map((row) => (row.id === user.id ? failed : row)));
+          return failed;
+        }
+        const mapped = mapStaffUser(body) ?? { ...user, sync_status: "synced" as const, last_error: null };
+        writeLocalUsers(readLocalUsers().map((row) => (row.id === user.id ? mapped : row)));
+        clearPendingSecret(user.id);
+        return mapped;
+      } catch (error) {
+        console.warn("user sync failed", error instanceof Error ? error.name : "unknown");
+        const failed = { ...user, sync_status: "failed" as const, last_error: "تعذر مزامنة المستخدم. ستتم إعادة المحاولة تلقائياً." };
+        writeLocalUsers(readLocalUsers().map((row) => (row.id === user.id ? failed : row)));
+        return failed;
+      }
+    },
+    (row) => row.sync_status === "synced",
+  );
+}
+
+let flushingUsers = false;
+
+export async function flushPendingUsers(): Promise<void> {
+  if (flushingUsers) {
+    return;
+  }
+  flushingUsers = true;
+  try {
+    const pending = readLocalUsers().filter((row) => row.sync_status !== "synced");
+    for (const user of pending) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
+      await syncUser(user);
+    }
+  } finally {
+    flushingUsers = false;
   }
 }
 
@@ -228,6 +318,12 @@ export async function changeMyPassword(input: {
     return { ok: true, message: "تم تغيير كلمة المرور بنجاح." };
   } catch (error) {
     console.warn("change password failed", error instanceof Error ? error.name : "unknown");
+    const { readSession } = await import("@/lib/auth/session");
+    const session = readSession();
+    if (session && (await localCredentialsMatch(session.user.username, input.currentPassword))) {
+      await saveLocalCredentials(session.user.username, input.newPassword);
+      return { ok: true, message: "تم تغيير كلمة المرور على هذا الجهاز. ستتم مزامنتها عند عودة الاتصال." };
+    }
     return { ok: false, error: "تعذر تغيير كلمة المرور. حاول مرة أخرى." };
   }
 }

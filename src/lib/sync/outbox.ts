@@ -1,5 +1,5 @@
 import { idbDelete, idbGet, idbGetAll, idbPut, POS_OUTBOX } from "@/lib/pos/idb";
-import { dropOutbox, opKeyFor, sortOutbox, upsertOutbox, type OutboxOp, type SyncKind } from "@/lib/sync/outbox-logic";
+import { dropOutbox, opKeyFor, shouldReplay, sortOutbox, upsertOutbox, type OutboxOp, type SyncKind } from "@/lib/sync/outbox-logic";
 
 export async function loadOutbox(): Promise<OutboxOp[]> {
   try {
@@ -49,7 +49,7 @@ export async function completeOp(opKey: string): Promise<void> {
 }
 
 export async function pendingOutbox(): Promise<OutboxOp[]> {
-  return loadOutbox();
+  return (await loadOutbox()).filter(shouldReplay);
 }
 
 export async function pendingOutboxCount(): Promise<number> {
