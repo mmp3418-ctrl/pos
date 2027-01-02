@@ -4,12 +4,13 @@ import { loadExpenses, pullExpenses, syncExpense } from "@/lib/ops/expenses";
 import { loadReturns, pullReturns, syncReturn } from "@/lib/ops/returns";
 import { loadSalesHistory } from "@/lib/ops/sales";
 import { loadAllHeldRecords, pullHeldInvoices, syncHeldInvoice } from "@/lib/pos/held";
-import { flushPendingUsers, readLocalUsers, syncUser } from "@/lib/settings/users";
+import { flushPendingUsers, listUsers, readLocalUsers, syncUser } from "@/lib/settings/users";
 import { loadInvoices, syncInvoice } from "@/lib/pos/sales";
 import { flushStoreSettings, pullStoreSettings } from "@/lib/settings/rpc";
 import { completeOp, pendingOutbox, saveOutboxOp } from "@/lib/sync/outbox";
 import { recordSyncOp } from "@/lib/sync/record";
 import { maybeApplyAuthoritativeEmpty } from "@/lib/sync/reset-local";
+import { setSyncFlushing } from "@/lib/sync/status";
 import { isOpInflight } from "@/lib/sync/track";
 import type { OutboxOp } from "@/lib/sync/types";
 
@@ -106,6 +107,7 @@ export async function flushOutbox(): Promise<void> {
     return;
   }
   flushing = true;
+  setSyncFlushing(true);
   try {
     for (const op of await pendingOutbox()) {
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -126,37 +128,49 @@ export async function flushOutbox(): Promise<void> {
         });
       }
     }
+  } catch (error) {
+    console.warn("outbox flush failed", error instanceof Error ? error.name : "unknown");
   } finally {
     flushing = false;
+    setSyncFlushing(false);
   }
 }
 
 export async function flushAllPending(): Promise<void> {
-  if (await maybeApplyAuthoritativeEmpty()) {
+  try {
+    if (await maybeApplyAuthoritativeEmpty()) {
+      await flushStoreSettings();
+      await flushPendingUsers();
+      return;
+    }
+    await flushOutbox();
+    await flushPendingCatalog();
+    await flushDomainOps();
     await flushStoreSettings();
     await flushPendingUsers();
-    return;
+  } catch (error) {
+    console.warn("pending flush failed", error instanceof Error ? error.name : "unknown");
   }
-  await flushOutbox();
-  await flushPendingCatalog();
-  await flushDomainOps();
-  await flushStoreSettings();
-  await flushPendingUsers();
 }
 
 export async function reconcileCloud(): Promise<void> {
-  await flushAllPending();
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    return;
+  try {
+    await flushAllPending();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return;
+    }
+    await Promise.allSettled([
+      pullCloudCatalog(),
+      loadSalesHistory(),
+      pullReturns(),
+      pullExpenses(),
+      pullHeldInvoices(),
+      pullStoreSettings(),
+      listUsers(),
+    ]);
+  } catch (error) {
+    console.warn("cloud reconcile failed", error instanceof Error ? error.name : "unknown");
   }
-  await Promise.allSettled([
-    pullCloudCatalog(),
-    loadSalesHistory(),
-    pullReturns(),
-    pullExpenses(),
-    pullHeldInvoices(),
-    pullStoreSettings(),
-  ]);
 }
 
 export function startSyncEngine(): () => void {
@@ -167,22 +181,27 @@ export function startSyncEngine(): () => void {
     return () => undefined;
   }
   started = true;
+  const ignore = (job: Promise<unknown>) => {
+    void job.catch((error) => {
+      console.warn("sync engine failed", error instanceof Error ? error.name : "unknown");
+    });
+  };
   const run = () => {
-    void flushAllPending();
+    ignore(flushAllPending());
   };
   const onOnline = () => {
-    void reconcileCloud();
+    ignore(reconcileCloud());
   };
   const onForeground = () => {
     if (document.visibilityState === "visible") {
-      void reconcileCloud();
+      ignore(reconcileCloud());
     }
   };
   window.addEventListener("online", onOnline);
   window.addEventListener("focus", onForeground);
   document.addEventListener("visibilitychange", onForeground);
   const timer = window.setInterval(run, FLUSH_MS);
-  void reconcileCloud();
+  ignore(reconcileCloud());
   return () => {
     started = false;
     window.removeEventListener("online", onOnline);

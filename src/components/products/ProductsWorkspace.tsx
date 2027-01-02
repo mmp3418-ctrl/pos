@@ -27,21 +27,14 @@ function ProductsBody() {
 
   const refresh = useCallback(async () => {
     const local = await loadLocalCatalog();
-    if (local.length > 0) {
-      setProducts(local);
-      setLoading(false);
-    }
+    setProducts(local);
+    setLoading(false);
     try {
       const merged = await pullCloudCatalog();
       setProducts(merged);
       setError(null);
     } catch (cause) {
       console.warn("catalog refresh failed", cause);
-      if (local.length === 0) {
-        setError(cause instanceof Error ? cause.message : "تعذر تحميل المنتجات.");
-      }
-    } finally {
-      setLoading(false);
     }
   }, []);
 
@@ -50,31 +43,38 @@ function ProductsBody() {
   }, []);
 
   useEffect(() => {
-    void refresh().then(() => flush());
+    const ignore = (job: Promise<unknown>) => {
+      void job.catch((cause) => {
+        console.warn("catalog background sync failed", cause instanceof Error ? cause.name : "unknown");
+      });
+    };
+    ignore(refresh().then(() => flush()));
     const unsubscribe = subscribeCatalogRealtime(() => {
-      void refresh();
+      ignore(refresh());
     });
     const stopLocal = subscribeProductsChanged(() => {
-      void loadLocalCatalog().then((rows) => {
-        setProducts(rows);
-        setSelected((current) => (current ? rows.find((row) => row.id === current.id) ?? current : null));
-      });
+      ignore(
+        loadLocalCatalog().then((rows) => {
+          setProducts(rows);
+          setSelected((current) => (current ? rows.find((row) => row.id === current.id) ?? current : null));
+        }),
+      );
     });
     const stopReset = subscribeOperationalReset(() => {
       setSelected(null);
       setProducts([]);
-      void refresh();
+      ignore(refresh());
     });
     const timer = window.setInterval(() => {
-      void flush();
+      ignore(flush());
     }, FLUSH_MS);
     const onOnline = () => {
-      void flush();
-      void refresh();
+      ignore(flush());
+      ignore(refresh());
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        void flush();
+        ignore(flush());
       }
     };
     window.addEventListener("online", onOnline);

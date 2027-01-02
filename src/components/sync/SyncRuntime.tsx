@@ -10,33 +10,43 @@ import { subscribePosRealtime } from "@/lib/pos/realtime";
 import { pullCloudCatalog } from "@/lib/products/catalog";
 import { notifyProductsChanged } from "@/lib/products/bus";
 import { pullStoreSettings } from "@/lib/settings/rpc";
+import { listUsers } from "@/lib/settings/users";
 import { reconcileCloud, startSyncEngine } from "@/lib/sync/engine";
 
 export function SyncRuntime() {
   useEffect(() => {
     const stopEngine = startSyncEngine();
     const stopLive = subscribePosRealtime((table) => {
+      const run = (job: Promise<unknown>) => {
+        void job.catch((error) => {
+          console.warn("realtime pull failed", error instanceof Error ? error.name : "unknown");
+        });
+      };
       if (table === "products") {
-        void pullCloudCatalog().then(() => notifyProductsChanged());
+        run(pullCloudCatalog().then(() => notifyProductsChanged()));
         return;
       }
       if (table === "sales") {
-        void loadSalesHistory();
+        run(loadSalesHistory());
         return;
       }
       if (table === "held_invoices") {
-        void pullHeldInvoices();
+        run(pullHeldInvoices());
         return;
       }
       if (table === "returns") {
-        void pullReturns();
+        run(pullReturns());
         return;
       }
       if (table === "expenses") {
-        void pullExpenses();
+        run(pullExpenses());
         return;
       }
-      void pullStoreSettings();
+      if (table === "pos_users") {
+        run(listUsers());
+        return;
+      }
+      run(pullStoreSettings());
     }, "runtime");
     return () => {
       stopEngine();
@@ -50,7 +60,11 @@ export function useForegroundReconcile(onChange: () => void) {
   useEffect(() => {
     function run() {
       if (document.visibilityState === "visible") {
-        void reconcileCloud().then(onChange);
+        void reconcileCloud()
+          .then(onChange)
+          .catch((error) => {
+            console.warn("foreground reconcile failed", error instanceof Error ? error.name : "unknown");
+          });
       }
     }
     window.addEventListener("online", run);

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppFrame } from "@/components/shell/AppFrame";
 import { useShell } from "@/components/shell/ShellProvider";
 import { flushAllPending } from "@/lib/sync/engine";
+import { bumpLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
 import { hasPendingKind, pendingOutboxCount } from "@/lib/sync/outbox";
 import { subscribeOperationalReset } from "@/lib/sync/reset-local";
 import { idbDeleteMissing, POS_PRODUCTS } from "@/lib/pos/idb";
@@ -88,11 +89,9 @@ function PosBody() {
   const refreshCatalog = useCallback(async () => {
     const pins = new Set(readPinnedIds());
     const local = await loadLocalProducts();
-    if (local.length > 0) {
-      setProducts(local.map((product) => ({ ...product, is_pinned: pins.has(product.id) || product.is_pinned })));
-    }
+    setProducts(local.map((product) => ({ ...product, is_pinned: pins.has(product.id) || product.is_pinned })));
     try {
-      const remote = await fetchCloudProducts(pins);
+      const pulled = await fetchCloudProducts(pins);
       const holds = new Map<string, number>();
       const now = Date.now();
       for (const [id, hold] of stockHold.current) {
@@ -102,8 +101,8 @@ function PosBody() {
         }
         holds.set(id, hold.qty);
       }
-      const wipeMissing = !(await hasPendingKind("product"));
-      const merged = mergeProducts(local, remote, holds, wipeMissing).map((product) => ({
+      const wipeMissing = shouldWipeMissing(pulled.incremental, await hasPendingKind("product"));
+      const merged = mergeProducts(local, pulled.rows, holds, wipeMissing).map((product) => ({
         ...product,
         is_pinned: pins.has(product.id) || product.is_pinned,
       }));
@@ -111,12 +110,13 @@ function PosBody() {
       if (wipeMissing) {
         await idbDeleteMissing(POS_PRODUCTS, new Set(merged.map((product) => product.id)));
       }
+      bumpLastSyncedAt(
+        "products",
+        merged.map((product) => product.updated_at),
+      );
       setError(null);
     } catch (cause) {
       console.warn("cloud product refresh failed", cause);
-      if (local.length === 0) {
-        setError(cause instanceof Error ? cause.message : "تعذر تحميل المنتجات. تُعرض النسخة المحلية عند توفرها.");
-      }
     }
   }, [applyProducts]);
 
@@ -152,61 +152,73 @@ function PosBody() {
 
   useEffect(() => {
     let alive = true;
+    const ignore = (job: Promise<unknown>) => {
+      void job.catch((cause) => {
+        console.warn("pos background sync failed", cause instanceof Error ? cause.name : "unknown");
+      });
+    };
     void (async () => {
-      await refreshCatalog();
-      await refreshHeld();
-      await flush();
-      if (alive) {
-        setLoading(false);
+      try {
+        await refreshCatalog();
+        await refreshHeld();
+        await flush();
+      } catch (cause) {
+        console.warn("pos hydrate failed", cause instanceof Error ? cause.name : "unknown");
+      } finally {
+        if (alive) {
+          setLoading(false);
+        }
       }
     })();
     const stopLive = subscribePosRealtime((table) => {
       if (table === "held_invoices") {
-        void refreshHeld();
+        ignore(refreshHeld());
         return;
       }
       if (table === "products") {
-        void refreshCatalog();
+        ignore(refreshCatalog());
         return;
       }
       if (table === "sales") {
-        void flush();
+        ignore(flush());
         return;
       }
       if (table === "returns") {
-        void refreshCatalog();
+        ignore(refreshCatalog());
       }
     }, "pos");
     const stopLocal = subscribeProductsChanged(() => {
-      void loadLocalProducts().then((rows) => {
-        const pins = new Set(readPinnedIds());
-        setProducts(rows.map((product) => ({ ...product, is_pinned: pins.has(product.id) || product.is_pinned })));
-      });
+      ignore(
+        loadLocalProducts().then((rows) => {
+          const pins = new Set(readPinnedIds());
+          setProducts(rows.map((product) => ({ ...product, is_pinned: pins.has(product.id) || product.is_pinned })));
+        }),
+      );
     });
     const stopReset = subscribeOperationalReset(() => {
       setCart([]);
       setHeld([]);
       setProducts([]);
       setPending(0);
-      void refreshCatalog();
-      void refreshHeld();
-      void refreshPending();
+      ignore(refreshCatalog());
+      ignore(refreshHeld());
+      ignore(refreshPending());
     });
     const onOnline = () => {
-      void flush();
-      void refreshCatalog();
-      void refreshHeld();
+      ignore(flush());
+      ignore(refreshCatalog());
+      ignore(refreshHeld());
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        void flush();
+        ignore(flush());
       }
     };
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(() => {
       if (navigator.onLine !== false) {
-        void flush();
+        ignore(flush());
       }
     }, FLUSH_MS);
     return () => {

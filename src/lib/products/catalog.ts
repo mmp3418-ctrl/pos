@@ -7,6 +7,7 @@ import { notifyProductsChanged } from "@/lib/products/bus";
 import { isPlaceholderProductName, normalizeProductName, validateProductDraft } from "@/lib/products/parse";
 import { mirroredStockQuantity, shouldKeepLocalStock } from "@/lib/products/stock";
 import type { CatalogProduct, ProductDraft } from "@/lib/products/types";
+import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
 import { enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
 import { isLocalNewer } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
@@ -148,7 +149,18 @@ async function writeLocal(product: CatalogProduct): Promise<void> {
 export async function saveLocalCatalogProduct(product: CatalogProduct): Promise<CatalogProduct> {
   await writeLocal(product);
   if (product.sync_status !== "synced") {
-    await enqueueOp("product", product.id);
+    await enqueueOp("product", product.id, undefined, {
+      operation: "upsert",
+      payload: {
+        id: product.id,
+        name: product.name,
+        barcode: product.barcode,
+        barcode_source: product.barcode_source,
+        price_minor: product.price_minor,
+        wholesale_price_minor: product.wholesale_price_minor,
+        stock_milli: product.stock_milli,
+      },
+    });
   }
   notifyProductsChanged();
   return product;
@@ -334,8 +346,9 @@ export async function flushPendingCatalog(): Promise<CatalogProduct[]> {
   }
 }
 
-async function fetchCloudCatalog(): Promise<CatalogProduct[]> {
+async function fetchCloudCatalog(): Promise<{ rows: CatalogProduct[]; incremental: boolean }> {
   const client = createClient();
+  const since = readLastSyncedAt("products");
   const selects = [
     "id, name, price, wholesale_price, stock, quantity, barcode, barcode_source, updated_at",
     "id, name, price, wholesale_price, stock, quantity, barcode, updated_at",
@@ -345,15 +358,51 @@ async function fetchCloudCatalog(): Promise<CatalogProduct[]> {
   ];
   let lastError: { message?: string } | null = null;
   for (const columns of selects) {
-    const query = await client.from("products").select(columns).order("name");
-    if (!query.error) {
-      return (query.data ?? [])
-        .map((row) => toCatalog(row as unknown as Record<string, unknown>))
-        .filter((row): row is CatalogProduct => row !== null);
+    let query = client.from("products").select(columns).order("name");
+    if (since) {
+      query = query.gt("updated_at", since);
     }
-    lastError = query.error;
+    const result = await query;
+    if (!result.error) {
+      return {
+        incremental: Boolean(since),
+        rows: (result.data ?? [])
+          .map((row) => toCatalog(row as unknown as Record<string, unknown>))
+          .filter((row): row is CatalogProduct => row !== null),
+      };
+    }
+    lastError = result.error;
   }
-  throw new Error(lastError?.message || "تعذر تحميل المنتجات من السحابة.");
+  if (since) {
+    return fetchCloudCatalogFull();
+  }
+  if (lastError) {
+    console.warn("cloud catalog fetch failed", lastError.message);
+  }
+  throw new Error("cloud catalog unavailable");
+}
+
+async function fetchCloudCatalogFull(): Promise<{ rows: CatalogProduct[]; incremental: boolean }> {
+  const client = createClient();
+  const selects = [
+    "id, name, price, wholesale_price, stock, quantity, barcode, barcode_source, updated_at",
+    "id, name, price, wholesale_price, stock, quantity, barcode, updated_at",
+    "id, name, price, wholesale_price, stock, quantity, updated_at",
+    "id, name, sale_price, wholesale_price, stock_qty, quantity, stock, barcode, barcode_source",
+    "id, name, sale_price, wholesale_price, stock_qty, quantity, stock",
+  ];
+  for (const columns of selects) {
+    const result = await client.from("products").select(columns).order("name");
+    if (!result.error) {
+      return {
+        incremental: false,
+        rows: (result.data ?? [])
+          .map((row) => toCatalog(row as unknown as Record<string, unknown>))
+          .filter((row): row is CatalogProduct => row !== null),
+      };
+    }
+  }
+  throw new Error("cloud catalog unavailable");
 }
 
 export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[], wipeMissing = false): CatalogProduct[] {
@@ -402,11 +451,12 @@ export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[], 
 export async function pullCloudCatalog(): Promise<CatalogProduct[]> {
   const local = await loadLocalCatalog();
   try {
-    const remote = await fetchCloudCatalog();
-    const wipeMissing = !(await hasPendingKind("product"));
-    const merged = mergeCatalog(local, remote, wipeMissing);
+    const pulled = await fetchCloudCatalog();
+    const wipeMissing = shouldWipeMissing(pulled.incremental, await hasPendingKind("product"));
+    const merged = mergeCatalog(local, pulled.rows, wipeMissing);
     if (wipeMissing && merged.length === 0) {
       await idbClearStores([POS_PRODUCTS]);
+      bumpLastSyncedAt("products", [new Date().toISOString()]);
       notifyProductsChanged();
       return [];
     }
@@ -416,13 +466,14 @@ export async function pullCloudCatalog(): Promise<CatalogProduct[]> {
     if (wipeMissing) {
       await idbDeleteMissing(POS_PRODUCTS, new Set(merged.map((product) => product.id)));
     }
+    bumpLastSyncedAt(
+      "products",
+      pulled.rows.map((row) => row.updated_at),
+    );
     notifyProductsChanged();
     return merged;
   } catch (error) {
     console.warn("cloud catalog pull failed", error);
-    if (local.length === 0) {
-      throw error;
-    }
     return local;
   }
 }

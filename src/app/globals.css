@@ -109,6 +109,25 @@ body {
   background: var(--danger);
 }
 
+.connection-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--shell-border);
+  background: #181a1d;
+  padding: 0.1rem 0.55rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--shell-muted);
+}
+
+.connection-chip.syncing {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--shell-border));
+}
+
 .app-body {
   flex: 1;
   min-height: 0;

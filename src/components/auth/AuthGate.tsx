@@ -24,14 +24,18 @@ export function AuthGate({ children, page }: { children: ReactNode; page?: PageK
     }
     writeBranding({ setup_completed: true });
     setReady(true);
-    void hydrateBranding().then((branding) => {
-      if (cancelled) {
-        return;
-      }
-      if (!isSetupCompleted(branding)) {
-        writeBranding({ ...branding, setup_completed: true });
-      }
-    });
+    void hydrateBranding()
+      .then((branding) => {
+        if (cancelled) {
+          return;
+        }
+        if (!isSetupCompleted(branding)) {
+          writeBranding({ ...branding, setup_completed: true });
+        }
+      })
+      .catch((cause) => {
+        console.warn("branding hydrate failed", cause instanceof Error ? cause.name : "unknown");
+      });
     return () => {
       cancelled = true;
     };

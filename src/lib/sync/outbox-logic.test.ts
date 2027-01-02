@@ -5,7 +5,12 @@ import { dropOutbox, opKeyFor, shouldReplay, sortOutbox, upsertOutbox, type Outb
 
 function op(partial: Partial<OutboxOp> & Pick<OutboxOp, "op_key" | "kind">): OutboxOp {
   return {
+    client_op_id: `cid-${partial.op_key}`,
     entity_id: "e1",
+    table_name: "products",
+    operation: "upsert",
+    payload: null,
+    device_id: "dev-1",
     created_at: "2027-01-02T00:00:00.000Z",
     attempts: 0,
     last_error: null,
@@ -31,11 +36,13 @@ test("the same sale op_key is never queued twice", () => {
 });
 
 test("latest product payload replaces the pending outbox row", () => {
-  const first = op({ op_key: "product:p1", kind: "product", entity_id: "p1" });
-  const next = op({ op_key: "product:p1", kind: "product", entity_id: "p1" });
+  const first = op({ op_key: "product:p1", kind: "product", entity_id: "p1", client_op_id: "keep-me", payload: { barcode: "1" } });
+  const next = op({ op_key: "product:p1", kind: "product", entity_id: "p1", payload: { barcode: "2" } });
   const merged = upsertOutbox([first], next);
   assert.equal(merged.length, 1);
   assert.equal(merged[0]?.status, "pending");
+  assert.equal(merged[0]?.payload?.barcode, "2");
+  assert.equal(merged[0]?.client_op_id, "keep-me");
 });
 
 test("outbox flushes oldest first and drops completed keys", () => {

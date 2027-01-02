@@ -10,7 +10,11 @@ export function scheduleFlush(delayMs = 0): void {
   }
   const run = () => {
     timer = null;
-    void import("@/lib/sync/engine").then((mod) => mod.flushAllPending());
+    void import("@/lib/sync/engine")
+      .then((mod) => mod.flushAllPending())
+      .catch((error) => {
+        console.warn("scheduled flush failed", error instanceof Error ? error.name : "unknown");
+      });
   };
   if (delayMs <= 0) {
     run();

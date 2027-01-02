@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { mapStaffUser } from "@/lib/settings/map";
 import { ALL_PAGE_KEYS, defaultPermissionsForRole, normalizePermissions, type PageKey } from "@/lib/settings/permissions";
 import type { StaffRole, StaffUser } from "@/lib/settings/types";
+import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
 import { enqueueOp } from "@/lib/sync/outbox";
 import { withOutbox } from "@/lib/sync/track";
 
@@ -103,6 +104,20 @@ export async function listUsers(): Promise<StaffUser[]> {
   const local = readLocalUsers();
   try {
     const client = createClient();
+    const since = readLastSyncedAt("pos_users");
+    let tableQuery = client.from("pos_users").select("*");
+    if (since) {
+      tableQuery = tableQuery.gt("updated_at", since);
+    }
+    const table = await tableQuery;
+    if (!table.error) {
+      const remote = (table.data ?? []).map(mapStaffUser).filter((row): row is StaffUser => row !== null);
+      const wipeMissing = shouldWipeMissing(Boolean(since), local.some((row) => row.sync_status !== "synced"));
+      const merged = wipeMissing ? mergeUsers([], remote) : mergeUsers(local, remote);
+      writeLocalUsers(merged);
+      bumpLastSyncedAt("pos_users", [new Date().toISOString()]);
+      return merged;
+    }
     const result = await client.rpc("pos_list_users");
     if (result.error) {
       if (!isMissingRpc(result.error, "pos_list_users")) {
@@ -121,6 +136,7 @@ export async function listUsers(): Promise<StaffUser[]> {
     const remote = rows.map(mapStaffUser).filter((row): row is StaffUser => row !== null);
     const merged = mergeUsers(local, remote);
     writeLocalUsers(merged);
+    bumpLastSyncedAt("pos_users", [new Date().toISOString()]);
     return merged;
   } catch (error) {
     console.warn("listing users failed", error);
@@ -174,7 +190,10 @@ export async function upsertUser(input: UpsertUserInput): Promise<{ user: StaffU
   if (input.password) {
     writePendingSecret(id, input.password);
   }
-  await enqueueOp("user", id);
+  await enqueueOp("user", id, undefined, {
+    operation: "upsert",
+    payload: { id, username, full_name, role: input.role, is_active: input.is_active },
+  });
   try {
     const synced = await syncUser(localUser, input.password);
     return { user: synced };

@@ -3,6 +3,7 @@ import { idbGet, idbGetAll, idbPutAll, persistStockDeduction, POS_PRODUCTS, STOC
 import { majorToMinor, milliToQtyString, qtyToMilli } from "@/lib/pos/money";
 import { notifyProductsChanged } from "@/lib/products/bus";
 import { deductStockOnce, mirroredStockQuantity, restoreStockOnce, shouldKeepLocalStock } from "@/lib/products/stock";
+import { readLastSyncedAt } from "@/lib/sync/cursor";
 import { isLocalNewer } from "@/lib/sync/merge-list";
 import type { CartItem, PosProduct } from "@/lib/pos/types";
 
@@ -180,23 +181,33 @@ export async function applyReturnStockOnce(
   return restored.products;
 }
 
-export async function fetchCloudProducts(pinnedIds: ReadonlySet<string>): Promise<PosProduct[]> {
+export async function fetchCloudProducts(
+  pinnedIds: ReadonlySet<string>,
+): Promise<{ rows: PosProduct[]; incremental: boolean }> {
   const client = createClient();
+  const since = readLastSyncedAt("products");
   const selects = [
     "id, name, barcode, sku, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
     "id, name, barcode, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
     "id, name, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
     "id, name, sale_price, wholesale_price, stock_qty, stock, quantity, is_pinned, is_active, updated_at",
   ];
-  let lastError: { message?: string } | null = null;
-  for (const columns of selects) {
-    const query = await client.from("products").select(columns).order("name");
-    if (!query.error) {
-      return (query.data ?? []).map((row) => mapProductRow(row as unknown as Record<string, unknown>, pinnedIds));
+  for (const useSince of since ? [true, false] : [false]) {
+    for (const columns of selects) {
+      let query = client.from("products").select(columns).order("name");
+      if (useSince && since) {
+        query = query.gt("updated_at", since);
+      }
+      const result = await query;
+      if (!result.error) {
+        return {
+          incremental: Boolean(useSince && since),
+          rows: (result.data ?? []).map((row) => mapProductRow(row as unknown as Record<string, unknown>, pinnedIds)),
+        };
+      }
     }
-    lastError = query.error;
   }
-  throw new Error(lastError?.message || "تعذر تحميل المنتجات من السحابة.");
+  throw new Error("cloud products unavailable");
 }
 
 export function mergeProducts(

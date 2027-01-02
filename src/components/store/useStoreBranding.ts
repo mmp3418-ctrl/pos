@@ -12,9 +12,14 @@ export function useStoreBranding(): StoreBranding {
   useEffect(() => {
     const sync = () => setBranding(readBranding());
     sync();
-    void pullStoreSettings().then(sync);
+    const ignore = (job: Promise<unknown>) => {
+      void job.catch((cause) => {
+        console.warn("branding settings pull failed", cause instanceof Error ? cause.name : "unknown");
+      });
+    };
+    ignore(pullStoreSettings().then(sync));
     const stopLive = subscribeStoreSettingsRealtime(() => {
-      void pullStoreSettings().then(sync);
+      ignore(pullStoreSettings().then(sync));
     });
     window.addEventListener(BRANDING_EVENT, sync);
     window.addEventListener(SETTINGS_EVENT, sync);

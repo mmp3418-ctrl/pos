@@ -2,8 +2,13 @@ export type SyncKind = "product" | "sale" | "held" | "return" | "expense" | "set
 
 export type OutboxOp = {
   op_key: string;
+  client_op_id: string;
   kind: SyncKind;
   entity_id: string;
+  table_name: string;
+  operation: "insert" | "update" | "upsert" | "delete";
+  payload: Record<string, unknown> | null;
+  device_id: string;
   created_at: string;
   attempts: number;
   last_error: string | null;
@@ -30,6 +35,11 @@ export function upsertOutbox(existing: OutboxOp[], incoming: OutboxOp): OutboxOp
         ? {
             ...row,
             entity_id: incoming.entity_id,
+            client_op_id: row.client_op_id || incoming.client_op_id,
+            table_name: incoming.table_name || row.table_name,
+            operation: incoming.operation || row.operation,
+            payload: incoming.payload ?? row.payload,
+            device_id: incoming.device_id || row.device_id,
             last_error: null,
             status: "pending",
           }

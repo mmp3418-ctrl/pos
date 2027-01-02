@@ -25,9 +25,6 @@ export function useStoreSettings() {
     void refresh()
       .catch((cause) => {
         console.warn("settings refresh failed", cause);
-        if (alive) {
-          setError("تعذر تحميل الإعدادات من السحابة. تُعرض النسخة المحلية.");
-        }
       })
       .finally(() => {
         if (alive) {
@@ -36,17 +33,22 @@ export function useStoreSettings() {
       });
     const onLocal = () => setSettings(readStoreSettings());
     window.addEventListener(SETTINGS_EVENT, onLocal);
+    const ignore = (job: Promise<unknown>) => {
+      void job.catch((cause) => {
+        console.warn("settings background sync failed", cause instanceof Error ? cause.name : "unknown");
+      });
+    };
     const timer = window.setInterval(() => {
       if (navigator.onLine !== false) {
-        void flushStoreSettings();
+        ignore(flushStoreSettings());
       }
     }, FLUSH_MS);
     const onOnline = () => {
-      void flushStoreSettings().then(setSettings);
+      ignore(flushStoreSettings().then(setSettings));
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        void flushStoreSettings();
+        ignore(flushStoreSettings());
       }
     };
     window.addEventListener("online", onOnline);

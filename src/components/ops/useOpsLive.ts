@@ -76,59 +76,78 @@ export function useOpsLive() {
   useEffect(() => {
     let alive = true;
     void (async () => {
-      await refreshAll();
-      await flushAllPending();
-      if (alive) {
-        setError(null);
+      try {
+        const [localSales, localReturns, localExpenses, localProducts] = await Promise.all([
+          loadInvoices(),
+          loadReturns(),
+          loadExpenses(),
+          loadLocalProducts(),
+        ]);
+        if (!alive) {
+          return;
+        }
+        setSales([...localSales].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+        setReturns(localReturns);
+        setExpenses(localExpenses);
+        setProducts(localProducts);
         setLoading(false);
+        await refreshAll();
+        await flushAllPending();
+        if (alive) {
+          setError(null);
+        }
+      } catch (cause) {
+        console.warn("ops live load failed", cause);
+        if (alive) {
+          setLoading(false);
+        }
       }
-    })().catch((cause) => {
-      console.warn("ops live load failed", cause);
-      if (alive) {
-        setError("تعذر تحميل البيانات. تُعرض النسخة المحلية عند توفرها.");
-        setLoading(false);
-      }
-    });
+    })();
+    const ignore = (job: Promise<unknown>) => {
+      void job.catch((cause) => {
+        console.warn("ops background sync failed", cause instanceof Error ? cause.name : "unknown");
+      });
+    };
     const stopLive = subscribePosRealtime((table) => {
       if (table === "sales") {
-        void refreshSales();
+        ignore(refreshSales());
         return;
       }
       if (table === "returns") {
-        void refreshReturns();
+        ignore(refreshReturns());
         return;
       }
       if (table === "expenses") {
-        void refreshExpenses();
+        ignore(refreshExpenses());
         return;
       }
       if (table === "products") {
-        void refreshProducts();
+        ignore(refreshProducts());
       }
     }, "ops");
     const stopLocal = subscribeProductsChanged(() => {
-      void loadLocalProducts().then(setProducts);
+      ignore(loadLocalProducts().then(setProducts));
     });
     const stopReset = subscribeOperationalReset(() => {
       setSales([]);
       setReturns([]);
       setExpenses([]);
       setProducts([]);
-      void refreshAll();
+      ignore(refreshAll());
     });
     const onOnline = () => {
-      void flush();
+      ignore(flush());
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        void flush();
+        ignore(flush());
       }
     };
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(() => {
       if (navigator.onLine !== false) {
-        void flush();
+        ignore(flush());
       }
     }, FLUSH_MS);
     return () => {

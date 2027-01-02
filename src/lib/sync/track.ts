@@ -1,4 +1,5 @@
 import { completeOp, enqueueOp, saveOutboxOp } from "@/lib/sync/outbox";
+import type { SyncOperation } from "@/lib/sync/kind";
 import { recordSyncOp } from "@/lib/sync/record";
 import { scheduleFlush } from "@/lib/sync/schedule";
 import type { SyncKind } from "@/lib/sync/types";
@@ -15,8 +16,9 @@ export async function withOutbox<T>(
   run: () => Promise<T>,
   ok: (result: T) => boolean,
   opKey?: string,
+  meta?: { payload?: Record<string, unknown> | null; operation?: SyncOperation },
 ): Promise<T> {
-  const op = await enqueueOp(kind, entityId, opKey);
+  const op = await enqueueOp(kind, entityId, opKey, meta);
   const current = inflight.get(op.op_key) as Promise<T> | undefined;
   if (current) {
     return current;

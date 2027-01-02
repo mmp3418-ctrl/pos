@@ -3,6 +3,7 @@ import { idbClearStores, idbDeleteMissing, POS_INVOICES } from "@/lib/pos/idb";
 import { loadInvoices, saveInvoice } from "@/lib/pos/sales";
 import type { PosInvoice } from "@/lib/pos/types";
 import { mapSaleRow } from "@/lib/ops/map";
+import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
 import { hasPendingKind } from "@/lib/sync/outbox";
 
 function richerItems(local: PosInvoice, remote: PosInvoice): boolean {
@@ -43,22 +44,30 @@ function mergeSales(local: PosInvoice[], remote: PosInvoice[], wipeMissing = fal
   return [...byId.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
-async function fetchCloudSales(): Promise<PosInvoice[]> {
+async function fetchCloudSales(): Promise<{ rows: PosInvoice[]; incremental: boolean }> {
   const client = createClient();
-  const query = await client
-    .from("sales")
-    .select("id, invoice_number, created_at, payment_method, total, subtotal, items, idempotency_key")
-    .order("created_at", { ascending: false })
-    .limit(500);
-  const rows = query.error
-    ? await client.from("sales").select("id, invoice_number, created_at, payment_method, total").order("created_at", { ascending: false }).limit(500)
-    : query;
-  if (rows.error) {
-    throw new Error(rows.error.message || "تعذر تحميل المبيعات.");
+  const since = readLastSyncedAt("sales");
+  const selects = [
+    "id, invoice_number, created_at, updated_at, payment_method, total, subtotal, items, idempotency_key",
+    "id, invoice_number, created_at, payment_method, total, subtotal, items, idempotency_key",
+    "id, invoice_number, created_at, payment_method, total",
+  ];
+  for (const columns of selects) {
+    let query = client.from("sales").select(columns).order("created_at", { ascending: false }).limit(500);
+    if (since) {
+      query = columns.includes("updated_at") ? query.gt("updated_at", since) : query.gt("created_at", since);
+    }
+    const result = await query;
+    if (!result.error) {
+      return {
+        incremental: Boolean(since) && columns.includes("updated_at"),
+        rows: (result.data ?? [])
+          .map((row) => mapSaleRow(row as unknown as Record<string, unknown>))
+          .filter((row): row is PosInvoice => row !== null),
+      };
+    }
   }
-  return (rows.data ?? [])
-    .map((row) => mapSaleRow(row as Record<string, unknown>))
-    .filter((row): row is PosInvoice => row !== null);
+  throw new Error("cloud sales unavailable");
 }
 
 export function hydrateSaleItems(sales: PosInvoice[], catalog: Array<{ id: string; name: string; wholesale_price_minor?: number }>): PosInvoice[] {
@@ -82,11 +91,12 @@ export function hydrateSaleItems(sales: PosInvoice[], catalog: Array<{ id: strin
 export async function loadSalesHistory(): Promise<PosInvoice[]> {
   const local = await loadInvoices();
   try {
-    const remote = await fetchCloudSales();
-    const wipeMissing = !(await hasPendingKind("sale"));
-    const merged = mergeSales(local, remote, wipeMissing);
+    const pulled = await fetchCloudSales();
+    const wipeMissing = shouldWipeMissing(pulled.incremental, await hasPendingKind("sale"));
+    const merged = mergeSales(local, pulled.rows, wipeMissing);
     if (wipeMissing && merged.length === 0) {
       await idbClearStores([POS_INVOICES]);
+      bumpLastSyncedAt("sales", [new Date().toISOString()]);
       return [];
     }
     for (const sale of merged) {
@@ -97,6 +107,10 @@ export async function loadSalesHistory(): Promise<PosInvoice[]> {
     if (wipeMissing) {
       await idbDeleteMissing(POS_INVOICES, new Set(merged.map((sale) => sale.id)));
     }
+    bumpLastSyncedAt(
+      "sales",
+      pulled.rows.map((row) => row.created_at),
+    );
     return merged;
   } catch (error) {
     console.warn("sales pull failed", error);

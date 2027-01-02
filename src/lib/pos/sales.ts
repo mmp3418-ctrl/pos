@@ -37,7 +37,15 @@ export function buildInvoice(input: {
 export async function saveInvoice(invoice: PosInvoice): Promise<void> {
   await idbPut(POS_INVOICES, invoice);
   if (invoice.sync_status !== "synced") {
-    await enqueueOp("sale", invoice.id, invoice.idempotency_key);
+    await enqueueOp("sale", invoice.id, invoice.idempotency_key, {
+      operation: "insert",
+      payload: {
+        id: invoice.id,
+        idempotency_key: invoice.idempotency_key,
+        invoice_number: invoice.invoice_number,
+        total_minor: invoice.total_minor,
+      },
+    });
   }
 }
 

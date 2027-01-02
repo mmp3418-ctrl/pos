@@ -3,6 +3,7 @@ import { idbClearStores, idbDelete, idbDeleteMissing, idbGetAll, idbPut, POS_HEL
 import { computeCartTotals } from "@/lib/pos/money";
 import { newId } from "@/lib/pos/id";
 import type { CartItem, HeldInvoice } from "@/lib/pos/types";
+import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
 import { completeOp, enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
 import { isLocalNewer } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
@@ -47,7 +48,10 @@ export async function loadHeldInvoices(): Promise<HeldInvoice[]> {
 export async function saveHeldLocal(invoice: HeldInvoice): Promise<void> {
   await idbPut(POS_HELD, invoice);
   if (invoice.sync_status !== "synced") {
-    await enqueueOp("held", invoice.id);
+    await enqueueOp("held", invoice.id, undefined, {
+      operation: invoice.discarded ? "delete" : "upsert",
+      payload: { id: invoice.id, discarded: invoice.discarded === true, updated_at: invoice.updated_at },
+    });
   }
 }
 
@@ -133,12 +137,22 @@ export async function pullHeldInvoices(): Promise<HeldInvoice[]> {
   const local = await loadAllHeldRecords();
   const discarded = new Set(local.filter((row) => row.discarded).map((row) => row.id));
   try {
-    const result = await createClient().from("held_invoices").select("id, items, subtotal_minor, total_minor, created_at, updated_at, status");
+    const since = readLastSyncedAt("held_invoices");
+    let query = createClient().from("held_invoices").select("id, items, subtotal_minor, total_minor, created_at, updated_at, status");
+    if (since) {
+      query = query.gt("updated_at", since);
+    }
+    let result = await query;
+    let incremental = Boolean(since) && !result.error;
     if (result.error) {
-      return local.filter((row) => !row.discarded);
+      result = await createClient().from("held_invoices").select("id, items, subtotal_minor, total_minor, created_at, updated_at, status");
+      incremental = false;
+    }
+    if (result.error) {
+      throw result.error;
     }
     const remote = (result.data ?? []).map((row) => asHeld(row)).filter((row): row is HeldInvoice => Boolean(row));
-    const wipeMissing = !(await hasPendingKind("held"));
+    const wipeMissing = shouldWipeMissing(incremental, await hasPendingKind("held"));
     const byId = new Map<string, HeldInvoice>();
     if (!wipeMissing) {
       for (const row of local) {
@@ -160,6 +174,7 @@ export async function pullHeldInvoices(): Promise<HeldInvoice[]> {
     const merged = [...byId.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
     if (wipeMissing && merged.length === 0) {
       await idbClearStores([POS_HELD]);
+      bumpLastSyncedAt("held_invoices", [new Date().toISOString()]);
       return [];
     }
     for (const invoice of merged) {
@@ -168,6 +183,10 @@ export async function pullHeldInvoices(): Promise<HeldInvoice[]> {
     if (wipeMissing) {
       await idbDeleteMissing(POS_HELD, new Set(merged.map((row) => row.id)));
     }
+    bumpLastSyncedAt(
+      "held_invoices",
+      remote.map((row) => row.updated_at),
+    );
     return merged.filter((row) => !row.discarded);
   } catch (error) {
     console.warn("held invoices pull failed", error);

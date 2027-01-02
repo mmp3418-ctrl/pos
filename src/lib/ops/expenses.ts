@@ -4,6 +4,7 @@ import { idbClearStores, idbDeleteMissing, idbGetAll, idbPut, POS_EXPENSES } fro
 import { invokePayloadRpc } from "@/lib/ops/rpc";
 import type { ExpenseCategory, StoreExpense } from "@/lib/ops/types";
 import { createClient } from "@/lib/supabase/client";
+import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
 import { enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
 import { mergeRemoteRecords } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
@@ -20,7 +21,10 @@ export async function loadExpenses(): Promise<StoreExpense[]> {
 export async function saveExpense(entry: StoreExpense): Promise<void> {
   await idbPut(POS_EXPENSES, entry);
   if (entry.sync_status !== "synced") {
-    await enqueueOp("expense", entry.id, entry.idempotency_key);
+    await enqueueOp("expense", entry.id, entry.idempotency_key, {
+      operation: "upsert",
+      payload: { id: entry.id, title: entry.title, amount_minor: entry.amount_minor },
+    });
   }
 }
 
@@ -124,19 +128,30 @@ export async function pullExpenses(): Promise<StoreExpense[]> {
   const local = await loadExpenses();
   try {
     const client = createClient();
-    const query = await client.from("expenses").select("id, title, category, amount, occurred_on, notes, created_at, idempotency_key").order("created_at", { ascending: false }).limit(500);
-    if (query.error) {
-      return local;
+    const since = readLastSyncedAt("expenses");
+    let query = client.from("expenses").select("id, title, category, amount, occurred_on, notes, created_at, updated_at, idempotency_key").order("created_at", { ascending: false }).limit(500);
+    if (since) {
+      query = query.gt("updated_at", since);
     }
-    const remote = (query.data ?? [])
+    let result = await query;
+    let incremental = Boolean(since) && !result.error;
+    if (result.error) {
+      result = (await client.from("expenses").select("id, title, category, amount, occurred_on, notes, created_at, idempotency_key").order("created_at", { ascending: false }).limit(500)) as typeof result;
+      incremental = false;
+    }
+    if (result.error) {
+      throw result.error;
+    }
+    const remote = (result.data ?? [])
       .map((row) => mapExpenseRow(row as Record<string, unknown>))
       .filter((row): row is StoreExpense => row !== null);
-    const wipeMissing = !(await hasPendingKind("expense"));
+    const wipeMissing = shouldWipeMissing(incremental, await hasPendingKind("expense"));
     const merged = mergeRemoteRecords(local, remote, wipeMissing).sort(
       (a, b) => b.occurred_on.localeCompare(a.occurred_on) || b.created_at.localeCompare(a.created_at),
     );
     if (wipeMissing && merged.length === 0) {
       await idbClearStores([POS_EXPENSES]);
+      bumpLastSyncedAt("expenses", [new Date().toISOString()]);
       return [];
     }
     for (const row of merged) {
@@ -145,6 +160,10 @@ export async function pullExpenses(): Promise<StoreExpense[]> {
     if (wipeMissing) {
       await idbDeleteMissing(POS_EXPENSES, new Set(merged.map((row) => row.id)));
     }
+    bumpLastSyncedAt(
+      "expenses",
+      remote.map((row) => row.created_at),
+    );
     return merged;
   } catch (error) {
     console.warn("expenses pull failed", error);

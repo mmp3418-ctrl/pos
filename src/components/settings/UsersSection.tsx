@@ -6,7 +6,7 @@ import { usePosSession } from "@/components/auth/usePosSession";
 import { SETTINGS_FIELD } from "@/components/settings/field";
 import { patchSessionUser } from "@/lib/auth/session";
 import { PAGE_ITEMS, defaultPermissionsForRole, type PageKey } from "@/lib/settings/permissions";
-import { changeMyPassword, listUsers, upsertUser } from "@/lib/settings/users";
+import { changeMyPassword, listUsers, readLocalUsers, upsertUser } from "@/lib/settings/users";
 import type { StaffRole, StaffUser } from "@/lib/settings/types";
 
 const EMPTY_FORM = {
@@ -21,7 +21,7 @@ const EMPTY_FORM = {
 
 export function UsersSection() {
   const session = usePosSession();
-  const [users, setUsers] = useState<StaffUser[]>([]);
+  const [users, setUsers] = useState<StaffUser[]>(() => (typeof window === "undefined" ? [] : readLocalUsers()));
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -40,11 +40,11 @@ export function UsersSection() {
 
   async function refreshUsers() {
     setListError(null);
+    setUsers(readLocalUsers());
     try {
       setUsers(await listUsers());
     } catch (cause) {
       console.warn("users list failed", cause);
-      setListError("تعذر تحميل المستخدمين.");
     } finally {
       setLoading(false);
     }

@@ -4,6 +4,7 @@ import { rpcErrorMessage, rpcSucceeded, unwrapRpc } from "@/lib/auth/rpc-envelop
 import { mapStoreSettingsRow, settingsPayload } from "@/lib/settings/map";
 import { readStoreSettings, writeStoreSettings } from "@/lib/settings/storage";
 import type { StoreSettings } from "@/lib/settings/types";
+import { bumpLastSyncedAt, readLastSyncedAt } from "@/lib/sync/cursor";
 import { withOutbox } from "@/lib/sync/track";
 
 function isMissingRpc(error: { message?: string; code?: string } | null, functionName: string): boolean {
@@ -21,17 +22,32 @@ export async function pullStoreSettings(): Promise<StoreSettings> {
   const local = readStoreSettings();
   try {
     const client = createClient();
-    const query = await client.from("store_settings").select("*").limit(1).maybeSingle();
-    if (query.error || !query.data) {
+    const since = readLastSyncedAt("store_settings");
+    let query = client.from("store_settings").select("*").limit(1);
+    if (since) {
+      query = query.gt("updated_at", since);
+    }
+    let result = await query.maybeSingle();
+    if (result.error && since) {
+      result = await client.from("store_settings").select("*").limit(1).maybeSingle();
+    }
+    if (result.error) {
       return local;
     }
-    const remote = mapStoreSettingsRow(query.data, local);
+    if (!result.data) {
+      bumpLastSyncedAt("store_settings", [new Date().toISOString()]);
+      return local;
+    }
+    const remote = mapStoreSettingsRow(result.data, local);
     const localTime = Date.parse(local.updated_at);
     const remoteTime = Date.parse(remote.updated_at);
     if (Number.isFinite(localTime) && Number.isFinite(remoteTime) && localTime > remoteTime) {
+      bumpLastSyncedAt("store_settings", [local.updated_at]);
       return local;
     }
-    return writeStoreSettings(remote);
+    const saved = writeStoreSettings(remote);
+    bumpLastSyncedAt("store_settings", [saved.updated_at]);
+    return saved;
   } catch (error) {
     console.warn("store settings pull failed", error);
     return local;
@@ -88,11 +104,12 @@ async function registerCafeUsbHardware(settings: StoreSettings): Promise<{ ok: t
 
 export async function saveStoreSettings(next: StoreSettings, bumpTimestamp = true): Promise<{ settings: StoreSettings } | { error: string }> {
   const settings = writeStoreSettings(bumpTimestamp ? { ...next, updated_at: new Date().toISOString() } : next);
+  const queuedPayload = settingsPayload(settings) as Record<string, unknown>;
   return withOutbox(
     "settings",
     "store",
     async () => {
-      const payload = settingsPayload(settings);
+      const payload = queuedPayload;
       try {
         const cafe = await registerCafeUsbHardware(settings);
         if ("error" in cafe) {
@@ -123,6 +140,8 @@ export async function saveStoreSettings(next: StoreSettings, bumpTimestamp = tru
       }
     },
     (row) => !("error" in row),
+    undefined,
+    { operation: "upsert", payload: queuedPayload },
   );
 }
 
