@@ -234,6 +234,7 @@ export type StockMovement = {
 export type CompleteSaleItemInput = {
   product_id: string;
   qty: number;
+  quantity?: number;
   unit_price: number | string;
 };
 

@@ -6,7 +6,8 @@ import type { SyncItem } from "@/lib/offline/operations";
 import { isUnsynced, rebase, recordedRoot, rootTable } from "@/lib/offline/queue";
 import { deadline, isMissingTable, isOptionalReadMiss, isTransient, logHttp400, observe, type RemoteResponse } from "@/lib/offline/remote";
 import { localStoreAvailable, mutateState, readState, type LocalState, type MirrorMeta } from "@/lib/offline/store";
-import { MIRRORED_TABLES, emptyTables, type MirroredTable, type Row } from "@/lib/offline/tables";
+import { MIRRORED_TABLES, emptyTables, type MirroredTable, type Row, type Tables } from "@/lib/offline/tables";
+import { isLocalResetHold } from "@/lib/setup/local-reset";
 import { createSyncClient } from "@/lib/supabase/client";
 import { subscribeSync } from "@/lib/sync/bus";
 import { tableToDomains } from "@/lib/sync/domains";
@@ -39,17 +40,52 @@ const missingOptional = new Set<string>();
 const inflight = new Map<MirroredTable, Promise<boolean>>();
 /** Tables changed while a pull of them was already reading. */
 const outdated = new Set<MirroredTable>();
+/** Last local write time, so a pull that started earlier cannot restore stale stock. */
+const writtenAt = new Map<MirroredTable, number>();
 let batch: { tables: Set<MirroredTable>; done: Promise<boolean> } | null = null;
 let watching = false;
+const heldStock = new Map<string, { qty: number; until: number }>();
+const STOCK_HOLD_MS = 20_000;
+
+/** Keeps a just-sold local stock from bouncing back up if the next pull is still stale. */
+export function holdLocalStock(productId: string, qty: number): void {
+  heldStock.set(productId, { qty, until: Date.now() + STOCK_HOLD_MS });
+}
+
+export function applyHeldProductStock(tables: Tables): void {
+  const now = Date.now();
+  for (const [id, hold] of heldStock) {
+    if (now > hold.until) {
+      heldStock.delete(id);
+      continue;
+    }
+    const row = tables.products.get(id);
+    if (!row) {
+      continue;
+    }
+    const remote = Number(row.stock_qty);
+    if (!Number.isFinite(remote) || remote <= hold.qty) {
+      heldStock.delete(id);
+      continue;
+    }
+    tables.products.set(id, { ...row, stock_qty: hold.qty });
+  }
+}
 
 export function invalidateMirror(tables: readonly MirroredTable[] = MIRRORED_TABLES): void {
+  const at = Date.now();
   for (const table of tables) {
     pulledAt.delete(table);
+    writtenAt.set(table, at);
     missingOptional.delete(table);
-    if (inflight.has(table) && !batch?.tables.has(table)) {
+    if (inflight.has(table)) {
       outdated.add(table);
     }
   }
+}
+
+export function pulledTableIsStale(table: MirroredTable, startedAt: number): boolean {
+  return outdated.has(table) || (writtenAt.get(table) ?? 0) >= startedAt;
 }
 
 function watchChanges(): void {
@@ -338,7 +374,7 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
       for (const table of Object.keys(current) as MirroredTable[]) {
         // Another tab has already stored a later read of this table.
         const stored = readAt[table] ?? 0;
-        if (stored > startedAt && stored <= Date.now()) {
+        if (pulledTableIsStale(table, startedAt) || (stored > startedAt && stored <= Date.now())) {
           delete current[table];
         } else if ((current[table]?.length ?? 0) === 0 && state.tables[table].size > 0) {
           // An empty remote copy must not wipe a non-empty local snapshot.
@@ -348,11 +384,12 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
         }
       }
       rebase(state.tables, current, mine, confirmed, recorded);
+      applyHeldProductStock(state.tables);
       const capped = MIRRORED_TABLES.filter((t) => truncated.get(t) ?? state.meta.truncated?.includes(t));
       state.meta = { ...state.meta, pulled_at: new Date().toISOString(), local_only: false, columns: { ...state.meta.columns, ...columns }, truncated: capped, read_at: readAt };
     });
     for (const table of [...(Object.keys(fresh) as MirroredTable[]), ...skipped]) {
-      if (!outdated.has(table)) {
+      if (!pulledTableIsStale(table, startedAt)) {
         pulledAt.set(table, Date.now());
       }
     }
@@ -365,6 +402,9 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
 
 /** Refreshes stale tables from the database. Requests made together share one run. */
 export function refreshMirror(tables: readonly MirroredTable[]): Promise<boolean> {
+  if (isLocalResetHold()) {
+    return Promise.resolve(true);
+  }
   watchChanges();
   const waits = new Set<Promise<boolean>>();
   for (const table of tables) {
@@ -418,7 +458,7 @@ export async function ensureMirror(): Promise<boolean> {
         return state.meta;
       });
     }
-    if (meta.pulled_at) {
+    if (meta.pulled_at || isLocalResetHold()) {
       return true;
     }
     if (!isBrowserOffline() && (await refreshMirror(MIRRORED_TABLES))) {

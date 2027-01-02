@@ -9,6 +9,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Icon } from "@/components/ui/Icon";
 import { countUnsynced } from "@/lib/offline/reconnect-sync";
 import { hydrateOfflineSales, pendingOfflineSales } from "@/lib/pos/offline-queue";
+import { clearOperationalLocalDataAndReload } from "@/lib/setup/local-reset";
 import { clearDeviceDataAndRestart, requestSystemReset } from "@/lib/setup/client";
 import { RESET_CONFIRMATION, isResetConfirmed } from "@/lib/setup/validation";
 import { useAppSync } from "@/providers/AppSyncProvider";
@@ -66,8 +67,12 @@ export function SystemResetPanel() {
           setPending(false);
           return;
         }
+        if (!keepProfiles) {
+          await clearDeviceDataAndRestart(true);
+          return;
+        }
       }
-      await clearDeviceDataAndRestart(!localOnly && !keepProfiles);
+      await clearOperationalLocalDataAndReload();
     } catch (cause) {
       console.warn("system reset failed", cause);
       setError("انقطع الاتصال أثناء التصفير. أعد تحميل الصفحة للتحقق قبل المحاولة مجددًا.");
@@ -101,8 +106,8 @@ export function SystemResetPanel() {
         <form className="space-y-5" onSubmit={handleSubmit} noValidate>
           <p className="leading-7">
             {localOnly
-              ? "ستُمسح بيانات هذا الجهاز فقط: التخزين المحلي والسلال المعلّقة والتفضيلات. تبقى بيانات قاعدة البيانات كما هي، ثم تفتح شاشة تسجيل الدخول."
-              : "ستُحذف نهائيًا كل المنتجات والمبيعات والعملاء والديون والمصروفات والورديات والمشتريات، وتُمسح بيانات هذا الجهاز. لا يمكن التراجع عن ذلك."}
+            ? "ستُمسح من هذا الجهاز المنتجات والمبيعات وبنودها والورديات والمرتجعات والديون والمصروفات وطابور المزامنة. تبقى جلسة الدخول وإعدادات الاتصال، وتصبح العدادات صفرًا حتى المزامنة التالية."
+            : "ستُحذف نهائيًا بيانات التشغيل من قاعدة البيانات، ثم تُمسح النسخة المحلية مع الإبقاء على جلسة الدخول ما لم تختر حذف الحسابات."}
           </p>
 
           {unsynced > 0 ? (
@@ -116,7 +121,7 @@ export function SystemResetPanel() {
             <fieldset className="space-y-2">
               <legend className="mb-2 font-medium">حسابات المستخدمين</legend>
               {[
-                { keep: true, label: "الإبقاء على الحسابات الحالية والعودة إلى تسجيل الدخول" },
+                { keep: true, label: "الإبقاء على الحسابات الحالية والبقاء داخل المنظومة" },
                 { keep: false, label: "حذف الحسابات وبدء الإعداد الأول" },
               ].map((option) => (
                 <label key={option.label} className="flex min-h-11 cursor-pointer items-center gap-3">
@@ -153,7 +158,7 @@ export function SystemResetPanel() {
               disabled={pending || !isResetConfirmed(confirmation)}
               className="btn-primary"
             >
-              {pending ? "جارٍ التصفير..." : localOnly ? "مسح بيانات الجهاز" : "تأكيد التصفير النهائي"}
+              {pending ? "جارٍ التصفير..." : localOnly ? "مسح بيانات التشغيل المحلية" : "تأكيد التصفير النهائي"}
             </button>
           </div>
         </form>

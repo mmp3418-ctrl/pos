@@ -13,6 +13,8 @@ import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 import { withSyncKeys } from "@/lib/offline/durable/snapshot";
 import { applyEffect, revertEffect } from "@/lib/offline/effects";
 import { claimMirror, ensureMirror, invalidateMirror, refreshMirror, remapIds } from "@/lib/offline/mirror";
+import { holdSoldStock } from "@/lib/pos/local-stock";
+import { clearLocalResetHold } from "@/lib/setup/local-reset";
 import { OPERATION_MUTATION, OperationRejected, normalizeProductFields, planOperation, type Operation, type SyncItem } from "@/lib/offline/operations";
 import { flushOutboxBatch, sendFlushJob } from "@/lib/offline/flush-executor";
 import { persistOutboxReplica, toOutboxRecord } from "@/lib/offline/outbox";
@@ -564,6 +566,11 @@ export async function submitOperation(build: Build, options?: { id?: string; sta
     return { error: "تعذر حفظ العملية على هذا الجهاز. تحقق من مساحة التخزين.", item: null };
   }
   afterEnqueue();
+  if (item.kind === "sale_complete") {
+    void holdSoldStock(item.payload.items.map((line) => ({ product_id: line.product_id, qty: Number(line.qty ?? line.quantity) || 0 }))).catch((error: unknown) =>
+      console.warn("holding sold stock failed", error),
+    );
+  }
   if (isUnsynced(item)) {
     announce([item]);
   }
@@ -651,6 +658,7 @@ function writeLastSyncAt(at: string): void {
 
 /** Resets attempts, retry times, and a stuck flush lock, then flushes immediately. */
 export async function forceSyncNow(): Promise<ForceSyncResult> {
+  clearLocalResetHold();
   clearAuthSyncPause();
   releaseStuckFlush();
   await reclaimStuckSyncing();

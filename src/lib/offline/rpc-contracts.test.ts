@@ -179,6 +179,11 @@ test("the sale payload carries its key and exact totals", () => {
   assert.equal(payload.client_sync_id, "key-1");
   assert.equal(payload.total, payload.paid_amount);
   assert.equal(payload.cashier_id, "u1");
+  assert.ok(Array.isArray(payload.items));
+  for (const line of payload.items as Array<{ product_id?: string; qty?: string; quantity?: string }>) {
+    assert.equal(typeof line.product_id, "string");
+    assert.equal(line.qty, line.quantity);
+  }
   assert.ok(!("cashier_id" in salePayload("key-1", sale("key-1"), null)));
 });
 

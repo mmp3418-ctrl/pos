@@ -5,6 +5,7 @@ import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 import { localStoreAvailable, mutateState, readState } from "@/lib/offline/store";
 import { MIRRORED_TABLES, type MirroredTable, type Row } from "@/lib/offline/tables";
 import { hydratePinnedState, normalizePinnedItems, savePinnedState } from "@/lib/pos/pinned-items";
+import { isLocalResetHold } from "@/lib/setup/local-reset";
 import { isBlankSetting } from "@/lib/settings/reconcile";
 
 const TABLE_FOR = {
@@ -88,7 +89,9 @@ export async function hydrateComputerStore(): Promise<ComputerSnapshot> {
   }
 
   try {
-    await restoreMirror(snapshot);
+    if (!isLocalResetHold()) {
+      await restoreMirror(snapshot);
+    }
   } catch (error) {
     console.warn("computer snapshot restore skipped", error);
   }

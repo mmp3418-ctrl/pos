@@ -121,7 +121,7 @@ export function CartPanel({
   return (
     <aside
       aria-label="السلة"
-      className="@container flex min-h-0 flex-1 flex-col overflow-y-auto bg-white text-base text-zinc-900 lg:rounded-2xl lg:border lg:border-zinc-200/80 lg:shadow-xs"
+      className="@container flex h-full min-h-0 w-full flex-1 flex-col overflow-y-auto bg-white text-base text-zinc-900 lg:rounded-2xl lg:border lg:border-zinc-200/80 lg:shadow-xs"
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-zinc-200/80 px-5 py-3 [@media(max-height:820px)]:py-2">
         <div className="flex items-center gap-1">
@@ -166,7 +166,7 @@ export function CartPanel({
         </div>
       </div>
 
-      <div className="min-h-44 flex-1 overflow-y-auto px-5">
+      <div className="min-h-52 flex-1 overflow-y-auto px-6">
         {items.length === 0 ? (
           <div className="flex h-full min-h-44 flex-col items-center justify-center gap-3 py-8 text-center">
             <Icon icon={ShoppingBag} className="text-zinc-400" />
@@ -180,7 +180,7 @@ export function CartPanel({
             {items.map((item) => (
               <li
                 key={item.product_id}
-                className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-3 py-5 @lg:grid-cols-[minmax(0,1fr)_auto_7.5rem_auto]"
+                className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-3 py-6 @lg:grid-cols-[minmax(0,1fr)_auto_8rem_auto]"
               >
                 <div className="col-span-2 min-w-0 @lg:col-span-1">
                   <p className="truncate text-base font-semibold" title={item.name}>
@@ -254,7 +254,7 @@ export function CartPanel({
         </div>
       ) : null}
 
-      <div className="shrink-0 space-y-4 border-t border-zinc-200/80 p-5 [@media(max-height:820px)]:space-y-3 [@media(max-height:820px)]:py-4">
+      <div className="shrink-0 space-y-4 border-t border-zinc-200/80 p-6 [@media(max-height:820px)]:space-y-3 [@media(max-height:820px)]:py-4">
         <div className="flex items-center gap-2.5">
           <span className="me-auto text-zinc-500">الخصم</span>
           <div className="segmented shrink-0 flex-nowrap" role="group" aria-label="نوع الخصم" title="F6">

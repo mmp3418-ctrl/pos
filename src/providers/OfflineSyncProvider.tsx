@@ -20,7 +20,7 @@ import {
 } from "@/lib/offline/connectivity";
 import { onBackgroundSync, scheduleBackgroundSync, schedulePeriodicSync } from "@/lib/offline/durable/background-sync";
 import { discardOperation, forceSyncNow, readLastSyncAt, retryFailedOperations, retryOperation, type ForceSyncResult } from "@/lib/offline/engine";
-import { ensureMirror } from "@/lib/offline/mirror";
+import { ensureMirror, pullAllTables } from "@/lib/offline/mirror";
 import type { SyncItem } from "@/lib/offline/operations";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
 import {
@@ -113,6 +113,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
   const forceSync = useCallback(async () => {
     const result = await forceSyncNow();
     await flushEverything({ force: true });
+    await pullAllTables().catch((error: unknown) => console.warn("refresh after force sync failed", error));
     refreshLocalState();
     const queue = await readQueue();
     const pending = queue.filter((item) => isUnsynced(item) && item.status !== "failed" && item.status !== "conflict").length + pendingOfflineSales().filter((sale) => sale.status !== "failed").length;

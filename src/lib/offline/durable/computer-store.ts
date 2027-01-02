@@ -22,6 +22,7 @@ export type ComputerSnapshot = {
   users: unknown[];
   outbox: unknown[];
   saved_at: string;
+  cleared_at: string;
 };
 
 const emptySnapshot = (): ComputerSnapshot => ({
@@ -41,6 +42,7 @@ const emptySnapshot = (): ComputerSnapshot => ({
   users: [],
   outbox: [],
   saved_at: "",
+  cleared_at: "",
 });
 
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -82,24 +84,35 @@ export function parseComputerSnapshot(raw: unknown): ComputerSnapshot {
     users: list(row.users),
     outbox: list(row.outbox),
     saved_at: text(row.saved_at),
+    cleared_at: text(row.cleared_at),
   };
 }
 
 /** A later empty remote copy must not erase a saved local name or a non-empty list. */
+function remoteClearedAfter(local: ComputerSnapshot, remote: Partial<ComputerSnapshot>): boolean {
+  const cleared = text(remote.cleared_at);
+  return Boolean(cleared) && cleared >= local.cleared_at && cleared >= local.saved_at;
+}
+
 export function keepLocalSnapshot(local: ComputerSnapshot, remote: Partial<ComputerSnapshot>): ComputerSnapshot {
   const next = parseComputerSnapshot({ ...local, ...remote, saved_at: remote.saved_at || local.saved_at });
   if (local.storeName && !text(remote.storeName)) {
     next.storeName = local.storeName;
   }
-  const keys = ["pinnedProductIds", ...CATALOG_KEYS, "outbox"] as const;
-  for (const key of keys) {
-    const incoming = remote[key];
-    if (Array.isArray(incoming) && incoming.length === 0 && local[key].length > 0) {
-      next[key] = local[key] as never;
+  if (!remoteClearedAfter(local, remote)) {
+    const keys = ["pinnedProductIds", ...CATALOG_KEYS, "outbox"] as const;
+    for (const key of keys) {
+      const incoming = remote[key];
+      if (Array.isArray(incoming) && incoming.length === 0 && local[key].length > 0) {
+        next[key] = local[key] as never;
+      }
     }
   }
   if (local.sessionUser && remote.sessionUser == null) {
     next.sessionUser = local.sessionUser;
+  }
+  if (!next.cleared_at && local.cleared_at) {
+    next.cleared_at = local.cleared_at;
   }
   return next;
 }
@@ -137,9 +150,11 @@ function applyLocalPatch(current: ComputerSnapshot, patch: Partial<ComputerSnaps
   if (!next.storeName && current.storeName) {
     next.storeName = current.storeName;
   }
-  for (const key of CATALOG_KEYS) {
-    if (Array.isArray(patch[key]) && patch[key]!.length === 0 && current[key].length > 0) {
-      next[key] = current[key] as never;
+  if (!text(patch.cleared_at)) {
+    for (const key of CATALOG_KEYS) {
+      if (Array.isArray(patch[key]) && patch[key]!.length === 0 && current[key].length > 0) {
+        next[key] = current[key] as never;
+      }
     }
   }
   if (current.sessionUser && patch.sessionUser == null && "sessionUser" in patch) {
@@ -180,4 +195,39 @@ export function scheduleComputerSnapshot(patch: Partial<ComputerSnapshot>): void
     pendingPatch = {};
     void writeComputerSnapshot(next);
   }, 120);
+}
+
+/** Writes empty operational lists without restoring the previous non-empty copy. */
+export async function clearComputerOperationalSnapshot(): Promise<ComputerSnapshot> {
+  if (scheduled) {
+    clearTimeout(scheduled);
+    scheduled = null;
+  }
+  pendingPatch = {};
+  const current = await readComputerSnapshot();
+  const at = new Date().toISOString();
+  const next = parseComputerSnapshot({
+    ...current,
+    products: [],
+    sales: [],
+    sale_items: [],
+    shifts: [],
+    returns: [],
+    return_items: [],
+    debts: [],
+    payments: [],
+    expenses: [],
+    outbox: [],
+    saved_at: at,
+    cleared_at: at,
+  });
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(COMPUTER_STORE_KEY, JSON.stringify(next));
+    } catch (error) {
+      console.warn("computer snapshot could not use localStorage", error);
+    }
+  }
+  await kvSet(IDB_KEY, next);
+  return next;
 }

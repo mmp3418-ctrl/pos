@@ -30,3 +30,27 @@ test("an empty remote copy does not erase a saved store name or local rows", () 
   assert.deepEqual(kept.sessionUser, { id: "u1" });
   assert.equal(kept.outbox.length, 1);
 });
+
+test("a confirmed local reset may empty operational lists", () => {
+  const local = parseComputerSnapshot({
+    storeName: "متجر النور",
+    products: [{ id: "p1" }],
+    sales: [{ id: "s1" }],
+    outbox: [{ id: "q1" }],
+    sessionUser: { id: "u1" },
+    saved_at: "2027-01-02T00:00:00.000Z",
+  });
+  const cleared = keepLocalSnapshot(local, {
+    products: [],
+    sales: [],
+    outbox: [],
+    sessionUser: { id: "u1" },
+    saved_at: "2027-01-02T01:00:00.000Z",
+    cleared_at: "2027-01-02T01:00:00.000Z",
+  });
+  assert.equal(cleared.products.length, 0);
+  assert.equal(cleared.sales.length, 0);
+  assert.equal(cleared.outbox.length, 0);
+  assert.deepEqual(cleared.sessionUser, { id: "u1" });
+  assert.equal(cleared.storeName, "متجر النور");
+});

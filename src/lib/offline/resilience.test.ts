@@ -9,12 +9,20 @@ import { DASHBOARD_ROUTES, resolveAppHref } from "@/lib/navigation/routes";
 import { isOnline, reportConnectivity } from "@/lib/offline/connectivity";
 import type { SyncItem } from "@/lib/offline/operations";
 import { drainQueue } from "@/lib/offline/queue";
+import { invalidateMirror, pulledTableIsStale } from "@/lib/offline/mirror";
 import { isMissingTable, isOptionalReadMiss, isTransient } from "@/lib/offline/remote";
 import { DEFAULT_ENABLED_ROUTES, isPathEnabled } from "@/lib/settings/enabled-routes";
 import { isConfirmedEmpty } from "@/lib/setup/access";
 import { READ_TIMEOUT_MS, WRITE_TIMEOUT_MS, createGuardedFetch, timeoutFor, withinTime } from "@/lib/supabase/network";
 
 const user = (id: string, extra: Partial<PosUser> = {}) => ({ ...parsePosUser({ id, username: id, role: "cashier" })!, ...extra });
+
+test("a products pull that started before a local sale is stale", () => {
+  const startedAt = Date.now();
+  invalidateMirror(["products"]);
+  assert.equal(pulledTableIsStale("products", startedAt), true);
+  assert.equal(pulledTableIsStale("products", Date.now() + 60_000), false);
+});
 
 test("optional tables treat 404 and PGRST205 as a missing read", () => {
   assert.equal(isMissingTable({ status: 404, error: { code: "PGRST205" } }), true);

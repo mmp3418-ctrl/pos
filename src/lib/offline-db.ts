@@ -267,6 +267,46 @@ export async function clearCachedShells(): Promise<void> {
   }
 }
 
+const OPERATIONAL_STORES = [
+  "products",
+  "sales",
+  "sale_items",
+  "shifts",
+  "sale_refunds",
+  "sale_refund_items",
+  "customers",
+  "payments",
+  "expenses",
+  "stock_movements",
+  OFFLINE_STORES.syncQueue,
+  OFFLINE_STORES.offlineSalesQueue,
+  OFFLINE_STORES.heldCarts,
+] as const;
+
+/** Clears operational tables and queued work while leaving auth, users, and store settings. */
+export async function clearOperationalOfflineStores(): Promise<boolean> {
+  if (!canUseIdb()) {
+    return true;
+  }
+  try {
+    const names = [OFFLINE_STORES.kv, ...OPERATIONAL_STORES];
+    const tx = await beginTx(names, "readwrite");
+    for (const name of OPERATIONAL_STORES) {
+      tx.objectStore(name).clear();
+    }
+    const kv = tx.objectStore(OFFLINE_STORES.kv);
+    kv.delete("pos.held-carts");
+    kv.delete("pos.offline-sales");
+    kv.delete("pos.last-receipt");
+    kv.delete(IDBKeyRange.bound("module.", "module.\uffff"));
+    await tx.done;
+    return true;
+  } catch (error) {
+    console.error("clearing operational local storage failed", error);
+    return false;
+  }
+}
+
 /** Clears every store and blocks later writes until the page reloads. */
 export async function clearOfflineDb(): Promise<boolean> {
   writesFrozen = true;

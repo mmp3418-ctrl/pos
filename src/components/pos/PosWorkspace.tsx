@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { RefreshCw, ShoppingBag } from "lucide-react";
+import { ShoppingBag } from "lucide-react";
 
 import { Icon } from "@/components/ui/Icon";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -30,6 +30,7 @@ import { computeCartTotals, sumCartSubtotal } from "@/lib/pos/cart-math";
 import { checkoutSale, completeSaleInstant, loadPosCatalog } from "@/lib/data/pos";
 import { isOnline } from "@/lib/offline/connectivity";
 import { newId } from "@/lib/offline/engine";
+import { decrementLocalStock, holdSoldStock } from "@/lib/pos/local-stock";
 import { snapshotFromStore } from "@/lib/data/invoice-snapshot";
 import { playBarcodeBeep, unlockBarcodeAudio } from "@/lib/pos/barcode-beep";
 import { isNetworkCheckoutFailure } from "@/lib/pos/checkout-network";
@@ -452,7 +453,7 @@ export function PosWorkspace({
           categories: PosCategory[];
         }>("module.pos"));
       if (cached?.products) {
-        setProducts(cached.products);
+        setProducts((current) => (current.length > 0 ? current : cached.products));
         setLiveCategories(cached.categories ?? []);
       }
     }
@@ -576,6 +577,7 @@ export function PosWorkspace({
     const saleItems = items.map((item) => ({
       product_id: item.product_id,
       qty: item.qty,
+      quantity: item.qty,
       unit_price: minorToDecimalString(item.unit_price_minor, scale),
     }));
     const cart = JSON.stringify([shiftId, discountDecimal, paidDecimal, paymentMethod, saleItems]);
@@ -645,6 +647,7 @@ export function PosWorkspace({
         return;
       }
 
+      await decrementLocalStock(saleItems);
       setProducts((current) =>
         current.map((product) => {
           const sold = items.find((item) => item.product_id === product.id);
@@ -721,6 +724,17 @@ export function PosWorkspace({
         ...(local?.pending ? { pending_sync: true } : {}),
       };
       finishSale(completed);
+      if (!local) {
+        await decrementLocalStock(saleItems);
+        setProducts((current) =>
+          current.map((product) => {
+            const sold = items.find((item) => item.product_id === product.id);
+            return sold ? { ...product, stock_qty: Math.max(0, product.stock_qty - sold.qty) } : product;
+          }),
+        );
+      } else {
+        await holdSoldStock(saleItems);
+      }
       await refreshCatalog();
     } catch (checkoutFailure: unknown) {
       const message =
@@ -871,42 +885,28 @@ export function PosWorkspace({
                 </p>
               ) : null}
               {offlineCount > 0 ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  <p role="status" className="text-sm text-zinc-900 tabular-nums font-medium">
-                    {sync.syncing
-                      ? "جارٍ مزامنة الفواتير المحفوظة محليًا."
-                      : `${pendingSales > 0 ? `فواتير بالانتظار: ${pendingSales}` : ""}${pendingSales > 0 && failedSales > 0 ? " · " : ""}${failedSales > 0 ? `فواتير فشلت: ${failedSales}` : ""}${offlineError ? ` · ${offlineError}` : ""}`}
-                  </p>
-                  {sync.online ? (
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void sync.syncNow();
-                        }}
-                        className="btn-secondary"
-                      >
-                        <Icon icon={RefreshCw} />
-                        مزامنة الآن
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void sync.forceSync();
-                        }}
-                        className="btn-primary"
-                      >
-                        مزامنة قسرية الآن
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
+                <p role="status" className="text-sm text-zinc-900 tabular-nums font-medium">
+                  {sync.syncing
+                    ? "جارٍ مزامنة الفواتير المحفوظة محليًا."
+                    : `${pendingSales > 0 ? `فواتير بالانتظار: ${pendingSales}` : ""}${pendingSales > 0 && failedSales > 0 ? " · " : ""}${failedSales > 0 ? `فواتير فشلت: ${failedSales}` : ""}${offlineError ? ` · ${offlineError}` : ""}`}
+                </p>
+              ) : null}
+              {sync.online ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void sync.forceSync();
+                  }}
+                  className="btn-secondary"
+                >
+                  مزامنة قسرية الآن
+                </button>
               ) : null}
             </div>
           }
         />
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           <PinnedRail
             items={pinned.items}
             products={products}
@@ -917,7 +917,7 @@ export function PosWorkspace({
             onAdd={addProduct}
             onEdit={() => setPinnedEditorOpen(true)}
           />
-          <div className="grid min-h-0 min-w-0 flex-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(28rem,1.05fr)] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_minmax(32rem,40rem)]">
+          <div className="grid min-h-0 min-w-0 flex-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(min(100%,28.75rem),min(50%,35rem))] lg:grid-rows-[minmax(0,1fr)]">
             <ProductCatalog
               barcodeField={
                 <BarcodeField
@@ -942,7 +942,7 @@ export function PosWorkspace({
               onTogglePin={pinned.toggle}
               pinNotice={pinned.notice}
             />
-            <div className="hidden min-h-0 lg:flex">{renderCart()}</div>
+            <div className="hidden h-full min-h-0 lg:flex">{renderCart()}</div>
           </div>
         </div>
       </div>

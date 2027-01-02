@@ -7,7 +7,7 @@ import { normalizeBarcodeInput } from "@/lib/utils";
 import type { UserRole } from "@/types/database";
 
 type Fields = Record<string, unknown>;
-type SaleLine = { product_id: string; qty: string | number; unit_price: string | number };
+type SaleLine = { product_id: string; qty: string | number; quantity?: string | number; unit_price: string | number };
 /** product_id lets the database find a line created on this device. */
 type RefundLine = { sale_item_id: string; qty: string | number; product_id?: string };
 
@@ -320,7 +320,7 @@ function planSale(log: EffectLog, ctx: PlanContext, p: OperationPayloads["sale_c
 
   const lines = new Map<string, { qty: number; price: number }>();
   for (const item of p.items) {
-    const qty = money(item.qty, "كمية الصنف يجب أن تكون أكبر من صفر.", false);
+    const qty = money(item.qty ?? item.quantity, "كمية الصنف يجب أن تكون أكبر من صفر.", false);
     const price = money(item.unit_price, "سعر البيع غير صالح.");
     lines.set(item.product_id, { qty: (lines.get(item.product_id)?.qty ?? 0) + qty, price });
   }

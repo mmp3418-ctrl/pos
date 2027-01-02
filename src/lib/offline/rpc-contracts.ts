@@ -91,7 +91,7 @@ export function saleTotals(p: Pick<SalePayload, "items" | "discount">) {
   const items = [...lines].map(([product_id, line]) => {
     const total = lineTotal(line.price, line.qty);
     subtotal += total;
-    return { product_id, qty: decimal(line.qty), unit_price: decimal(line.price), total: decimal(total), line_total: decimal(total) };
+    return { product_id, qty: decimal(line.qty), quantity: decimal(line.qty), unit_price: decimal(line.price), total: decimal(total), line_total: decimal(total) };
   });
   const discount = fixed(p.discount);
   return { items, subtotal: decimal(subtotal), discount: decimal(discount), total: decimal(subtotal - discount) };
