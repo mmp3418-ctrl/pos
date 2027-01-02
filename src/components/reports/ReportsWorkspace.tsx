@@ -9,7 +9,7 @@ import { downloadCsv, toCsv } from "@/lib/ops/csv";
 import { inRange, occurredOnInRange, toDateInput } from "@/lib/ops/dates";
 import { financeTotals, productMovement, salesByPayment } from "@/lib/ops/metrics";
 import { PAYMENT_LABELS, type ReportKind } from "@/lib/ops/types";
-import { cartLineTotal, formatMinor, formatQty } from "@/lib/pos/money";
+import { cartLineTotal, formatMinor, formatQty, formatQtyWithUnit } from "@/lib/pos/money";
 
 const KINDS: Array<{ id: ReportKind; label: string }> = [
   { id: "sales", label: "تقرير المبيعات" },
@@ -64,7 +64,7 @@ function ReportsBody() {
           rangedReturns.map((row) => [
             row.invoice_number,
             row.created_at,
-            row.items.map((item) => `${item.name}×${formatQty(item.qty_milli)}`).join(" | "),
+            row.items.map((item) => `${item.name}×${formatQtyWithUnit(item.qty_milli, item.unit)}`).join(" | "),
             formatMinor(row.total_minor),
           ]),
         ),
@@ -188,7 +188,7 @@ function ReportsBody() {
                       <td className="py-2">{row.invoice_number}</td>
                       <td className="py-2">{new Date(row.created_at).toLocaleString("ar")}</td>
                       <td className="py-2">
-                        {row.items.map((item) => `${item.name} (${formatQty(item.qty_milli)} / ${formatMinor(cartLineTotal(item))})`).join("، ")}
+                        {row.items.map((item) => `${item.name} (${formatQtyWithUnit(item.qty_milli, item.unit)} / ${formatMinor(cartLineTotal(item))})`).join("، ")}
                       </td>
                       <td className="py-2 tabular-nums">{formatMinor(row.total_minor)}</td>
                     </tr>

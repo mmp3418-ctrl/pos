@@ -3,6 +3,15 @@ import { createClient } from "@/lib/supabase/client";
 const TABLES = ["products", "sales", "held_invoices", "returns", "expenses", "store_settings", "pos_users"] as const;
 const DEBOUNCE_MS = 280;
 
+const channelState: Record<string, string> = {};
+
+export function getRealtimeChannelState(): Record<string, string> {
+  const paused = typeof navigator !== "undefined" && navigator.onLine === false;
+  return Object.fromEntries(
+    TABLES.map((table) => [table, paused ? channelState[table] || "paused-offline" : channelState[table] || "idle"]),
+  );
+}
+
 export function subscribePosRealtime(
   onChange: (table: (typeof TABLES)[number]) => void,
   source = `src-${Math.random().toString(36).slice(2)}`,
@@ -47,6 +56,7 @@ export function subscribePosRealtime(
         );
       });
       channel.subscribe((status) => {
+        channelState[table] = status;
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           console.warn("pos realtime unavailable", table);
         }
@@ -60,6 +70,9 @@ export function subscribePosRealtime(
   }
 
   function onOffline() {
+    for (const table of TABLES) {
+      channelState[table] = "paused-offline";
+    }
     clearTimers();
     dropChannels();
   }

@@ -3,7 +3,7 @@ import { idbClearStores, idbDelete, idbDeleteMissing, idbGetAll, idbPut, POS_HEL
 import { computeCartTotals } from "@/lib/pos/money";
 import { newId } from "@/lib/pos/id";
 import type { CartItem, HeldInvoice } from "@/lib/pos/types";
-import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
+import { bumpLastSyncedAt, sinceForPull, shouldWipeMissing } from "@/lib/sync/cursor";
 import { completeOp, enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
 import { isLocalNewer } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
@@ -113,6 +113,14 @@ export async function syncHeldInvoice(invoice: HeldInvoice): Promise<HeldInvoice
   );
 }
 
+export async function flushPendingHeld(): Promise<void> {
+  for (const invoice of await loadAllHeldRecords()) {
+    if (invoice.sync_status !== "synced") {
+      await syncHeldInvoice(invoice);
+    }
+  }
+}
+
 export async function removeHeldInvoice(id: string): Promise<void> {
   const current = (await loadAllHeldRecords()).find((row) => row.id === id);
   const discarded: HeldInvoice = {
@@ -137,7 +145,7 @@ export async function pullHeldInvoices(): Promise<HeldInvoice[]> {
   const local = await loadAllHeldRecords();
   const discarded = new Set(local.filter((row) => row.discarded).map((row) => row.id));
   try {
-    const since = readLastSyncedAt("held_invoices");
+    const since = sinceForPull("held_invoices");
     let query = createClient().from("held_invoices").select("id, items, subtotal_minor, total_minor, created_at, updated_at, status");
     if (since) {
       query = query.gt("updated_at", since);

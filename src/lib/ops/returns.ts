@@ -1,4 +1,4 @@
-import { cartLineTotal, milliToQtyString, minorToDecimalString } from "@/lib/pos/money";
+import { cartLineTotal, minorToNumeric } from "@/lib/pos/money";
 import { newId } from "@/lib/pos/id";
 import { idbClearStores, idbDeleteMissing, idbGetAll, idbPut, POS_RETURNS } from "@/lib/pos/idb";
 import { applyReturnStockOnce } from "@/lib/pos/products";
@@ -8,7 +8,7 @@ import { remainingReturnable, returnedQtyByProduct } from "@/lib/ops/metrics";
 import { invokePayloadRpc } from "@/lib/ops/rpc";
 import type { SaleReturn } from "@/lib/ops/types";
 import { createClient } from "@/lib/supabase/client";
-import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
+import { bumpLastSyncedAt, sinceForPull, shouldWipeMissing } from "@/lib/sync/cursor";
 import { enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
 import { mergeRemoteRecords } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
@@ -39,15 +39,16 @@ function returnPayload(entry: SaleReturn) {
     sale_id: entry.sale_id,
     invoice_number: entry.invoice_number,
     created_at: entry.created_at,
-    total: minorToDecimalString(entry.total_minor),
+    total: minorToNumeric(entry.total_minor),
     items: entry.items.map((item) => ({
       product_id: item.product_id,
       name: item.name,
-      qty: milliToQtyString(item.qty_milli),
-      quantity: milliToQtyString(item.qty_milli),
-      unit_price: minorToDecimalString(item.unit_price_minor),
-      wholesale_price: minorToDecimalString(item.wholesale_price_minor ?? 0),
-      line_total: minorToDecimalString(cartLineTotal(item)),
+      unit: item.unit,
+      qty: minorToNumeric(item.qty_milli, 3),
+      quantity: minorToNumeric(item.qty_milli, 3),
+      unit_price: minorToNumeric(item.unit_price_minor),
+      wholesale_price: minorToNumeric(item.wholesale_price_minor ?? 0),
+      line_total: minorToNumeric(cartLineTotal(item)),
     })),
   };
 }
@@ -133,7 +134,7 @@ export async function pullReturns(): Promise<SaleReturn[]> {
   const local = await loadReturns();
   try {
     const client = createClient();
-    const since = readLastSyncedAt("returns");
+    const since = sinceForPull("returns");
     let query = client.from("returns").select("id, sale_id, invoice_number, created_at, updated_at, items, idempotency_key, total").order("created_at", { ascending: false }).limit(500);
     if (since) {
       query = query.gt("updated_at", since);
@@ -202,6 +203,7 @@ export async function createReturn(
     items.push({
       product_id: line.product_id,
       name: line.name,
+      unit: line.unit,
       unit_price_minor: line.unit_price_minor,
       qty_milli: qty,
       wholesale_price_minor: line.wholesale_price_minor ?? 0,

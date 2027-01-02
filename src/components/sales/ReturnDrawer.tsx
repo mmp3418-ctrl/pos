@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { cartLineTotal, formatMinor, formatQty, QTY_UNIT } from "@/lib/pos/money";
+import { DecimalInput } from "@/components/forms/DecimalInput";
+import { cartLineTotal, formatMinor, formatQtyWithUnit, milliToQtyString, trimDecimalDisplay } from "@/lib/pos/money";
 import type { CartItem, PosInvoice } from "@/lib/pos/types";
 import { createReturn } from "@/lib/ops/returns";
 import type { SaleReturn } from "@/lib/ops/types";
+import { qtyButtonDeltaMilli, qtyInputStep } from "@/lib/products/units";
 
 type Line = CartItem & { remaining_milli: number };
 
@@ -21,6 +23,7 @@ type ReturnDrawerProps = {
 
 export function ReturnDrawer({ open, sale, lines, reprinting = false, onClose, onSaved, onReprint }: ReturnDrawerProps) {
   const [qty, setQty] = useState<Record<string, number>>({});
+  const [draftQty, setDraftQty] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -32,8 +35,14 @@ export function ReturnDrawer({ open, sale, lines, reprinting = false, onClose, o
       return;
     }
     setError(null);
-    setQty(Object.fromEntries(lines.map((line) => [line.product_id, 0])));
+    const zeros = Object.fromEntries(lines.map((line) => [line.product_id, 0]));
+    setQty(zeros);
+    setDraftQty(Object.fromEntries(lines.map((line) => [line.product_id, "0"])));
   }, [open, sale?.id, lineKey, lines]);
+
+  useEffect(() => {
+    setDraftQty(Object.fromEntries(Object.entries(qty).map(([id, milli]) => [id, trimDecimalDisplay(milliToQtyString(milli))])));
+  }, [qty]);
 
   const selected = useMemo(
     () =>
@@ -104,23 +113,40 @@ export function ReturnDrawer({ open, sale, lines, reprinting = false, onClose, o
                 <li key={line.product_id} className="surface-card p-4">
                   <p className="font-medium">{line.name}</p>
                   <p className="mt-1 text-sm tabular-nums text-zinc-600">
-                    المتبقي {formatQty(line.remaining_milli)} · سعر الوحدة {formatMinor(line.unit_price_minor)}
+                    المتبقي {formatQtyWithUnit(line.remaining_milli, line.unit)} · سعر الوحدة {formatMinor(line.unit_price_minor)}
                   </p>
                   <div className="mt-3 flex items-center gap-2">
                     <button
                       type="button"
                       className="btn-pos min-h-11 min-w-11"
                       disabled={busy || current <= 0}
-                      onClick={() => changeQty(line.product_id, line.remaining_milli, -QTY_UNIT)}
+                      onClick={() => changeQty(line.product_id, line.remaining_milli, -qtyButtonDeltaMilli(line.unit))}
                     >
                       −
                     </button>
-                    <p className="min-w-16 text-center text-base font-semibold tabular-nums">{formatQty(current)}</p>
+                    <DecimalInput
+                      aria-label={`كمية إرجاع ${line.name}`}
+                      disabled={busy}
+                      scale={3}
+                      step={qtyInputStep(line.unit)}
+                      value={draftQty[line.product_id] ?? trimDecimalDisplay(milliToQtyString(current))}
+                      onChange={(value) => setDraftQty((currentMap) => ({ ...currentMap, [line.product_id]: value }))}
+                      onCommit={(_value, minor) => {
+                        if (minor == null) {
+                          return;
+                        }
+                        setQty((currentMap) => ({
+                          ...currentMap,
+                          [line.product_id]: Math.max(0, Math.min(line.remaining_milli, minor)),
+                        }));
+                      }}
+                      className="input-app min-h-11 w-20 text-center tabular-nums"
+                    />
                     <button
                       type="button"
                       className="btn-pos min-h-11 min-w-11"
                       disabled={busy || current >= line.remaining_milli}
-                      onClick={() => changeQty(line.product_id, line.remaining_milli, QTY_UNIT)}
+                      onClick={() => changeQty(line.product_id, line.remaining_milli, qtyButtonDeltaMilli(line.unit))}
                     >
                       +
                     </button>

@@ -7,9 +7,20 @@ import { setScanTarget, subscribeScan } from "@/lib/hardware/scan-bus";
 import { loadLocalCatalog, toDraft, upsertProductFromDraft } from "@/lib/products/catalog";
 import { generateProductBarcode } from "@/lib/products/generate-barcode";
 import { normalizeBarcode } from "@/lib/products/barcode";
+import { DecimalInput } from "@/components/forms/DecimalInput";
 import type { CatalogProduct, ProductDraft, ProductFieldErrors } from "@/lib/products/types";
+import { DEFAULT_PRODUCT_UNIT, PRODUCT_UNITS, qtyInputStep } from "@/lib/products/units";
 
-const EMPTY: ProductDraft = { name: "", price: "", wholesale_price: "", stock: "", barcode: "", barcode_source: "" };
+const EMPTY: ProductDraft = {
+  name: "",
+  unit: DEFAULT_PRODUCT_UNIT,
+  price: "",
+  wholesale_price: "",
+  stock: "",
+  min_stock: "0",
+  barcode: "",
+  barcode_source: "",
+};
 
 const FIELD_CLASS = "input-app";
 
@@ -151,7 +162,7 @@ export function ProductForm({
   return (
     <section className="surface-card p-5">
       <h2 className="text-lg font-semibold">{selected ? "تعديل المنتج" : "إضافة منتج"}</h2>
-      <p className="mt-1 text-sm leading-6 text-[var(--muted)]">أدخل الاسم والسعر وسعر الجملة والكمية والباركود.</p>
+      <p className="mt-1 text-sm leading-6 text-[var(--muted)]">أدخل الاسم والوحدة والسعر وسعر الجملة والكمية والباركود. الكسور مثل 1/2 تُحوَّل عند الخروج من الحقل.</p>
       <form className="mt-5 grid gap-4" onSubmit={(event) => void onSubmit(event)}>
         <label className="grid gap-1.5">
           <span className="text-sm font-medium">اسم المنتج</span>
@@ -215,43 +226,70 @@ export function ProductForm({
           <BarcodePreview value={draft.barcode} />
         </div>
         <label className="grid gap-1.5">
+          <span className="text-sm font-medium">وحدة القياس</span>
+          <select
+            name="unit"
+            value={draft.unit}
+            onChange={(event) => update("unit", event.target.value)}
+            className={FIELD_CLASS}
+          >
+            {PRODUCT_UNITS.map((unit) => (
+              <option key={unit} value={unit}>
+                {unit}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1.5">
           <span className="text-sm font-medium">السعر</span>
-          <input
+          <DecimalInput
             name="price"
-            inputMode="decimal"
-            dir="ltr"
+            step="0.01"
+            scale={3}
             value={draft.price}
-            onChange={(event) => update("price", event.target.value)}
+            onChange={(value) => update("price", value)}
             className={`${FIELD_CLASS} text-start tabular-nums`}
             required
           />
           {errors.price ? <span className="text-sm text-red-700">{errors.price}</span> : null}
         </label>
         <label className="grid gap-1.5">
-          <span className="text-sm font-medium">سعر الجملة</span>
-          <input
+          <span className="text-sm font-medium">سعر الجملة / التكلفة</span>
+          <DecimalInput
             name="wholesale_price"
-            inputMode="decimal"
-            dir="ltr"
+            step="0.01"
+            scale={3}
             value={draft.wholesale_price}
-            onChange={(event) => update("wholesale_price", event.target.value)}
+            onChange={(value) => update("wholesale_price", value)}
             className={`${FIELD_CLASS} text-start tabular-nums`}
             required
           />
           {errors.wholesale_price ? <span className="text-sm text-red-700">{errors.wholesale_price}</span> : null}
         </label>
         <label className="grid gap-1.5">
-          <span className="text-sm font-medium">الكمية</span>
-          <input
+          <span className="text-sm font-medium">الكمية ({draft.unit})</span>
+          <DecimalInput
             name="stock"
-            inputMode="decimal"
-            dir="ltr"
+            step={qtyInputStep(draft.unit)}
+            scale={3}
             value={draft.stock}
-            onChange={(event) => update("stock", event.target.value)}
+            onChange={(value) => update("stock", value)}
             className={`${FIELD_CLASS} text-start tabular-nums`}
             required
           />
           {errors.stock ? <span className="text-sm text-red-700">{errors.stock}</span> : null}
+        </label>
+        <label className="grid gap-1.5">
+          <span className="text-sm font-medium">حد التنبيه ({draft.unit})</span>
+          <DecimalInput
+            name="min_stock"
+            step={qtyInputStep(draft.unit)}
+            scale={3}
+            value={draft.min_stock}
+            onChange={(value) => update("min_stock", value)}
+            className={`${FIELD_CLASS} text-start tabular-nums`}
+          />
+          {errors.min_stock ? <span className="text-sm text-red-700">{errors.min_stock}</span> : null}
         </label>
         {notice ? (
           <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">

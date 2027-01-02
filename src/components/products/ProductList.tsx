@@ -1,6 +1,6 @@
 "use client";
 
-import { formatMinor, formatQty } from "@/lib/pos/money";
+import { formatMinor, formatQtyWithUnit } from "@/lib/pos/money";
 import type { CatalogProduct } from "@/lib/products/types";
 
 function syncHint(status: CatalogProduct["sync_status"]): string | null {
@@ -13,7 +13,7 @@ function syncHint(status: CatalogProduct["sync_status"]): string | null {
   return null;
 }
 
-const ROW = "grid grid-cols-[minmax(7rem,1.6fr)_minmax(6rem,1.2fr)_5.5rem_5.5rem_5rem] items-center gap-2 px-2 py-3 text-start";
+const ROW = "grid grid-cols-[minmax(7rem,1.5fr)_minmax(6rem,1fr)_4.5rem_5.5rem_5.5rem_6.5rem] items-center gap-2 px-2 py-3 text-start";
 
 export function ProductList({
   products,
@@ -46,6 +46,7 @@ export function ProductList({
             <div className={`${ROW} border-b border-[var(--border)] text-xs font-medium text-[var(--muted)]`} role="row">
               <span role="columnheader">الصنف</span>
               <span role="columnheader">الباركود</span>
+              <span role="columnheader">الوحدة</span>
               <span role="columnheader">السعر</span>
               <span role="columnheader">الجملة</span>
               <span role="columnheader">الكمية</span>
@@ -68,14 +69,15 @@ export function ProductList({
                       <span className="truncate font-mono text-xs tracking-wide text-[var(--ink)]" dir="ltr" role="cell">
                         {product.barcode || "—"}
                       </span>
+                      <span role="cell">{product.unit}</span>
                       <span className="tabular-nums" role="cell">
                         {formatMinor(product.price_minor)}
                       </span>
                       <span className="tabular-nums" role="cell">
                         {formatMinor(product.wholesale_price_minor)}
                       </span>
-                      <span className="tabular-nums" role="cell">
-                        {formatQty(product.stock_milli)}
+                      <span className={`tabular-nums ${product.min_stock_milli > 0 && product.stock_milli <= product.min_stock_milli ? "text-[var(--danger)]" : ""}`} role="cell">
+                        {formatQtyWithUnit(product.stock_milli, product.unit)}
                       </span>
                     </button>
                   </li>

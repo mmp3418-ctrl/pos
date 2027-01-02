@@ -78,3 +78,33 @@ test("negative amounts are rejected", () => {
   assert.ok(result.errors.price);
   assert.ok(result.errors.stock);
 });
+
+test("arabic decimals, fractions, and liters are accepted", () => {
+  const result = validateProductDraft({
+    name: "كلور",
+    unit: "لتر",
+    price: "١٫٥",
+    wholesale_price: "1/2",
+    stock: "1 1/2",
+    min_stock: "0.25",
+  });
+  assert.deepEqual(result.errors, {});
+  assert.equal(result.product?.unit, "ليتر");
+  assert.equal(result.product?.price_minor, 1500);
+  assert.equal(result.product?.wholesale_price_minor, 500);
+  assert.equal(result.product?.stock_milli, 1500);
+  assert.equal(result.product?.min_stock_milli, 250);
+});
+
+test("zero min stock is accepted", () => {
+  const result = validateProductDraft({
+    name: "منظف",
+    unit: "قطعة",
+    price: "1",
+    wholesale_price: "1",
+    stock: "0.75",
+    min_stock: "0",
+  });
+  assert.equal(result.product?.stock_milli, 750);
+  assert.equal(result.product?.min_stock_milli, 0);
+});

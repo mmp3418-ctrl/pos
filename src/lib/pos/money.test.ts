@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { computeCartTotals, formatQty, lineTotalMinor, majorToMinor, milliToQtyString, qtyToMilli, splitCoversTotal, splitSum } from "./money.ts";
+import { computeCartTotals, formatQty, formatQtyWithUnit, lineTotalMinor, majorToMinor, milliToQtyString, minorToNumeric, qtyToMilli, splitCoversTotal, splitSum } from "./money.ts";
 
 test("money and quantity stay in integer units", () => {
   assert.equal(majorToMinor("1.250"), 1250);
@@ -9,6 +9,17 @@ test("money and quantity stay in integer units", () => {
   assert.equal(milliToQtyString(2500), "2.500");
   assert.equal(lineTotalMinor(1250, 2000), 2500);
   assert.equal(formatQty(1000, "en-US"), "1");
+});
+
+test("arabic separators and fractions convert without integer truncation", () => {
+  assert.equal(qtyToMilli("٢٫٥"), 2500);
+  assert.equal(qtyToMilli("0٫75"), 750);
+  assert.equal(qtyToMilli("1/2"), 500);
+  assert.equal(qtyToMilli("1 1/2"), 1500);
+  assert.equal(qtyToMilli("١٬٥"), 1500);
+  assert.equal(minorToNumeric(2500, 3), 2.5);
+  assert.equal(formatQtyWithUnit(2500, "ليتر", "en-US"), "2.5 ليتر");
+  assert.equal(formatQtyWithUnit(750, "ليتر", "en-US"), "0.75 ليتر");
 });
 
 test("cart totals and split payment stay in minor units", () => {

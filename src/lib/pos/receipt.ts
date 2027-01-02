@@ -1,5 +1,5 @@
 import type { CurrencyCode, StoreSettings } from "../settings/types";
-import { cartLineTotal, formatMinor, formatQty } from "./money";
+import { cartLineTotal, formatMinor, formatQtyWithUnit } from "./money";
 import {
   finalizeReceipt,
   receiptDiscountMinor,
@@ -42,6 +42,7 @@ export function samplePreviewSale(): PosInvoice {
     {
       product_id: "sample-floor",
       name: "منظف أرضيات",
+      unit: "ليتر",
       unit_price_minor: 15_000,
       qty_milli: 2_000,
       wholesale_price_minor: 12_000,
@@ -49,6 +50,7 @@ export function samplePreviewSale(): PosInvoice {
     {
       product_id: "sample-soap",
       name: "صابون سائل",
+      unit: "قطعة",
       unit_price_minor: 8_500,
       qty_milli: 1_000,
       wholesale_price_minor: 7_000,
@@ -80,7 +82,7 @@ export function buildReceipt(sale: PosInvoice, settings: StoreSettings): Receipt
   const items: ReceiptLine[] = sale.items.map((item) => {
     const line: ReceiptLine = {
       name: item.name,
-      qty: formatQty(item.qty_milli),
+      qty: formatQtyWithUnit(item.qty_milli, item.unit),
       unit: money(item.unit_price_minor, currency),
       total: money(cartLineTotal(item), currency),
     };

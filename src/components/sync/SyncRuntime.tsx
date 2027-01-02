@@ -11,11 +11,13 @@ import { pullCloudCatalog } from "@/lib/products/catalog";
 import { notifyProductsChanged } from "@/lib/products/bus";
 import { pullStoreSettings } from "@/lib/settings/rpc";
 import { listUsers } from "@/lib/settings/users";
+import { startHybridDiagnostics } from "@/lib/sync/diagnostics";
 import { reconcileCloud, startSyncEngine } from "@/lib/sync/engine";
 
 export function SyncRuntime() {
   useEffect(() => {
     const stopEngine = startSyncEngine();
+    const stopDiagnostics = startHybridDiagnostics();
     const stopLive = subscribePosRealtime((table) => {
       const run = (job: Promise<unknown>) => {
         void job.catch((error) => {
@@ -50,6 +52,7 @@ export function SyncRuntime() {
     }, "runtime");
     return () => {
       stopEngine();
+      stopDiagnostics();
       stopLive();
     };
   }, []);

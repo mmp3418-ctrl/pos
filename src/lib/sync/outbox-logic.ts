@@ -21,6 +21,19 @@ export function sortOutbox(ops: OutboxOp[]): OutboxOp[] {
   return [...ops].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.op_key.localeCompare(b.op_key));
 }
 
+export function mergePayloads(
+  current: Record<string, unknown> | null,
+  incoming: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  if (!incoming) {
+    return current;
+  }
+  if (!current) {
+    return incoming;
+  }
+  return { ...current, ...incoming };
+}
+
 export function upsertOutbox(existing: OutboxOp[], incoming: OutboxOp): OutboxOp[] {
   const current = existing.find((row) => row.op_key === incoming.op_key);
   if (!current) {
@@ -38,7 +51,7 @@ export function upsertOutbox(existing: OutboxOp[], incoming: OutboxOp): OutboxOp
             client_op_id: row.client_op_id || incoming.client_op_id,
             table_name: incoming.table_name || row.table_name,
             operation: incoming.operation || row.operation,
-            payload: incoming.payload ?? row.payload,
+            payload: mergePayloads(row.payload, incoming.payload),
             device_id: incoming.device_id || row.device_id,
             last_error: null,
             status: "pending",

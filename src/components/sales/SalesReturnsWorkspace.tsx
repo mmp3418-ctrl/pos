@@ -6,7 +6,7 @@ import { AppShell } from "@/components/nav/AppShell";
 import { useOpsLive } from "@/components/ops/useOpsLive";
 import { useShell } from "@/components/shell/ShellProvider";
 import { ReturnDrawer } from "@/components/sales/ReturnDrawer";
-import { cartLineTotal, formatMinor, formatQty } from "@/lib/pos/money";
+import { cartLineTotal, formatMinor, formatQtyWithUnit } from "@/lib/pos/money";
 import type { PosInvoice } from "@/lib/pos/types";
 import { inRange } from "@/lib/ops/dates";
 import { returnableItems } from "@/lib/ops/returns";
@@ -130,7 +130,7 @@ function SalesBody() {
                         <li key={`${sale.id}-${item.product_id}`} className="flex justify-between gap-3">
                           <span>{item.name}</span>
                           <span className="tabular-nums">
-                            {formatQty(item.qty_milli)} × {formatMinor(item.unit_price_minor)} = {formatMinor(cartLineTotal(item))}
+                            {formatQtyWithUnit(item.qty_milli, item.unit)} × {formatMinor(item.unit_price_minor)} = {formatMinor(cartLineTotal(item))}
                           </span>
                         </li>
                       ))}
@@ -185,7 +185,7 @@ function SalesBody() {
                       <li key={`${entry.id}-${item.product_id}`} className="flex justify-between gap-3">
                         <span>{item.name}</span>
                         <span className="tabular-nums">
-                          {formatQty(item.qty_milli)} · {formatMinor(cartLineTotal(item))}
+                          {formatQtyWithUnit(item.qty_milli, item.unit)} · {formatMinor(cartLineTotal(item))}
                         </span>
                       </li>
                     ))}

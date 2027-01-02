@@ -3,7 +3,7 @@ import { flushPendingOps as flushDomainOps } from "@/lib/ops/flush";
 import { loadExpenses, pullExpenses, syncExpense } from "@/lib/ops/expenses";
 import { loadReturns, pullReturns, syncReturn } from "@/lib/ops/returns";
 import { loadSalesHistory } from "@/lib/ops/sales";
-import { loadAllHeldRecords, pullHeldInvoices, syncHeldInvoice } from "@/lib/pos/held";
+import { flushPendingHeld, loadAllHeldRecords, pullHeldInvoices, syncHeldInvoice } from "@/lib/pos/held";
 import { flushPendingUsers, listUsers, readLocalUsers, syncUser } from "@/lib/settings/users";
 import { loadInvoices, syncInvoice } from "@/lib/pos/sales";
 import { flushStoreSettings, pullStoreSettings } from "@/lib/settings/rpc";
@@ -15,6 +15,7 @@ import { isOpInflight } from "@/lib/sync/track";
 import type { OutboxOp } from "@/lib/sync/types";
 
 const FLUSH_MS = 2_500;
+const PULL_MS = 10_000;
 
 let flushing = false;
 let started = false;
@@ -145,6 +146,7 @@ export async function flushAllPending(): Promise<void> {
     }
     await flushOutbox();
     await flushPendingCatalog();
+    await flushPendingHeld();
     await flushDomainOps();
     await flushStoreSettings();
     await flushPendingUsers();
@@ -186,8 +188,11 @@ export function startSyncEngine(): () => void {
       console.warn("sync engine failed", error instanceof Error ? error.name : "unknown");
     });
   };
-  const run = () => {
+  const runFlush = () => {
     ignore(flushAllPending());
+  };
+  const runReconcile = () => {
+    ignore(reconcileCloud());
   };
   const onOnline = () => {
     ignore(reconcileCloud());
@@ -200,13 +205,15 @@ export function startSyncEngine(): () => void {
   window.addEventListener("online", onOnline);
   window.addEventListener("focus", onForeground);
   document.addEventListener("visibilitychange", onForeground);
-  const timer = window.setInterval(run, FLUSH_MS);
+  const flushTimer = window.setInterval(runFlush, FLUSH_MS);
+  const pullTimer = window.setInterval(runReconcile, PULL_MS);
   ignore(reconcileCloud());
   return () => {
     started = false;
     window.removeEventListener("online", onOnline);
     window.removeEventListener("focus", onForeground);
     document.removeEventListener("visibilitychange", onForeground);
-    window.clearInterval(timer);
+    window.clearInterval(flushTimer);
+    window.clearInterval(pullTimer);
   };
 }

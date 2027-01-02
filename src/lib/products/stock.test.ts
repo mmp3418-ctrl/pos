@@ -26,7 +26,8 @@ test("a fresher local deduction is not overwritten by a stale pull", () => {
 });
 
 test("stock and quantity stay equal in the upsert payload", () => {
-  assert.deepEqual(mirroredStockQuantity("12.000"), { stock: "12.000", quantity: "12.000" });
+  assert.deepEqual(mirroredStockQuantity("12.000"), { stock: 12, quantity: 12 });
+  assert.deepEqual(mirroredStockQuantity("2.500"), { stock: 2.5, quantity: 2.5 });
 });
 
 test("the same return key never restocks twice", () => {

@@ -1,9 +1,10 @@
 import { createClient } from "@/lib/supabase/client";
 import { idbGet, idbGetAll, idbPutAll, persistStockDeduction, POS_PRODUCTS, STOCK_APPLIED } from "@/lib/pos/idb";
-import { majorToMinor, milliToQtyString, qtyToMilli } from "@/lib/pos/money";
+import { majorToMinor, minorToNumeric, qtyToMilli } from "@/lib/pos/money";
 import { notifyProductsChanged } from "@/lib/products/bus";
 import { deductStockOnce, mirroredStockQuantity, restoreStockOnce, shouldKeepLocalStock } from "@/lib/products/stock";
-import { readLastSyncedAt } from "@/lib/sync/cursor";
+import { DEFAULT_PRODUCT_UNIT, normalizeProductUnit } from "@/lib/products/units";
+import { sinceForPull } from "@/lib/sync/cursor";
 import { isLocalNewer } from "@/lib/sync/merge-list";
 import type { CartItem, PosProduct } from "@/lib/pos/types";
 
@@ -46,8 +47,8 @@ function readPriceMinor(row: Record<string, unknown>): number {
   return 0;
 }
 
-function withMirroredStock<T extends Record<string, unknown>>(row: T, stockMilli: number): T & { stock: string; quantity: string; stock_milli: number } {
-  return { ...row, ...mirroredStockQuantity(milliToQtyString(stockMilli)), stock_milli: stockMilli };
+function withMirroredStock<T extends Record<string, unknown>>(row: T, stockMilli: number): T & { stock: number; quantity: number; stock_milli: number } {
+  return { ...row, ...mirroredStockQuantity(minorToNumeric(stockMilli, 3)), stock_milli: stockMilli };
 }
 
 export function mapProductRow(row: Record<string, unknown>, pinnedIds: ReadonlySet<string>): PosProduct {
@@ -58,9 +59,15 @@ export function mapProductRow(row: Record<string, unknown>, pinnedIds: ReadonlyS
     name: asText(row.name),
     barcode: asText(row.barcode) || null,
     sku: asText(row.sku) || null,
+    unit: normalizeProductUnit(asText(row.unit) || asText(row.uom) || asText(row.unit_name)),
     sale_price_minor: readPriceMinor(row),
     wholesale_price_minor: wholesaleDirect ?? (row.wholesale_price != null && row.wholesale_price !== "" ? majorToMinor(row.wholesale_price as string | number) : 0),
     stock_milli: readStockMilli(row),
+    min_stock_milli: row.min_stock_milli != null && row.min_stock_milli !== ""
+      ? (asInteger(row.min_stock_milli) ?? qtyToMilli(row.min_stock_milli as string | number))
+      : row.min_stock != null && row.min_stock !== ""
+        ? qtyToMilli(row.min_stock as string | number)
+        : 0,
     is_pinned: row.is_pinned === true || pinnedIds.has(id),
     is_active: row.is_active !== false,
     updated_at: asText(row.updated_at) || asText(row.stock_updated_at) || undefined,
@@ -185,10 +192,11 @@ export async function fetchCloudProducts(
   pinnedIds: ReadonlySet<string>,
 ): Promise<{ rows: PosProduct[]; incremental: boolean }> {
   const client = createClient();
-  const since = readLastSyncedAt("products");
+  const since = sinceForPull("products");
   const selects = [
+    "id, name, barcode, sku, price, wholesale_price, stock, quantity, min_stock, unit, is_pinned, is_active, updated_at",
     "id, name, barcode, sku, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
-    "id, name, barcode, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
+    "id, name, barcode, price, wholesale_price, stock, quantity, unit, is_pinned, is_active, updated_at",
     "id, name, price, wholesale_price, stock, quantity, is_pinned, is_active, updated_at",
     "id, name, sale_price, wholesale_price, stock_qty, stock, quantity, is_pinned, is_active, updated_at",
   ];
@@ -227,7 +235,9 @@ export function mergeProducts(
         name: current.name || product.name,
         barcode: current.barcode ?? product.barcode,
         sku: current.sku ?? product.sku,
+        unit: current.unit || product.unit || DEFAULT_PRODUCT_UNIT,
         stock_milli: hold !== undefined ? Math.min(current.stock_milli, hold) : current.stock_milli,
+        min_stock_milli: current.min_stock_milli,
         wholesale_price_minor: current.wholesale_price_minor ?? product.wholesale_price_minor,
         updated_at: current.updated_at,
         stock_updated_at: current.stock_updated_at || current.updated_at,
@@ -240,7 +250,9 @@ export function mergeProducts(
       ...product,
       barcode: product.barcode ?? current?.barcode ?? null,
       sku: product.sku ?? current?.sku ?? null,
+      unit: product.unit || current?.unit || DEFAULT_PRODUCT_UNIT,
       stock_milli: stock,
+      min_stock_milli: product.min_stock_milli ?? current?.min_stock_milli ?? 0,
       is_pinned: product.is_pinned || current?.is_pinned === true,
     });
   }

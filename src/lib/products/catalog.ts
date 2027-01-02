@@ -1,13 +1,14 @@
 import { createClient } from "@/lib/supabase/client";
 import { newId } from "@/lib/pos/id";
 import { idbClearStores, idbDeleteMissing, idbGetAll, idbPut, POS_PRODUCTS } from "@/lib/pos/idb";
-import { majorToMinor, milliToQtyString, minorToDecimalString } from "@/lib/pos/money";
+import { majorToMinor, milliToQtyString, minorToDecimalString, minorToNumeric } from "@/lib/pos/money";
 import { asBarcodeSource, normalizeBarcode } from "@/lib/products/barcode";
 import { notifyProductsChanged } from "@/lib/products/bus";
 import { isPlaceholderProductName, normalizeProductName, validateProductDraft } from "@/lib/products/parse";
 import { mirroredStockQuantity, shouldKeepLocalStock } from "@/lib/products/stock";
 import type { CatalogProduct, ProductDraft } from "@/lib/products/types";
-import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
+import { DEFAULT_PRODUCT_UNIT, normalizeProductUnit } from "@/lib/products/units";
+import { bumpLastSyncedAt, sinceForPull, shouldWipeMissing } from "@/lib/sync/cursor";
 import { enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
 import { isLocalNewer } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
@@ -61,13 +62,15 @@ function readName(row: Record<string, unknown>, fallback: string | null): string
 
 export function toDraft(product: CatalogProduct | null): ProductDraft {
   if (!product) {
-    return { name: "", price: "", wholesale_price: "", stock: "", barcode: "", barcode_source: "" };
+    return { name: "", unit: DEFAULT_PRODUCT_UNIT, price: "", wholesale_price: "", stock: "", min_stock: "0", barcode: "", barcode_source: "" };
   }
   return {
     name: product.name,
+    unit: normalizeProductUnit(product.unit),
     price: minorToDecimalString(product.price_minor).replace(/\.?0+$/, "") || "0",
     wholesale_price: minorToDecimalString(product.wholesale_price_minor).replace(/\.?0+$/, "") || "0",
     stock: milliToQtyString(product.stock_milli).replace(/\.?0+$/, "") || "0",
+    min_stock: milliToQtyString(product.min_stock_milli).replace(/\.?0+$/, "") || "0",
     barcode: product.barcode ?? "",
     barcode_source: product.barcode_source ?? "",
   };
@@ -82,6 +85,7 @@ function toCatalog(row: Record<string, unknown>, previous?: CatalogProduct | nul
   const price = readMinorUnits(row, ["price_minor", "sale_price_minor"], ["price", "sale_price"]);
   const wholesale = readMinorUnits(row, ["wholesale_price_minor"], ["wholesale_price"]);
   const stock = readMinorUnits(row, ["stock_milli"], ["stock", "quantity", "stock_qty"]);
+  const minStock = readMinorUnits(row, ["min_stock_milli"], ["min_stock", "min_quantity"]);
   const price_minor = price ?? previous?.price_minor;
   const wholesale_price_minor = wholesale ?? previous?.wholesale_price_minor ?? 0;
   const stock_milli = stock ?? previous?.stock_milli;
@@ -95,9 +99,12 @@ function toCatalog(row: Record<string, unknown>, previous?: CatalogProduct | nul
     name,
     barcode,
     barcode_source: asBarcodeSource(row.barcode_source ?? row.source, previous?.barcode_source ?? (barcode ? "manual" : null)),
+    unit: normalizeProductUnit(asText(row.unit) || asText(row.uom) || asText(row.unit_name) || previous?.unit),
     price_minor,
     wholesale_price_minor,
     stock_milli,
+    min_stock_milli: minStock ?? previous?.min_stock_milli ?? 0,
+    is_pinned: typeof row.is_pinned === "boolean" ? row.is_pinned : Boolean(previous?.is_pinned),
     sync_status: sync === "pending" || sync === "syncing" || sync === "failed" || sync === "synced" ? sync : previous?.sync_status ?? "synced",
     last_error: typeof row.last_error === "string" ? row.last_error : previous?.last_error ?? null,
     updated_at: asText(row.stock_updated_at) || asText(row.updated_at) || previous?.updated_at || new Date().toISOString(),
@@ -105,7 +112,6 @@ function toCatalog(row: Record<string, unknown>, previous?: CatalogProduct | nul
 }
 
 function toLocalRecord(product: CatalogProduct, existing?: Record<string, unknown>): Record<string, unknown> {
-  const qty = milliToQtyString(product.stock_milli);
   return {
     ...existing,
     id: product.id,
@@ -113,12 +119,16 @@ function toLocalRecord(product: CatalogProduct, existing?: Record<string, unknow
     barcode: product.barcode ?? existing?.barcode ?? null,
     barcode_source: product.barcode_source ?? existing?.barcode_source ?? null,
     sku: existing?.sku ?? null,
+    unit: product.unit,
+    uom: product.unit,
     sale_price_minor: product.price_minor,
     price_minor: product.price_minor,
     wholesale_price_minor: product.wholesale_price_minor,
-    ...mirroredStockQuantity(qty),
+    ...mirroredStockQuantity(minorToNumeric(product.stock_milli, 3)),
     stock_milli: product.stock_milli,
-    is_pinned: existing?.is_pinned === true,
+    min_stock: minorToNumeric(product.min_stock_milli, 3),
+    min_stock_milli: product.min_stock_milli,
+    is_pinned: product.is_pinned ?? Boolean(existing?.is_pinned),
     is_active: existing?.is_active !== false,
     sync_status: product.sync_status,
     last_error: product.last_error,
@@ -156,9 +166,13 @@ export async function saveLocalCatalogProduct(product: CatalogProduct): Promise<
         name: product.name,
         barcode: product.barcode,
         barcode_source: product.barcode_source,
-        price_minor: product.price_minor,
-        wholesale_price_minor: product.wholesale_price_minor,
-        stock_milli: product.stock_milli,
+        unit: product.unit,
+        price: minorToNumeric(product.price_minor),
+        wholesale_price: minorToNumeric(product.wholesale_price_minor),
+        stock: minorToNumeric(product.stock_milli, 3),
+        quantity: minorToNumeric(product.stock_milli, 3),
+        min_stock: minorToNumeric(product.min_stock_milli, 3),
+        is_pinned: Boolean(product.is_pinned),
       },
     });
   }
@@ -167,18 +181,20 @@ export async function saveLocalCatalogProduct(product: CatalogProduct): Promise<
 }
 
 function rpcPayload(product: CatalogProduct) {
-  const price = minorToDecimalString(product.price_minor);
-  const wholesale_price = minorToDecimalString(product.wholesale_price_minor);
-  const qty = mirroredStockQuantity(milliToQtyString(product.stock_milli));
+  const qty = mirroredStockQuantity(minorToNumeric(product.stock_milli, 3));
   return {
     id: product.id,
     name: product.name,
     barcode: product.barcode,
     barcode_source: product.barcode_source,
-    price,
-    wholesale_price,
+    unit: product.unit,
+    uom: product.unit,
+    price: minorToNumeric(product.price_minor),
+    wholesale_price: minorToNumeric(product.wholesale_price_minor),
     stock: qty.stock,
     quantity: qty.quantity,
+    min_stock: minorToNumeric(product.min_stock_milli, 3),
+    is_pinned: Boolean(product.is_pinned),
   };
 }
 
@@ -203,6 +219,8 @@ async function invokeUpsert(product: CatalogProduct) {
     p_quantity: payload.quantity,
     p_barcode: payload.barcode,
     p_barcode_source: payload.barcode_source,
+    p_unit: payload.unit,
+    p_min_stock: payload.min_stock,
   });
   if (!named.error) {
     return named;
@@ -289,6 +307,12 @@ export async function syncCatalogProduct(product: CatalogProduct): Promise<Catal
           await writeLocal(failed);
           return failed;
         }
+        if (typeof working.is_pinned === "boolean") {
+          const pinResult = await createClient().from("products").update({ is_pinned: working.is_pinned }).eq("id", working.id);
+          if (pinResult.error) {
+            console.warn("product pin flag was not saved to the cloud", pinResult.error.message);
+          }
+        }
         const body = asRecord(Array.isArray(result.data) ? result.data[0] : result.data);
         const synced = toCatalog({ ...rpcPayload(working), ...(body ?? {}) }, working) ?? working;
         const saved: CatalogProduct = {
@@ -296,9 +320,12 @@ export async function syncCatalogProduct(product: CatalogProduct): Promise<Catal
           name: working.name,
           barcode: working.barcode,
           barcode_source: working.barcode_source,
+          unit: working.unit,
           price_minor: working.price_minor,
           wholesale_price_minor: working.wholesale_price_minor,
           stock_milli: working.stock_milli,
+          min_stock_milli: working.min_stock_milli,
+          is_pinned: working.is_pinned,
           sync_status: "synced",
           last_error: null,
         };
@@ -348,8 +375,10 @@ export async function flushPendingCatalog(): Promise<CatalogProduct[]> {
 
 async function fetchCloudCatalog(): Promise<{ rows: CatalogProduct[]; incremental: boolean }> {
   const client = createClient();
-  const since = readLastSyncedAt("products");
+  const since = sinceForPull("products");
   const selects = [
+    "id, name, price, wholesale_price, stock, quantity, min_stock, unit, barcode, barcode_source, updated_at",
+    "id, name, price, wholesale_price, stock, quantity, barcode, barcode_source, unit, updated_at",
     "id, name, price, wholesale_price, stock, quantity, barcode, barcode_source, updated_at",
     "id, name, price, wholesale_price, stock, quantity, barcode, updated_at",
     "id, name, price, wholesale_price, stock, quantity, updated_at",
@@ -385,6 +414,8 @@ async function fetchCloudCatalog(): Promise<{ rows: CatalogProduct[]; incrementa
 async function fetchCloudCatalogFull(): Promise<{ rows: CatalogProduct[]; incremental: boolean }> {
   const client = createClient();
   const selects = [
+    "id, name, price, wholesale_price, stock, quantity, min_stock, unit, barcode, barcode_source, updated_at",
+    "id, name, price, wholesale_price, stock, quantity, barcode, barcode_source, unit, updated_at",
     "id, name, price, wholesale_price, stock, quantity, barcode, barcode_source, updated_at",
     "id, name, price, wholesale_price, stock, quantity, barcode, updated_at",
     "id, name, price, wholesale_price, stock, quantity, updated_at",
@@ -423,7 +454,9 @@ export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[], 
         name: current.name && !isPlaceholderProductName(current.name) ? current.name : product.name,
         barcode: current.barcode ?? product.barcode,
         barcode_source: current.barcode_source ?? product.barcode_source,
+        unit: current.unit || product.unit,
         stock_milli: current.stock_milli,
+        min_stock_milli: current.min_stock_milli,
         updated_at: current.updated_at,
         wholesale_price_minor: current.wholesale_price_minor,
         price_minor: current.price_minor,
@@ -438,7 +471,9 @@ export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[], 
       name,
       barcode: product.barcode ?? current?.barcode ?? null,
       barcode_source: product.barcode_source ?? current?.barcode_source ?? null,
+      unit: product.unit || current?.unit || DEFAULT_PRODUCT_UNIT,
       stock_milli: product.stock_milli,
+      min_stock_milli: product.min_stock_milli ?? current?.min_stock_milli ?? 0,
       price_minor: product.price_minor,
       wholesale_price_minor: product.wholesale_price_minor,
       sync_status: "synced",
@@ -531,9 +566,11 @@ export async function upsertProductFromDraft(
     name: parsed.product.name,
     barcode,
     barcode_source: parsed.product.barcode_source,
+    unit: parsed.product.unit,
     price_minor: parsed.product.price_minor,
     wholesale_price_minor: parsed.product.wholesale_price_minor,
     stock_milli: parsed.product.stock_milli,
+    min_stock_milli: parsed.product.min_stock_milli,
     sync_status: "pending",
     last_error: null,
     updated_at: now,

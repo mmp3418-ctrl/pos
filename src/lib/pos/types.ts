@@ -5,9 +5,11 @@ export type PosProduct = {
   name: string;
   barcode: string | null;
   sku: string | null;
+  unit: string;
   sale_price_minor: number;
   wholesale_price_minor?: number;
   stock_milli: number;
+  min_stock_milli: number;
   is_pinned: boolean;
   is_active: boolean;
   updated_at?: string;
@@ -17,6 +19,7 @@ export type PosProduct = {
 export type CartItem = {
   product_id: string;
   name: string;
+  unit: string;
   unit_price_minor: number;
   qty_milli: number;
   wholesale_price_minor?: number;

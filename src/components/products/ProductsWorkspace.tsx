@@ -14,6 +14,7 @@ import {
   subscribeCatalogRealtime,
 } from "@/lib/products/catalog";
 import type { CatalogProduct } from "@/lib/products/types";
+import { PRODUCT_UNITS } from "@/lib/products/units";
 import { subscribeOperationalReset } from "@/lib/sync/reset-local";
 
 const FLUSH_MS = 2_500;
@@ -24,6 +25,7 @@ function ProductsBody() {
   const [selected, setSelected] = useState<CatalogProduct | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [unitFilter, setUnitFilter] = useState("");
 
   const refresh = useCallback(async () => {
     const local = await loadLocalCatalog();
@@ -99,6 +101,9 @@ function ProductsBody() {
   }
 
   const visible = products.filter((product) => {
+    if (unitFilter && product.unit !== unitFilter) {
+      return false;
+    }
     const query = shell.query.trim();
     if (!query) {
       return true;
@@ -107,14 +112,36 @@ function ProductsBody() {
     return (
       product.name.includes(query) ||
       product.name.toLowerCase().includes(needle) ||
+      product.unit.includes(query) ||
       (product.barcode ?? "").toLowerCase().includes(needle)
     );
   });
 
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <ProductForm selected={selected} onSaved={onSaved} onClear={() => setSelected(null)} />
-      <ProductList products={visible} selectedId={selected?.id ?? null} loading={loading} error={error} onEdit={setSelected} />
+    <div className="grid gap-4">
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={unitFilter === "" ? "btn-pos-primary min-h-9 px-3 text-sm" : "btn-pos min-h-9 px-3 text-sm"}
+          onClick={() => setUnitFilter("")}
+        >
+          كل الوحدات
+        </button>
+        {PRODUCT_UNITS.map((unit) => (
+          <button
+            key={unit}
+            type="button"
+            className={unitFilter === unit ? "btn-pos-primary min-h-9 px-3 text-sm" : "btn-pos min-h-9 px-3 text-sm"}
+            onClick={() => setUnitFilter(unit)}
+          >
+            {unit}
+          </button>
+        ))}
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <ProductForm selected={selected} onSaved={onSaved} onClear={() => setSelected(null)} />
+        <ProductList products={visible} selectedId={selected?.id ?? null} loading={loading} error={error} onEdit={setSelected} />
+      </div>
     </div>
   );
 }

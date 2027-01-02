@@ -1,3 +1,5 @@
+import { noteCacheRead } from "@/lib/sync/cache-hits";
+
 const DB_NAME = "manzuma-pos";
 const DB_VERSION = 6;
 export const POS_PRODUCTS = "products";
@@ -81,7 +83,11 @@ export async function idbGet<T>(store: StoreName, id: string): Promise<T | undef
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, "readonly");
     const request = tx.objectStore(store).get(id);
-    request.onsuccess = () => resolve(request.result as T | undefined);
+    request.onsuccess = () => {
+      const value = request.result as T | undefined;
+      noteCacheRead(store, value === undefined ? 0 : 1);
+      resolve(value);
+    };
     request.onerror = () => reject(request.error ?? new Error("تعذر القراءة المحلية."));
   });
 }
@@ -91,7 +97,11 @@ export async function idbGetAll<T>(store: StoreName): Promise<T[]> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, "readonly");
     const request = tx.objectStore(store).getAll();
-    request.onsuccess = () => resolve((request.result as T[]) ?? []);
+    request.onsuccess = () => {
+      const rows = (request.result as T[]) ?? [];
+      noteCacheRead(store, rows.length);
+      resolve(rows);
+    };
     request.onerror = () => reject(request.error ?? new Error("تعذر القراءة المحلية."));
   });
 }

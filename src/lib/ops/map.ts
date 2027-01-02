@@ -46,6 +46,7 @@ export function mapCartItem(row: unknown): CartItem | null {
   return {
     product_id,
     name: asText(body.name),
+    unit: asText(body.unit) || "قطعة",
     unit_price_minor: asMinorField(body.unit_price_minor) ?? asMajorMoney(body.unit_price ?? body.price),
     qty_milli: asMinorField(body.qty_milli) ?? asMajorQty(body.qty ?? body.quantity),
     wholesale_price_minor: asMinorField(body.wholesale_price_minor) ?? asMajorMoney(body.wholesale_price),

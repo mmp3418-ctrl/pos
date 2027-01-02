@@ -128,6 +128,11 @@ body {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--shell-border));
 }
 
+.connection-chip.online {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 40%, var(--shell-border));
+}
+
 .app-body {
   flex: 1;
   min-height: 0;

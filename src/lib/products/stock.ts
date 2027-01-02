@@ -82,6 +82,7 @@ export function restoreStockOnce<T extends StockRecord>(
   };
 }
 
-export function mirroredStockQuantity(value: string): { stock: string; quantity: string } {
-  return { stock: value, quantity: value };
+export function mirroredStockQuantity(value: string | number): { stock: number; quantity: number } {
+  const numeric = typeof value === "number" ? value : Number(value);
+  return { stock: numeric, quantity: numeric };
 }

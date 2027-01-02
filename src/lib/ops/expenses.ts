@@ -4,7 +4,7 @@ import { idbClearStores, idbDeleteMissing, idbGetAll, idbPut, POS_EXPENSES } fro
 import { invokePayloadRpc } from "@/lib/ops/rpc";
 import type { ExpenseCategory, StoreExpense } from "@/lib/ops/types";
 import { createClient } from "@/lib/supabase/client";
-import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
+import { bumpLastSyncedAt, sinceForPull, shouldWipeMissing } from "@/lib/sync/cursor";
 import { enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
 import { mergeRemoteRecords } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
@@ -128,7 +128,7 @@ export async function pullExpenses(): Promise<StoreExpense[]> {
   const local = await loadExpenses();
   try {
     const client = createClient();
-    const since = readLastSyncedAt("expenses");
+    const since = sinceForPull("expenses");
     let query = client.from("expenses").select("id, title, category, amount, occurred_on, notes, created_at, updated_at, idempotency_key").order("created_at", { ascending: false }).limit(500);
     if (since) {
       query = query.gt("updated_at", since);

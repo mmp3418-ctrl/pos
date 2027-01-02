@@ -1,7 +1,7 @@
 "use client";
 
 import type { PosProduct } from "@/lib/pos/types";
-import { formatMinor, formatQty } from "@/lib/pos/money";
+import { formatMinor, formatQtyWithUnit } from "@/lib/pos/money";
 
 type PinnedStripProps = {
   products: PosProduct[];
@@ -27,7 +27,7 @@ export function PinnedStrip({ products, disabled, onAdd, onUnpin }: PinnedStripP
                     disabled={disabled || !product.is_active || product.stock_milli <= 0}
                     onClick={() => onAdd(product)}
                     className="min-h-9 max-w-48 truncate px-2 text-start text-sm font-medium disabled:opacity-50"
-                    title={`${product.name} · ${formatMinor(product.sale_price_minor)} · المتاح ${formatQty(product.stock_milli)}`}
+                    title={`${product.name} · ${formatMinor(product.sale_price_minor)} · المتاح ${formatQtyWithUnit(product.stock_milli, product.unit)}`}
                   >
                     {product.name}
                   </button>

@@ -32,12 +32,12 @@ export function subscribeSyncStatus(onChange: () => void): () => void {
   return () => window.removeEventListener(SYNC_STATUS_EVENT, onChange);
 }
 
-export function syncChipLabel(online: boolean, pending: number, busy: boolean): { label: string; tone: "local" | "syncing" } | null {
+export function syncChipLabel(online: boolean, pending: number, busy: boolean): { label: string; tone: "local" | "syncing" | "online" } {
   if (busy || (online && pending > 0)) {
     return { label: "جاري المزامنة", tone: "syncing" };
   }
-  if (!online || pending > 0) {
-    return { label: "وضع محلي", tone: "local" };
+  if (!online) {
+    return { label: "محلي", tone: "local" };
   }
-  return null;
+  return { label: "متصل", tone: "online" };
 }

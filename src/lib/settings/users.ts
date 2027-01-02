@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { mapStaffUser } from "@/lib/settings/map";
 import { ALL_PAGE_KEYS, defaultPermissionsForRole, normalizePermissions, type PageKey } from "@/lib/settings/permissions";
 import type { StaffRole, StaffUser } from "@/lib/settings/types";
-import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
+import { bumpLastSyncedAt, sinceForPull, shouldWipeMissing } from "@/lib/sync/cursor";
 import { enqueueOp } from "@/lib/sync/outbox";
 import { withOutbox } from "@/lib/sync/track";
 
@@ -104,7 +104,7 @@ export async function listUsers(): Promise<StaffUser[]> {
   const local = readLocalUsers();
   try {
     const client = createClient();
-    const since = readLastSyncedAt("pos_users");
+    const since = sinceForPull("pos_users");
     let tableQuery = client.from("pos_users").select("*");
     if (since) {
       tableQuery = tableQuery.gt("updated_at", since);

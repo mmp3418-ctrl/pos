@@ -15,12 +15,14 @@ export function parseCartItem(value: unknown): CartItem | null {
   const name = typeof row.name === "string" ? row.name.trim() : "";
   const unit_price_minor = typeof row.unit_price_minor === "number" && Number.isInteger(row.unit_price_minor) ? row.unit_price_minor : null;
   const qty_milli = typeof row.qty_milli === "number" && Number.isInteger(row.qty_milli) ? row.qty_milli : null;
+  const unit = typeof row.unit === "string" && row.unit.trim() ? row.unit.trim() : "قطعة";
   if (!product_id || !name || unit_price_minor == null || unit_price_minor < 0 || qty_milli == null || qty_milli <= 0) {
     return null;
   }
   return {
     product_id,
     name,
+    unit,
     unit_price_minor,
     qty_milli,
     wholesale_price_minor:

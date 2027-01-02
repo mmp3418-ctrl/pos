@@ -1,7 +1,7 @@
 "use client";
 
 import type { PosProduct } from "@/lib/pos/types";
-import { formatMinor, formatQty } from "@/lib/pos/money";
+import { formatMinor, formatQtyWithUnit } from "@/lib/pos/money";
 
 type ProductGridProps = {
   products: PosProduct[];
@@ -57,8 +57,9 @@ export function ProductGrid({
                   className="min-h-16 flex-1 text-start disabled:opacity-50"
                 >
                   <p className="text-sm font-semibold leading-6 text-[var(--ink)]">{product.name}</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">{product.unit}</p>
                   <p className="mt-1 font-medium tabular-nums">{formatMinor(product.sale_price_minor)}</p>
-                  <p className="mt-1 text-xs tabular-nums text-[var(--muted)]">المتوفر: {formatQty(product.stock_milli)}</p>
+                  <p className="mt-1 text-xs tabular-nums text-[var(--muted)]">المتوفر: {formatQtyWithUnit(product.stock_milli, product.unit)}</p>
                 </button>
                 <button
                   type="button"

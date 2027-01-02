@@ -4,7 +4,7 @@ import { rpcErrorMessage, rpcSucceeded, unwrapRpc } from "@/lib/auth/rpc-envelop
 import { mapStoreSettingsRow, settingsPayload } from "@/lib/settings/map";
 import { readStoreSettings, writeStoreSettings } from "@/lib/settings/storage";
 import type { StoreSettings } from "@/lib/settings/types";
-import { bumpLastSyncedAt, readLastSyncedAt } from "@/lib/sync/cursor";
+import { bumpLastSyncedAt, sinceForPull } from "@/lib/sync/cursor";
 import { withOutbox } from "@/lib/sync/track";
 
 function isMissingRpc(error: { message?: string; code?: string } | null, functionName: string): boolean {
@@ -22,7 +22,7 @@ export async function pullStoreSettings(): Promise<StoreSettings> {
   const local = readStoreSettings();
   try {
     const client = createClient();
-    const since = readLastSyncedAt("store_settings");
+    const since = sinceForPull("store_settings");
     let query = client.from("store_settings").select("*").limit(1);
     if (since) {
       query = query.gt("updated_at", since);

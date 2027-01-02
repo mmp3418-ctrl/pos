@@ -16,6 +16,14 @@ export function toWesternDigits(value: string): string {
   });
 }
 
+export function normalizeNumericText(value: string): string {
+  return toWesternDigits(value)
+    .replace(/[٫٬,]/g, ".")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function divRoundHalfUp(numerator: number, denominator: number): number {
   if (!Number.isInteger(numerator) || !Number.isInteger(denominator) || denominator <= 0) {
     throw new Error("Money math requires integer units.");
@@ -25,33 +33,109 @@ function divRoundHalfUp(numerator: number, denominator: number): number {
   return sign * Math.trunc((absolute + Math.trunc(denominator / 2)) / denominator);
 }
 
+function digitsToInt(value: string): number {
+  let total = 0;
+  for (const char of value) {
+    const digit = char.charCodeAt(0) - 48;
+    if (digit < 0 || digit > 9) {
+      return Number.NaN;
+    }
+    total = total * 10 + digit;
+  }
+  return total;
+}
+
+function decimalToMinor(unsigned: string, scale: number): number | null {
+  if (!/^\d+(\.\d*)?$/.test(unsigned)) {
+    return null;
+  }
+  const [wholePart, fractionPart = ""] = unsigned.split(".");
+  const factor = 10 ** scale;
+  const whole = digitsToInt(wholePart || "0");
+  if (!Number.isInteger(whole)) {
+    return null;
+  }
+  const padded = `${fractionPart}${"0".repeat(scale)}`;
+  const kept = padded.slice(0, scale);
+  const remainder = fractionPart.slice(scale);
+  let fraction = digitsToInt(kept || "0");
+  if (!Number.isInteger(fraction)) {
+    return null;
+  }
+  if (remainder !== "" && remainder.charCodeAt(0) >= 53) {
+    fraction += 1;
+  }
+  return whole * factor + fraction;
+}
+
+function fractionToMinor(unsigned: string, scale: number): number | null {
+  const mixed = unsigned.match(/^(\d+(?:\.\d+)?)\s+(\d+)\s*\/\s*(\d+)$/);
+  if (mixed?.[1] && mixed[2] && mixed[3]) {
+    const wholeMinor = decimalToMinor(mixed[1], scale);
+    const numerator = digitsToInt(mixed[2]);
+    const denominator = digitsToInt(mixed[3]);
+    if (wholeMinor == null || !Number.isInteger(numerator) || !Number.isInteger(denominator) || denominator <= 0) {
+      return null;
+    }
+    return wholeMinor + divRoundHalfUp(numerator * 10 ** scale, denominator);
+  }
+  const simple = unsigned.match(/^(\d+)\s*\/\s*(\d+)$/);
+  if (simple?.[1] && simple[2]) {
+    const numerator = digitsToInt(simple[1]);
+    const denominator = digitsToInt(simple[2]);
+    if (!Number.isInteger(numerator) || !Number.isInteger(denominator) || denominator <= 0) {
+      return null;
+    }
+    return divRoundHalfUp(numerator * 10 ** scale, denominator);
+  }
+  return null;
+}
+
+function unsignedToMinor(unsigned: string, scale: number): number | null {
+  return fractionToMinor(unsigned, scale) ?? decimalToMinor(unsigned, scale);
+}
+
 export function majorToMinor(value: string | number, scale = CURRENCY_SCALE): number {
-  const normalized = toWesternDigits(String(value)).trim().replace(",", ".");
+  const normalized = normalizeNumericText(String(value));
   if (!normalized) {
     return 0;
   }
   const negative = normalized.startsWith("-");
-  const unsigned = negative ? normalized.slice(1) : normalized;
-  const [wholePart, fractionPart = ""] = unsigned.split(".");
-  const whole = Number.parseInt(wholePart || "0", 10);
-  const fraction = Number.parseInt(fractionPart.padEnd(scale, "0").slice(0, scale) || "0", 10);
-  const minor = whole * 10 ** scale + fraction;
+  const unsigned = negative ? normalized.slice(1).trim() : normalized;
+  const minor = unsignedToMinor(unsigned, scale);
+  if (minor == null || !Number.isFinite(minor)) {
+    return 0;
+  }
   return negative ? -minor : minor;
 }
 
 export function parseDecimalInput(raw: string, scale: number): number | null {
-  const normalized = toWesternDigits(raw).trim().replace(",", ".");
+  const normalized = normalizeNumericText(raw);
   if (!normalized) {
     return 0;
   }
-  if (!/^\d+(\.\d+)?$/.test(normalized)) {
+  if (normalized.startsWith("-")) {
     return null;
   }
-  const fraction = normalized.split(".")[1] ?? "";
-  if (fraction.length > scale) {
-    return null;
+  return unsignedToMinor(normalized, scale);
+}
+
+export function parseNumericToMinor(
+  raw: string,
+  scale: number,
+): { ok: true; minor: number; display: string } | { ok: false; empty: boolean } {
+  const normalized = normalizeNumericText(raw);
+  if (!normalized) {
+    return { ok: false, empty: true };
   }
-  return majorToMinor(normalized, scale);
+  if (normalized.startsWith("-")) {
+    return { ok: false, empty: false };
+  }
+  const minor = unsignedToMinor(normalized, scale);
+  if (minor == null || minor < 0 || !Number.isInteger(minor)) {
+    return { ok: false, empty: false };
+  }
+  return { ok: true, minor, display: trimDecimalDisplay(minorToDecimalString(minor, scale)) };
 }
 
 export function minorToDecimalString(amountMinor: number, scale = CURRENCY_SCALE): string {
@@ -64,6 +148,17 @@ export function minorToDecimalString(amountMinor: number, scale = CURRENCY_SCALE
   const whole = Math.trunc(absolute / factor);
   const fraction = String(absolute % factor).padStart(scale, "0");
   return scale === 0 ? `${sign}${whole}` : `${sign}${whole}.${fraction}`;
+}
+
+export function minorToNumeric(amountMinor: number, scale = CURRENCY_SCALE): number {
+  return Number(minorToDecimalString(amountMinor, scale));
+}
+
+export function trimDecimalDisplay(value: string): string {
+  if (!value.includes(".")) {
+    return value;
+  }
+  return value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "") || "0";
 }
 
 export function qtyToMilli(value: string | number): number {
@@ -79,9 +174,9 @@ export function lineTotalMinor(unitPriceMinor: number, qtyMilli: number): number
 }
 
 export function formatMinor(amountMinor: number, locale = "ar-LY"): string {
-  const major = Number(minorToDecimalString(amountMinor));
+  const major = minorToNumeric(amountMinor);
   return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: CURRENCY_SCALE,
+    minimumFractionDigits: 2,
     maximumFractionDigits: CURRENCY_SCALE,
   }).format(major);
 }
@@ -92,6 +187,12 @@ export function formatQty(qtyMilli: number, locale = "ar-LY"): string {
     minimumFractionDigits: 0,
     maximumFractionDigits: QTY_SCALE,
   }).format(major);
+}
+
+export function formatQtyWithUnit(qtyMilli: number, unit?: string | null, locale = "ar-LY"): string {
+  const qty = formatQty(qtyMilli, locale);
+  const label = unit?.trim();
+  return label ? `${qty} ${label}` : qty;
 }
 
 export function cartLineTotal(item: { unit_price_minor: number; qty_milli: number }): number {

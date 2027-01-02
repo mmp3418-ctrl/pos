@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { splitCoversTotal, splitSum } from "@/lib/pos/money";
+import { DecimalInput } from "@/components/forms/DecimalInput";
 import { CURRENCY_SCALE, formatMinor, parseDecimalInput } from "@/lib/pos/money";
 import type { SplitTender } from "@/lib/pos/types";
 
@@ -63,15 +64,15 @@ export function SplitPaymentDrawer({ open, totalMinor, pending, onClose, onConfi
         <div className="mt-4 grid gap-3">
           <label className="text-sm">
             <span className="mb-1.5 block font-medium">نقداً</span>
-            <input dir="ltr" inputMode="decimal" value={cash} onChange={(event) => setCash(event.target.value)} className="min-h-11 w-full rounded-xl border border-zinc-300 px-3 tabular-nums outline-none focus:ring-2 focus:ring-zinc-900" />
+            <DecimalInput dir="ltr" step="0.01" scale={CURRENCY_SCALE} value={cash} onChange={setCash} className="min-h-11 w-full rounded-xl border border-zinc-300 px-3 tabular-nums outline-none focus:ring-2 focus:ring-zinc-900" />
           </label>
           <label className="text-sm">
             <span className="mb-1.5 block font-medium">بطاقة</span>
-            <input dir="ltr" inputMode="decimal" value={card} onChange={(event) => setCard(event.target.value)} className="min-h-11 w-full rounded-xl border border-zinc-300 px-3 tabular-nums outline-none focus:ring-2 focus:ring-zinc-900" />
+            <DecimalInput dir="ltr" step="0.01" scale={CURRENCY_SCALE} value={card} onChange={setCard} className="min-h-11 w-full rounded-xl border border-zinc-300 px-3 tabular-nums outline-none focus:ring-2 focus:ring-zinc-900" />
           </label>
           <label className="text-sm">
             <span className="mb-1.5 block font-medium">تحويل</span>
-            <input dir="ltr" inputMode="decimal" value={transfer} onChange={(event) => setTransfer(event.target.value)} className="min-h-11 w-full rounded-xl border border-zinc-300 px-3 tabular-nums outline-none focus:ring-2 focus:ring-zinc-900" />
+            <DecimalInput dir="ltr" step="0.01" scale={CURRENCY_SCALE} value={transfer} onChange={setTransfer} className="min-h-11 w-full rounded-xl border border-zinc-300 px-3 tabular-nums outline-none focus:ring-2 focus:ring-zinc-900" />
           </label>
         </div>
         <p className="mt-3 font-medium tabular-nums">المتبقي: {formatMinor(remaining)}</p>

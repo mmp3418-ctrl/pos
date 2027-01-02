@@ -45,9 +45,6 @@ export function ConnectionPill() {
   }, []);
 
   const chip = syncChipLabel(online, pending, flushing);
-  if (!chip) {
-    return null;
-  }
 
   return (
     <span className={`connection-chip ${chip.tone}`} role="status">

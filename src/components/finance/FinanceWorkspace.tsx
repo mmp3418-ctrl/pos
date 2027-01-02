@@ -10,6 +10,7 @@ import { inRange, occurredOnInRange, toDateInput } from "@/lib/ops/dates";
 import { createExpense } from "@/lib/ops/expenses";
 import { financeTotals } from "@/lib/ops/metrics";
 import { EXPENSE_CATEGORIES, type ExpenseCategory } from "@/lib/ops/types";
+import { DecimalInput } from "@/components/forms/DecimalInput";
 import { formatMinor } from "@/lib/pos/money";
 
 function formatWhen(iso: string): string {
@@ -144,14 +145,15 @@ function FinanceBody() {
           </label>
           <label className="mt-3 block text-sm font-medium">
             المبلغ
-            <input
+            <DecimalInput
               required
               name="amount"
-              inputMode="decimal"
+              step="0.01"
+              scale={3}
               value={amount}
-              onChange={(event) => setAmount(event.target.value)}
+              onChange={setAmount}
               className="input-app mt-1 tabular-nums"
-              placeholder="0.000"
+              placeholder="0.00"
             />
           </label>
           <label className="mt-3 block text-sm font-medium">

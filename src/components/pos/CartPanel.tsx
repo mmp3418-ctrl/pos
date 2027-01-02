@@ -1,8 +1,11 @@
 "use client";
 
-import { cartLineTotal } from "@/lib/pos/money";
-import { formatMinor, formatQty } from "@/lib/pos/money";
+import { useEffect, useState } from "react";
+
+import { DecimalInput } from "@/components/forms/DecimalInput";
+import { cartLineTotal, formatMinor, formatQtyWithUnit, milliToQtyString, trimDecimalDisplay } from "@/lib/pos/money";
 import type { CartItem, CartTotals } from "@/lib/pos/types";
+import { qtyButtonDeltaMilli, qtyInputStep } from "@/lib/products/units";
 
 type CartPanelProps = {
   items: CartItem[];
@@ -11,6 +14,7 @@ type CartPanelProps = {
   heldCount: number;
   notice: string | null;
   onQty: (productId: string, deltaMilli: number) => void;
+  onSetQty: (productId: string, qtyMilli: number) => void;
   onRemove: (productId: string) => void;
   onCash: () => void;
   onCard: () => void;
@@ -28,6 +32,7 @@ export function CartPanel({
   heldCount,
   notice,
   onQty,
+  onSetQty,
   onRemove,
   onCash,
   onCard,
@@ -39,6 +44,11 @@ export function CartPanel({
 }: CartPanelProps) {
   const empty = items.length === 0;
   const payDisabled = busy || empty;
+  const [draftQty, setDraftQty] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setDraftQty(Object.fromEntries(items.map((item) => [item.product_id, trimDecimalDisplay(milliToQtyString(item.qty_milli))])));
+  }, [items]);
 
   return (
     <aside className="flex h-full min-h-0 w-full flex-col border-[var(--border)] bg-[var(--card)] md:border-s">
@@ -63,24 +73,39 @@ export function CartPanel({
                   حذف
                 </button>
               </div>
-              <p className="mt-2 text-sm tabular-nums text-[var(--muted)]">سعر الوحدة: {formatMinor(item.unit_price_minor)}</p>
+              <p className="mt-2 text-sm tabular-nums text-[var(--muted)]">
+                سعر الوحدة: {formatMinor(item.unit_price_minor)} · {formatQtyWithUnit(item.qty_milli, item.unit)}
+              </p>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     aria-label="إنقاص الكمية"
                     disabled={busy}
-                    onClick={() => onQty(item.product_id, -1000)}
+                    onClick={() => onQty(item.product_id, -qtyButtonDeltaMilli(item.unit))}
                     className="grid size-11 place-items-center rounded-xl border border-[var(--border)] text-lg disabled:opacity-50"
                   >
                     −
                   </button>
-                  <span className="min-w-14 text-center text-base font-medium tabular-nums">{formatQty(item.qty_milli)}</span>
+                  <DecimalInput
+                    aria-label={`كمية ${item.name}`}
+                    disabled={busy}
+                    scale={3}
+                    step={qtyInputStep(item.unit)}
+                    value={draftQty[item.product_id] ?? trimDecimalDisplay(milliToQtyString(item.qty_milli))}
+                    onChange={(value) => setDraftQty((current) => ({ ...current, [item.product_id]: value }))}
+                    onCommit={(_value, minor) => {
+                      if (minor != null) {
+                        onSetQty(item.product_id, minor);
+                      }
+                    }}
+                    className="input-app min-h-11 w-20 text-center tabular-nums"
+                  />
                   <button
                     type="button"
                     aria-label="زيادة الكمية"
                     disabled={busy}
-                    onClick={() => onQty(item.product_id, 1000)}
+                    onClick={() => onQty(item.product_id, qtyButtonDeltaMilli(item.unit))}
                     className="grid size-11 place-items-center rounded-xl border border-[var(--border)] text-lg disabled:opacity-50"
                   >
                     +

@@ -174,6 +174,7 @@ export function useOpsLive() {
         return {
           ...item,
           name: item.name || product.name,
+          unit: item.unit || product.unit || "قطعة",
           wholesale_price_minor: (item.wholesale_price_minor ?? 0) > 0 ? item.wholesale_price_minor : product.wholesale_price_minor ?? 0,
         };
       }),

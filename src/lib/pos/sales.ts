@@ -4,7 +4,7 @@ import { computeCartTotals, cartLineTotal } from "@/lib/pos/money";
 import { idbGetAll, idbPut, POS_INVOICES } from "@/lib/pos/idb";
 import { newId } from "@/lib/pos/id";
 import { nextInvoiceNumber } from "@/lib/pos/sequence";
-import { milliToQtyString, minorToDecimalString } from "@/lib/pos/money";
+import { minorToNumeric } from "@/lib/pos/money";
 import type { CartItem, PaymentMethod, PosInvoice, SplitTender } from "@/lib/pos/types";
 import { enqueueOp } from "@/lib/sync/outbox";
 import { withOutbox } from "@/lib/sync/track";
@@ -80,20 +80,21 @@ function salePayload(invoice: PosInvoice) {
     storeName: store_name,
     payment_method: invoice.payment_method,
     created_at: invoice.created_at,
-    subtotal: minorToDecimalString(invoice.subtotal_minor),
-    total: minorToDecimalString(invoice.total_minor),
-    paid_amount: minorToDecimalString(invoice.paid_minor),
-    cash_paid: invoice.split ? minorToDecimalString(invoice.split.cash_minor) : invoice.payment_method === "cash" ? minorToDecimalString(invoice.paid_minor) : "0.000",
-    card_paid: invoice.split ? minorToDecimalString(invoice.split.card_minor) : invoice.payment_method === "card" ? minorToDecimalString(invoice.paid_minor) : "0.000",
-    transfer_paid: invoice.split ? minorToDecimalString(invoice.split.transfer_minor) : invoice.payment_method === "transfer" ? minorToDecimalString(invoice.paid_minor) : "0.000",
+    subtotal: minorToNumeric(invoice.subtotal_minor),
+    total: minorToNumeric(invoice.total_minor),
+    paid_amount: minorToNumeric(invoice.paid_minor),
+    cash_paid: invoice.split ? minorToNumeric(invoice.split.cash_minor) : invoice.payment_method === "cash" ? minorToNumeric(invoice.paid_minor) : 0,
+    card_paid: invoice.split ? minorToNumeric(invoice.split.card_minor) : invoice.payment_method === "card" ? minorToNumeric(invoice.paid_minor) : 0,
+    transfer_paid: invoice.split ? minorToNumeric(invoice.split.transfer_minor) : invoice.payment_method === "transfer" ? minorToNumeric(invoice.paid_minor) : 0,
     items: invoice.items.map((item) => ({
       product_id: item.product_id,
       name: item.name,
-      qty: milliToQtyString(item.qty_milli),
-      quantity: milliToQtyString(item.qty_milli),
-      unit_price: minorToDecimalString(item.unit_price_minor),
-      wholesale_price: minorToDecimalString(item.wholesale_price_minor ?? 0),
-      line_total: minorToDecimalString(cartLineTotal(item)),
+      unit: item.unit,
+      qty: minorToNumeric(item.qty_milli, 3),
+      quantity: minorToNumeric(item.qty_milli, 3),
+      unit_price: minorToNumeric(item.unit_price_minor),
+      wholesale_price: minorToNumeric(item.wholesale_price_minor ?? 0),
+      line_total: minorToNumeric(cartLineTotal(item)),
     })),
   };
 }

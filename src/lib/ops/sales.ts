@@ -3,7 +3,7 @@ import { idbClearStores, idbDeleteMissing, POS_INVOICES } from "@/lib/pos/idb";
 import { loadInvoices, saveInvoice } from "@/lib/pos/sales";
 import type { PosInvoice } from "@/lib/pos/types";
 import { mapSaleRow } from "@/lib/ops/map";
-import { bumpLastSyncedAt, readLastSyncedAt, shouldWipeMissing } from "@/lib/sync/cursor";
+import { bumpLastSyncedAt, sinceForPull, shouldWipeMissing } from "@/lib/sync/cursor";
 import { hasPendingKind } from "@/lib/sync/outbox";
 
 function richerItems(local: PosInvoice, remote: PosInvoice): boolean {
@@ -46,7 +46,7 @@ function mergeSales(local: PosInvoice[], remote: PosInvoice[], wipeMissing = fal
 
 async function fetchCloudSales(): Promise<{ rows: PosInvoice[]; incremental: boolean }> {
   const client = createClient();
-  const since = readLastSyncedAt("sales");
+  const since = sinceForPull("sales");
   const selects = [
     "id, invoice_number, created_at, updated_at, payment_method, total, subtotal, items, idempotency_key",
     "id, invoice_number, created_at, payment_method, total, subtotal, items, idempotency_key",
@@ -70,7 +70,10 @@ async function fetchCloudSales(): Promise<{ rows: PosInvoice[]; incremental: boo
   throw new Error("cloud sales unavailable");
 }
 
-export function hydrateSaleItems(sales: PosInvoice[], catalog: Array<{ id: string; name: string; wholesale_price_minor?: number }>): PosInvoice[] {
+export function hydrateSaleItems(
+  sales: PosInvoice[],
+  catalog: Array<{ id: string; name: string; unit?: string; wholesale_price_minor?: number }>,
+): PosInvoice[] {
   const byId = new Map(catalog.map((product) => [product.id, product]));
   return sales.map((sale) => ({
     ...sale,
@@ -82,6 +85,7 @@ export function hydrateSaleItems(sales: PosInvoice[], catalog: Array<{ id: strin
       return {
         ...item,
         name: item.name || product.name,
+        unit: item.unit || product.unit || "قطعة",
         wholesale_price_minor: (item.wholesale_price_minor ?? 0) > 0 ? item.wholesale_price_minor : product.wholesale_price_minor ?? 0,
       };
     }),

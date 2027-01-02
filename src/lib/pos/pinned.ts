@@ -1,4 +1,6 @@
+import { idbGetAll, idbPut, POS_PRODUCTS } from "@/lib/pos/idb";
 import { createClient } from "@/lib/supabase/client";
+import { enqueueOp } from "@/lib/sync/outbox";
 
 export const PINNED_STORAGE_KEY = "manzuma.pos.pinned-ids.v1";
 
@@ -29,9 +31,34 @@ export function writePinnedIds(ids: string[]): string[] {
 }
 
 export async function persistPinnedFlag(productId: string, isPinned: boolean): Promise<void> {
-  const client = createClient();
-  const result = await client.from("products").update({ is_pinned: isPinned }).eq("id", productId);
-  if (result.error) {
-    console.warn("product pin flag was not saved to the cloud", result.error.message);
+  try {
+    const rows = await idbGetAll<Record<string, unknown>>(POS_PRODUCTS);
+    const existing = rows.find((row) => typeof row.id === "string" && row.id === productId);
+    if (existing) {
+      await idbPut(POS_PRODUCTS, {
+        ...existing,
+        is_pinned: isPinned,
+        updated_at: new Date().toISOString(),
+        sync_status: "pending",
+      });
+    }
+    await enqueueOp("product", productId, undefined, {
+      operation: "update",
+      payload: { id: productId, is_pinned: isPinned },
+    });
+  } catch (error) {
+    console.warn("pin local save failed", error instanceof Error ? error.name : "unknown");
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return;
+  }
+  try {
+    const client = createClient();
+    const result = await client.from("products").update({ is_pinned: isPinned }).eq("id", productId);
+    if (result.error) {
+      console.warn("product pin flag was not saved to the cloud", result.error.message);
+    }
+  } catch (error) {
+    console.warn("product pin flag was not saved to the cloud", error instanceof Error ? error.name : "unknown");
   }
 }

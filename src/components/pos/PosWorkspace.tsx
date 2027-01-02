@@ -18,7 +18,6 @@ import { ProductGrid } from "@/components/pos/ProductGrid";
 import { SplitPaymentDrawer } from "@/components/pos/SplitPaymentDrawer";
 import { computeCartTotals } from "@/lib/pos/money";
 import { createHeldInvoice, loadHeldInvoices, pullHeldInvoices, removeHeldInvoice, saveHeldLocal, syncHeldInvoice } from "@/lib/pos/held";
-import { QTY_UNIT } from "@/lib/pos/money";
 import { persistPinnedFlag, readPinnedIds, writePinnedIds } from "@/lib/pos/pinned";
 import {
   applySaleStockOnce,
@@ -27,6 +26,7 @@ import {
   mergeProducts,
   saveLocalProducts,
 } from "@/lib/pos/products";
+import { defaultCartAddMilli } from "@/lib/products/units";
 import { subscribeProductsChanged } from "@/lib/products/bus";
 import { subscribePosRealtime } from "@/lib/pos/realtime";
 import { buildInvoice, pendingInvoices, saveInvoice, syncInvoice } from "@/lib/pos/sales";
@@ -64,7 +64,7 @@ function PosBody() {
       if (!query) {
         return true;
       }
-      return [product.name, product.barcode ?? "", product.sku ?? ""].some((value) => value.toLowerCase().includes(query));
+      return [product.name, product.barcode ?? "", product.sku ?? "", product.unit].some((value) => value.toLowerCase().includes(query));
     });
   }, [products, search]);
 
@@ -241,7 +241,8 @@ function PosBody() {
     }
     setCart((current) => {
       const inCart = current.find((item) => item.product_id === product.id)?.qty_milli ?? 0;
-      if (product.stock_milli < inCart + QTY_UNIT) {
+      const addQty = defaultCartAddMilli(product.stock_milli - inCart, product.unit);
+      if (addQty <= 0) {
         setNotice("المخزون غير كافٍ لهذا الصنف.");
         return current;
       }
@@ -253,8 +254,9 @@ function PosBody() {
           {
             product_id: product.id,
             name: product.name,
+            unit: product.unit,
             unit_price_minor: product.sale_price_minor,
-            qty_milli: QTY_UNIT,
+            qty_milli: addQty,
             wholesale_price_minor: product.wholesale_price_minor ?? 0,
           },
         ];
@@ -263,8 +265,9 @@ function PosBody() {
         item.product_id === product.id
           ? {
               ...item,
-              qty_milli: item.qty_milli + QTY_UNIT,
+              qty_milli: item.qty_milli + addQty,
               name: product.name,
+              unit: product.unit,
               unit_price_minor: product.sale_price_minor,
               wholesale_price_minor: product.wholesale_price_minor ?? item.wholesale_price_minor ?? 0,
             }
@@ -303,14 +306,14 @@ function PosBody() {
     });
   }, [addProduct, products]);
 
-  function changeQty(productId: string, deltaMilli: number) {
+  function patchQty(productId: string, next: (qty: number) => number) {
     const product = products.find((row) => row.id === productId);
     setCart((current) =>
       current.flatMap((item) => {
         if (item.product_id !== productId) {
           return [item];
         }
-        const nextQty = item.qty_milli + deltaMilli;
+        const nextQty = next(item.qty_milli);
         if (nextQty <= 0) {
           return [];
         }
@@ -318,9 +321,18 @@ function PosBody() {
           setNotice("المخزون غير كافٍ لهذا الصنف.");
           return [item];
         }
-        return [{ ...item, qty_milli: nextQty }];
+        setNotice(null);
+        return [{ ...item, qty_milli: nextQty, unit: product?.unit || item.unit }];
       }),
     );
+  }
+
+  function applyQty(productId: string, nextQty: number) {
+    patchQty(productId, () => nextQty);
+  }
+
+  function changeQty(productId: string, deltaMilli: number) {
+    patchQty(productId, (qty) => qty + deltaMilli);
   }
 
   async function togglePin(product: PosProduct) {
@@ -446,6 +458,7 @@ function PosBody() {
             heldCount={held.length}
             notice={notice}
             onQty={changeQty}
+            onSetQty={applyQty}
             onRemove={(id) => setCart((current) => current.filter((item) => item.product_id !== id))}
             onCash={() => void checkout("cash")}
             onCard={() => void checkout("card")}

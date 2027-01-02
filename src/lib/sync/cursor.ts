@@ -2,7 +2,13 @@ export const SYNC_TABLES = ["products", "sales", "returns", "expenses", "held_in
 
 export type SyncTable = (typeof SYNC_TABLES)[number];
 
+export const SYNC_OVERLAP_MS = 120_000;
+
 const CURSOR_KEY = "manzuma.last-synced.v1";
+
+export function readAllSyncCursors(): Partial<Record<SyncTable, string>> {
+  return { ...readAll() };
+}
 
 function readAll(): Partial<Record<SyncTable, string>> {
   if (typeof window === "undefined") {
@@ -19,6 +25,19 @@ function readAll(): Partial<Record<SyncTable, string>> {
 export function readLastSyncedAt(table: SyncTable): string | null {
   const value = readAll()[table]?.trim();
   return value || null;
+}
+
+export function overlapIso(raw: string, overlapMs = SYNC_OVERLAP_MS): string {
+  const time = Date.parse(raw);
+  if (!Number.isFinite(time)) {
+    return raw;
+  }
+  return new Date(Math.max(0, time - overlapMs)).toISOString();
+}
+
+export function sinceForPull(table: SyncTable, overlapMs = SYNC_OVERLAP_MS): string | null {
+  const raw = readLastSyncedAt(table);
+  return raw ? overlapIso(raw, overlapMs) : null;
 }
 
 export function writeLastSyncedAt(table: SyncTable, iso: string): void {
