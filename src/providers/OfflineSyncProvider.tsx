@@ -10,7 +10,6 @@ import {
   useState,
 } from "react";
 
-import { Toast } from "@/components/ui/Toast";
 import { readPosSession } from "@/lib/auth/pos-session";
 import {
   CONNECTIVITY_EVENT,
@@ -19,8 +18,9 @@ import {
   reportConnectivity,
 } from "@/lib/offline/connectivity";
 import { onBackgroundSync, scheduleBackgroundSync, schedulePeriodicSync } from "@/lib/offline/durable/background-sync";
-import { discardOperation, forceSyncNow, readLastSyncAt, retryFailedOperations, retryOperation, type ForceSyncResult } from "@/lib/offline/engine";
+import { discardOperation, readLastSyncAt, retryFailedOperations, retryOperation } from "@/lib/offline/engine";
 import { pullFromCloud } from "@/lib/offline/cloud-pull";
+import { subscribeLiveTables } from "@/lib/offline/live-sync";
 import { ensureMirror } from "@/lib/offline/mirror";
 import type { SyncItem } from "@/lib/offline/operations";
 import { countQueue, isUnsynced } from "@/lib/offline/queue";
@@ -37,7 +37,7 @@ import { isAbandonedSetup, readLocalSettings, subscribeLocalSettings } from "@/l
 import { subscribeSync } from "@/lib/sync/bus";
 import { useAppSync } from "@/providers/AppSyncProvider";
 
-const FLUSH_INTERVAL_MS = 20_000;
+const FLUSH_INTERVAL_MS = 8_000;
 const OFFLINE_PROBE_MS = 8000;
 const RECONNECT_FLUSH_MS = 80;
 
@@ -54,8 +54,6 @@ type OfflineSyncContextValue = {
   message: string | null;
   lastSyncAt: string | null;
   syncNow: () => Promise<void>;
-  forceSync: () => Promise<ForceSyncResult>;
-  pullCloud: () => Promise<void>;
   retry: (id: string) => Promise<void>;
   retryFailed: () => Promise<void>;
   discard: (id: string) => Promise<void>;
@@ -74,7 +72,6 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
   const [syncing, setSyncing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const readTicket = useRef(0);
 
   const refreshLocalState = useCallback(() => {
@@ -111,40 +108,6 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       void runReconnectSync({ userId: profile.id, role: profile.role });
     }
   }, [profile.id, profile.role, refreshLocalState]);
-
-  const forceSync = useCallback(async () => {
-    const result = await forceSyncNow();
-    await flushEverything({ force: true });
-    await pullFromCloud({ liftHold: true }).catch((error: unknown) => console.warn("cloud pull after force sync failed", error));
-    refreshLocalState();
-    const queue = await readQueue();
-    const pending = queue.filter((item) => isUnsynced(item) && item.status !== "failed" && item.status !== "conflict").length + pendingOfflineSales().filter((sale) => sale.status !== "failed").length;
-    const failed = queue.filter((item) => item.status === "failed" || item.status === "conflict").length + pendingOfflineSales().filter((sale) => sale.status === "failed").length;
-    const settings = readLocalSettings();
-    const settingsWaiting = Boolean(settings?.pending_db_sync);
-    const at = result.at;
-    if (pending === 0 && failed === 0 && !settingsWaiting && result.ok) {
-      setLastSyncAt(at);
-      const stamp = new Date(at).toLocaleString("ar-LY");
-      const archived = result.archived > 0 ? ` · مؤرشف: ${result.archived}` : "";
-      setToast(result.synced > 0 ? `نجح — تمت مزامنة ${result.synced} عنصر${archived} · ${stamp}` : `نجح — لا توجد عناصر معلقة · ${stamp}`);
-    } else if (failed > 0) {
-      setMessage(`المزامنة لم تكتمل — فشلت: ${failed}${pending > 0 ? ` · بالانتظار: ${pending}` : ""}${result.archived > 0 ? ` · مؤرشف: ${result.archived}` : ""}`);
-    } else {
-      setMessage(`المزامنة جزئية — بالانتظار: ${pending + (settingsWaiting ? 1 : 0)}${result.archived > 0 ? ` · مؤرشف: ${result.archived}` : ""}`);
-    }
-    return { ...result, ok: pending === 0 && failed === 0 && !settingsWaiting && result.ok, pending, failed };
-  }, [refreshLocalState]);
-
-  const pullCloud = useCallback(async () => {
-    const result = await pullFromCloud({ liftHold: true });
-    refreshLocalState();
-    if (result.ok) {
-      setToast("نجح — تم سحب البيانات من السحابة");
-    } else {
-      setMessage("تعذر سحب البيانات من السحابة. أعد المحاولة.");
-    }
-  }, [refreshLocalState]);
 
   useEffect(() => {
     if (!profile.id) {
@@ -223,6 +186,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       flush();
       void check();
     }
+    const stopLive = subscribeLiveTables();
     const stopBackground = onBackgroundSync(async () => (await pingSupabaseReachability()) && flushEverything({ force: true }));
     void schedulePeriodicSync();
 
@@ -267,6 +231,7 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       stopQueue();
       stopSettings();
       stopRealtime();
+      stopLive();
       stopBackground();
       if (flushTimer) {
         window.clearTimeout(flushTimer);
@@ -299,8 +264,6 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       message,
       lastSyncAt,
       syncNow,
-      forceSync,
-      pullCloud,
       retry: retryOperation,
       retryFailed: async () => {
         await retryFailedOperations();
@@ -308,12 +271,11 @@ export function OfflineSyncProvider({ children }: { children: React.ReactNode })
       },
       discard: discardOperation,
     };
-  }, [forceSync, items, lastSyncAt, legacyFailed, legacySales, message, online, pullCloud, settingsFailed, settingsPending, syncNow, syncing]);
+  }, [items, lastSyncAt, legacyFailed, legacySales, message, online, settingsFailed, settingsPending, syncNow, syncing]);
 
   return (
     <OfflineSyncContext.Provider value={value}>
       {children}
-      <Toast message={toast} onClose={() => setToast(null)} />
     </OfflineSyncContext.Provider>
   );
 }

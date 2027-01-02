@@ -46,12 +46,13 @@ const outdated = new Set<MirroredTable>();
 const writtenAt = new Map<MirroredTable, number>();
 let batch: { tables: Set<MirroredTable>; done: Promise<boolean> } | null = null;
 let watching = false;
-const heldStock = new Map<string, { qty: number; until: number }>();
-const STOCK_HOLD_MS = 20_000;
+type StockHoldMode = "cap" | "floor";
+const heldStock = new Map<string, { qty: number; until: number; mode: StockHoldMode }>();
+const STOCK_HOLD_MS = 60_000;
 
-/** Keeps a just-sold local stock from bouncing back up if the next pull is still stale. */
-export function holdLocalStock(productId: string, qty: number): void {
-  heldStock.set(productId, { qty, until: Date.now() + STOCK_HOLD_MS });
+/** Keeps a just-written local stock from being overwritten by a stale pull. */
+export function holdLocalStock(productId: string, qty: number, mode: StockHoldMode = "cap"): void {
+  heldStock.set(productId, { qty, until: Date.now() + STOCK_HOLD_MS, mode });
 }
 
 export function applyHeldProductStock(tables: Tables): void {
@@ -66,11 +67,14 @@ export function applyHeldProductStock(tables: Tables): void {
       continue;
     }
     const remote = productQtyNumber(row);
-    if (remote === hold.qty) {
-      heldStock.delete(id);
+    const next = hold.mode === "cap" ? Math.min(remote, hold.qty) : Math.max(remote, hold.qty);
+    if (next === remote) {
+      if (remote === hold.qty) {
+        heldStock.delete(id);
+      }
       continue;
     }
-    tables.products.set(id, withProductQty({ ...row }, hold.qty));
+    tables.products.set(id, withProductQty({ ...row }, next));
   }
 }
 

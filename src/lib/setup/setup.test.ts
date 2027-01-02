@@ -143,6 +143,10 @@ test("realtime tables map to the data they affect", () => {
   assert.deepEqual(tableToDomains("pos_users"), ["profiles"]);
   assert.ok(tableToDomains("stock_movements").includes("products"));
   assert.ok(tableToDomains("sale_items").includes("sales"));
+  assert.ok(tableToDomains("sale_refunds").includes("sales"));
+  assert.ok(tableToDomains("sale_refund_items").includes("products"));
+  assert.ok(tableToDomains("returns").includes("sales"));
+  assert.ok(tableToDomains("debts").includes("customers"));
   assert.ok(tableToDomains("store_settings").includes("settings"));
 });
 

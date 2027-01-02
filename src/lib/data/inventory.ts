@@ -2,6 +2,7 @@ import type { AppDb } from "@/lib/data/db";
 import { parseFixedNumber } from "@/lib/offline/amounts";
 import { afterSuccessfulMutation } from "@/lib/data/mutate";
 import { submitOperation } from "@/lib/offline/engine";
+import { withProductQty } from "@/lib/products/stock";
 import type { CatalogCategory } from "@/lib/products/types";
 import type { Operation } from "@/lib/offline/operations";
 import { readerFor } from "@/lib/offline/reader";
@@ -39,15 +40,22 @@ export async function saveProduct(
     userId: string;
     payload: ProductWritePayload;
     openingStock?: string;
+    stockQty?: string;
     /** Reused across retries of the same new product. */
     clientId?: string;
   },
 ): Promise<{ error: string | null; productId?: string }> {
   const code = (value: string | null | undefined) => normalizeBarcodeInput(value ?? "") || null;
   const barcode = code(input.payload.barcode);
+  const name = input.payload.name.trim();
+  if (!name) {
+    return { error: "أدخل اسم المنتج." };
+  }
+  const qty = input.stockQty ?? input.openingStock;
+  const stockFields = qty === undefined ? {} : withProductQty({}, qty);
   const writePayload = {
     ...input.payload,
-    name: input.payload.name.trim(),
+    name,
     barcode,
     category_id: input.payload.category_id || null,
     ...(input.payload.sku === undefined ? {} : { sku: code(input.payload.sku) }),
@@ -55,8 +63,8 @@ export async function saveProduct(
   const local = await submitOperation(
     (id) =>
       input.productId
-        ? { kind: "product_update", payload: { id: input.productId, fields: { ...writePayload } } }
-        : { kind: "product_create", payload: { id, fields: { ...writePayload }, opening_stock: input.openingStock ?? "0" } },
+        ? { kind: "product_update", payload: { id: input.productId, fields: { ...writePayload, ...stockFields } } }
+        : { kind: "product_create", payload: { id, fields: { ...writePayload, ...stockFields }, opening_stock: qty ?? "0" } },
     { id: input.productId ? undefined : input.clientId, standalone: !input.productId },
   );
   if (local) {
@@ -86,7 +94,7 @@ export async function saveProduct(
   }
 
   async function persistUpdate() {
-    const first = await db.from("products").update(writePayload).eq("id", input.productId as string);
+    const first = await db.from("products").update({ ...writePayload, ...stockFields }).eq("id", input.productId as string);
     if (first.error && writePayload.allow_backorder !== undefined) {
       if (first.error.message.includes("allow_backorder")) {
         const withoutBackorder = { ...writePayload };
@@ -102,7 +110,7 @@ export async function saveProduct(
     ) {
       const withoutWholesale = { ...writePayload };
       delete withoutWholesale.wholesale_price;
-      return db.from("products").update(withoutWholesale).eq("id", input.productId as string);
+      return db.from("products").update({ ...withoutWholesale, ...stockFields }).eq("id", input.productId as string);
     }
     return first;
   }
@@ -110,7 +118,7 @@ export async function saveProduct(
   async function persistUpdateWithWholesaleFallback(
     payload: typeof writePayload,
   ) {
-    const retry = await db.from("products").update(payload).eq("id", input.productId as string);
+    const retry = await db.from("products").update({ ...payload, ...stockFields }).eq("id", input.productId as string);
     if (
       retry.error &&
       payload.wholesale_price &&
@@ -118,7 +126,7 @@ export async function saveProduct(
     ) {
       const withoutWholesale = { ...payload };
       delete withoutWholesale.wholesale_price;
-      return db.from("products").update(withoutWholesale).eq("id", input.productId as string);
+      return db.from("products").update({ ...withoutWholesale, ...stockFields }).eq("id", input.productId as string);
     }
     return retry;
   }
@@ -138,9 +146,9 @@ export async function saveProduct(
     .from("products")
     .insert({
       ...writePayload,
-      stock_qty: input.openingStock ?? "0",
-      stock: input.openingStock ?? "0",
-      quantity: input.openingStock ?? "0",
+      stock_qty: qty ?? "0",
+      stock: qty ?? "0",
+      quantity: qty ?? "0",
     })
     .select("id")
     .single();
@@ -152,9 +160,9 @@ export async function saveProduct(
       .from("products")
       .insert({
         ...withoutBackorder,
-        stock_qty: input.openingStock ?? "0",
-        stock: input.openingStock ?? "0",
-        quantity: input.openingStock ?? "0",
+        stock_qty: qty ?? "0",
+        stock: qty ?? "0",
+        quantity: qty ?? "0",
       })
       .select("id")
       .single();
@@ -172,9 +180,9 @@ export async function saveProduct(
       .from("products")
       .insert({
         ...withoutWholesale,
-        stock_qty: input.openingStock ?? "0",
-        stock: input.openingStock ?? "0",
-        quantity: input.openingStock ?? "0",
+        stock_qty: qty ?? "0",
+        stock: qty ?? "0",
+        quantity: qty ?? "0",
       })
       .select("id")
       .single();
@@ -186,13 +194,13 @@ export async function saveProduct(
     return { error: getProductErrorMessage(error, "تعذر إنشاء الصنف.") };
   }
 
-  if (input.openingStock && (parseFixedNumber(input.openingStock) ?? 0) > 0) {
+  if (qty && (parseFixedNumber(qty) ?? 0) > 0) {
     const { error: movementError } = await db.from("stock_movements").insert({
       product_id: data.id,
       movement_type: "adjustment",
-      qty: input.openingStock,
+      qty,
       qty_before: "0",
-      qty_after: input.openingStock,
+      qty_after: qty,
       notes: "رصيد افتتاحي عند إنشاء الصنف",
       created_by: input.userId,
     });

@@ -31,7 +31,7 @@ function describeImport(result: ImportResult): string {
 
 export function OfflineQueuePanel() {
   const { storeSettings, profile } = useAppSync();
-  const { pending, failed, online, syncing, syncNow, forceSync, pullCloud, retryFailed } = useOfflineSync();
+  const { pending, failed } = useOfflineSync();
   const input = useRef<HTMLInputElement>(null);
   const running = useRef(false);
   const [busy, setBusy] = useState<"export" | "read" | "import" | null>(null);
@@ -81,7 +81,6 @@ export function OfflineQueuePanel() {
       const result = await importQueue(preview);
       setPreview(null);
       setFeedback({ success: describeImport(result) });
-      if (result.sales > 0) void syncNow();
     }, setImportError);
   }
 
@@ -109,20 +108,6 @@ export function OfflineQueuePanel() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-primary" disabled={busy !== null || !online} onClick={() => void syncNow()}>
-              مزامنة الآن
-            </button>
-            <button type="button" className="btn-secondary" disabled={busy !== null || !online} onClick={() => void forceSync()}>
-              مزامنة قسرية الآن
-            </button>
-            <button type="button" className="btn-secondary" disabled={busy !== null || !online} onClick={() => void pullCloud()}>
-              سحب البيانات من السحابة
-            </button>
-            {failed > 0 ? (
-              <button type="button" className="btn-secondary" disabled={busy !== null || syncing || !online} onClick={() => void retryFailed()}>
-                إعادة محاولة الفاشل
-              </button>
-            ) : null}
             <button type="button" className="btn-secondary" disabled={busy !== null} onClick={startExport}>
               <Icon icon={Download} />
               {busy === "export" ? "جارٍ التصدير..." : "تصدير العمليات"}

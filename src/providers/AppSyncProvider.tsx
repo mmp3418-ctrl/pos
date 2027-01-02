@@ -73,6 +73,9 @@ const REALTIME_GROUPS: ReadonlyArray<readonly string[]> = [
   ["suppliers", "purchases", "payments"],
   ["profiles"],
   ["sale_items"],
+  ["sale_refunds", "sale_refund_items"],
+  ["returns"],
+  ["debts"],
   ["stock_movements"],
   ["pos_users"],
 ];

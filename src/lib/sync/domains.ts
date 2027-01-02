@@ -53,8 +53,11 @@ export function tableToDomains(table: string): SyncDomain[] {
     case "sales":
     case "sale_items":
     case "sale_refunds":
+    case "sale_refund_items":
+    case "returns":
       return ["sales", "products", "customers", "shifts", "reports"];
     case "customers":
+    case "debts":
       return ["customers", "reports"];
     case "suppliers":
       return ["suppliers", "reports"];

@@ -1,4 +1,3 @@
-import { parseFixedNumber } from "@/lib/offline/amounts";
 import { holdLocalStock, invalidateMirror } from "@/lib/offline/mirror";
 import { localStoreAvailable, mutateState, readState } from "@/lib/offline/store";
 import { productQtyNumber, withProductQty } from "@/lib/products/stock";
@@ -24,7 +23,7 @@ export async function holdCreatedStock(productId: string): Promise<void> {
   const state = await readState(["products"]);
   const product = state.tables.products.get(productId);
   if (product) {
-    holdLocalStock(productId, Math.max(0, productQtyNumber(product)));
+    holdLocalStock(productId, Math.max(0, productQtyNumber(product)), "floor");
   }
 }
 
@@ -41,7 +40,7 @@ export async function holdSoldStock(lines: readonly SoldLine[]): Promise<void> {
   for (const productId of sold.keys()) {
     const product = state.tables.products.get(productId);
     if (product) {
-      holdLocalStock(productId, Math.max(0, parseFixedNumber(product.stock_qty) ?? 0));
+      holdLocalStock(productId, Math.max(0, productQtyNumber(product)), "cap");
     }
   }
 }
@@ -59,9 +58,9 @@ export async function decrementLocalStock(lines: readonly SoldLine[]): Promise<v
         if (!product) {
           continue;
         }
-        const next = Math.max(0, (parseFixedNumber(product.stock_qty) ?? 0) - qty);
+        const next = Math.max(0, productQtyNumber(product) - qty);
         state.tables.products.set(productId, withProductQty({ ...product }, next));
-        holdLocalStock(productId, next);
+        holdLocalStock(productId, next, "cap");
       }
     });
   }

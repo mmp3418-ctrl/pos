@@ -183,6 +183,7 @@ export function AddProductModal({
         allow_backorder: allowBackorder,
       },
       openingStock: milliToQtyString(stockMilli),
+      stockQty: milliToQtyString(stockMilli),
     });
 
     if (result.error && !result.productId) {
@@ -216,6 +217,8 @@ export function AddProductModal({
         <label className="space-y-2 text-sm">
           <span className="font-medium">اسم المنتج</span>
           <input
+            required
+            autoComplete="off"
             value={name}
             onChange={(event) => setName(event.target.value)}
             className="app-field"

@@ -48,6 +48,8 @@ test("a sale deducts stock and records items and movements", () => {
   const tables = seed();
   const item = run(tables, sale("sale1", 2, "18", { discount: "2" }), admin, "sale1");
   assert.equal(stock(tables), 3000);
+  assert.equal(tables.products.get("p1")?.stock, "3.000");
+  assert.equal(tables.products.get("p1")?.quantity, "3.000");
   assert.equal(tables.sales.get("sale1")?.idempotency_key, "sale1");
   assert.equal(tables.sale_items.size, 1);
   assert.equal([...tables.stock_movements.values()][0].qty, "-2.000");
@@ -103,6 +105,16 @@ test("products keep their sync id and enforce unique barcodes and admin rights",
   assert.equal(tables.stock_movements.size, 1);
 });
 
+test("editing a product updates its name and quantity aliases", () => {
+  const tables = seed();
+  run(tables, { kind: "product_update", payload: { id: "p1", fields: { name: "شاي أحمر", stock_qty: "11", stock: "11", quantity: "11" } } });
+  const product = tables.products.get("p1");
+  assert.equal(product?.name, "شاي أحمر");
+  assert.equal(product?.stock_qty, "11.000");
+  assert.equal(product?.stock, "11.000");
+  assert.equal(product?.quantity, "11.000");
+});
+
 test("product rows keep quantity aliases from stock or quantity columns", () => {
   const fromStock = normalizeRow("products", { id: "p9", name: "سكر", stock: "١٢,٥", sale_price: 2 });
   assert.equal(fromStock.stock_qty, "12.500");
@@ -142,6 +154,8 @@ test("refunds restore stock and cannot exceed what was sold", () => {
   assert.equal(tables.sale_refunds.get("r2")?.total, "18.000");
   assert.equal(tables.sales.get("sale1")?.status, "refunded");
   assert.equal(stock(tables), 5000);
+  assert.equal(tables.products.get("p1")?.stock, "5.000");
+  assert.equal(tables.products.get("p1")?.quantity, "5.000");
   rejects(() => run(tables, refund(1)));
 });
 

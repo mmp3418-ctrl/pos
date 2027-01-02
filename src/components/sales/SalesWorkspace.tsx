@@ -4,7 +4,6 @@ import { useCallback, useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SortHeader } from "@/components/ui/SortHeader";
-import { LatestRefundPrint } from "@/components/print/RefundPrintActions";
 import { SalePrintButton } from "@/components/print/SalePrintButton";
 import { RefundModal } from "@/components/sales/RefundModal";
 import { SaleDetailsModal } from "@/components/sales/SaleDetailsModal";
@@ -70,7 +69,6 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [detailsSale, setDetailsSale] = useState<SaleListRow | null>(null);
   const [refundDetails, setRefundDetails] = useState<SaleDetails | null>(null);
-  const [refundedDetails, setRefundedDetails] = useState<SaleDetails | null>(null);
   const [reprintNotice, setReprintNotice] = useState<string | null>(null);
 
   const dateRangeInvalid = isDateRangeInvalid(fromDate, toDate);
@@ -414,19 +412,10 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
           store={liveStore}
           onClose={() => setRefundDetails(null)}
           onRefunded={() => {
-            setRefundedDetails(refundDetails);
             void refreshSales();
           }}
         />
       </div>
-
-      {refundedDetails ? (
-        <LatestRefundPrint
-          details={refundedDetails}
-          store={liveStore}
-          onClose={() => setRefundedDetails(null)}
-        />
-      ) : null}
 
       {reprintNotice ? (
         <p role="status" className="px-1 text-sm text-zinc-900">

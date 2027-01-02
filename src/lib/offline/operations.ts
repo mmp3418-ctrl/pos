@@ -1,6 +1,7 @@
 import { allocateCustomerPayment, isCollectionAmountValid } from "@/lib/customers/payment-math";
 import { decimal, fixed, isDecimal, lineTotal, roundDiv } from "@/lib/offline/amounts";
 import { EffectLog, type Effect } from "@/lib/offline/effects";
+import { productQtyDecimal, withProductQty } from "@/lib/products/stock";
 import type { MirroredTable, Row, Tables } from "@/lib/offline/tables";
 import type { MutationName } from "@/lib/sync/domains";
 import { normalizeBarcodeInput } from "@/lib/utils";
@@ -680,7 +681,15 @@ export function planOperation(tables: Tables, operation: Operation, ctx: PlanCon
       requireAdmin(actor, ADMIN_PRODUCTS);
       const product = need(log, "products", p.id, "الصنف غير موجود.");
       checkProduct(log, p.id, p.fields);
-      log.update("products", p.id, normalizeProductFields(p.fields));
+      const fields = normalizeProductFields(p.fields);
+      const name = typeof p.fields.name === "string" ? p.fields.name.trim() : "";
+      if (name) {
+        fields.name = name;
+      }
+      if ("stock_qty" in p.fields || "stock" in p.fields || "quantity" in p.fields) {
+        Object.assign(fields, withProductQty({}, productQtyDecimal(p.fields)));
+      }
+      log.update("products", p.id, fields);
       refs.push(p.id, p.fields.category_id);
       label = `تعديل منتج: ${text(p.fields.name) || text(product.name)}`;
       break;

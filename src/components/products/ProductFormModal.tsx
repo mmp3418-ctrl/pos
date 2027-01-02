@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Barcode, Check, Printer } from "lucide-react";
 
 import { Dialog } from "@/components/ui/Dialog";
@@ -139,6 +139,12 @@ export function ProductFormModal({
     copies: number;
   } | null>(null);
 
+  useEffect(() => {
+    setForm(initial);
+    setError(null);
+    setPending(false);
+  }, [initial, open]);
+
   if (!open) {
     return null;
   }
@@ -159,7 +165,7 @@ export function ProductFormModal({
     const wholesaleMinor = parseMoneyInput(form.wholesalePrice, scale);
     const minAlertMilli = parseQtyInput(form.minStockAlert);
     const enteredStock = form.stockQty.trim();
-    const stockMilli = product ? product.stock_qty_milli : parseQtyInput(enteredStock === "" ? "0" : enteredStock);
+    const stockMilli = parseQtyInput(enteredStock === "" ? "0" : enteredStock);
 
     if (costMinor === null || saleMinor === null || wholesaleMinor === null) {
       setError("أدخل أسعارًا صحيحة دون تجاوز دقة العملة.");
@@ -194,6 +200,7 @@ export function ProductFormModal({
         is_active: form.isActive,
       },
       openingStock: product ? undefined : milliToQtyString(stockMilli),
+      stockQty: milliToQtyString(stockMilli),
     });
     setPending(false);
 
@@ -252,6 +259,8 @@ export function ProductFormModal({
             <label className="space-y-2 text-sm">
               <span className="font-medium">اسم المنتج</span>
               <input
+                required
+                autoComplete="off"
                 value={form.name}
                 onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
                 className="app-field"
@@ -360,17 +369,16 @@ export function ProductFormModal({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-2 text-sm">
-                <span className="font-medium">المخزون الافتتاحي (اختياري)</span>
+                <span className="font-medium">الكمية</span>
                 <input
                   dir="ltr"
                   inputMode="decimal"
                   value={form.stockQty}
-                  disabled={Boolean(product)}
                   placeholder="0"
                   onChange={(event) =>
                     setForm((current) => ({ ...current, stockQty: event.target.value }))
                   }
-                  className="app-field disabled:opacity-60"
+                  className="app-field"
                 />
               </label>
               <label className="space-y-2 text-sm">
@@ -397,12 +405,6 @@ export function ProductFormModal({
               />
               الصنف نشط
             </label>
-
-            {product ? (
-              <p className="text-sm text-muted">
-                لتغيير الكمية استخدم «تسوية المخزون» من قائمة الأصناف.
-              </p>
-            ) : null}
 
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span className="font-medium">نسخ الملصق</span>

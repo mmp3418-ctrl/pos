@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Toast } from "@/components/ui/Toast";
 import { BarcodeField } from "@/components/pos/BarcodeField";
 import { CartPanel } from "@/components/pos/CartPanel";
+import { CartSizeControls } from "@/components/pos/CartSizeControls";
 import { PinnedEditor } from "@/components/pos/PinnedEditor";
 import { PinnedRail } from "@/components/pos/PinnedRail";
 import { ProductCatalog } from "@/components/pos/ProductCatalog";
@@ -65,6 +66,7 @@ import type {
 } from "@/lib/pos/types";
 import { createClient } from "@/lib/supabase/client";
 import { normalizeBarcodeInput } from "@/lib/utils";
+import { readCartSize, writeCartSize, type CartSize } from "@/lib/pos/cart-layout";
 import { usePinnedItems } from "@/lib/pos/use-pinned-items";
 import { useAppSync, useDomainSync } from "@/providers/AppSyncProvider";
 import { useHardware } from "@/providers/HardwareProvider";
@@ -167,6 +169,7 @@ export function PosWorkspace({
   const [lastReceiptReady, setLastReceiptReady] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [cartSize, setCartSize] = useState<CartSize>(() => readCartSize());
   const [pinnedEditorOpen, setPinnedEditorOpen] = useState(false);
   const pinned = usePinnedItems();
   const [splitOpen, setSplitOpen] = useState(false);
@@ -525,7 +528,7 @@ export function PosWorkspace({
 
   async function handleInstantCheckout(
     paymentMethod: Extract<PaymentMethod, "cash" | "card" | "transfer" | "credit" | "mixed">,
-    openDrawerAfter = true,
+    openDrawerAfter = false,
     cashPaidMinor?: number,
   ) {
     if (checkoutPending || checkoutLock.current) {
@@ -612,9 +615,7 @@ export function PosWorkspace({
       if (openDrawerAfter) {
         openDrawer(false);
       }
-      if (storeSettings.auto_print_receipt) {
-        void silentPrintReceipt(completed, liveStore);
-      }
+      void silentPrintReceipt(completed, liveStore);
       setToast(
         completed.pending_sync
           ? `تم حفظ البيع ${completed.invoice_number} على هذا الجهاز.`
@@ -847,7 +848,7 @@ export function PosWorkspace({
         restoreCart(selected);
       }}
       onPay={(method) => {
-        void handleInstantCheckout(method, method === "cash");
+        void handleInstantCheckout(method);
       }}
       onSplit={() => {
         if (!totalsResult.ok) {
@@ -892,28 +893,6 @@ export function PosWorkspace({
                     : `${pendingSales > 0 ? `فواتير بالانتظار: ${pendingSales}` : ""}${pendingSales > 0 && failedSales > 0 ? " · " : ""}${failedSales > 0 ? `فواتير فشلت: ${failedSales}` : ""}${offlineError ? ` · ${offlineError}` : ""}`}
                 </p>
               ) : null}
-              {sync.online ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void sync.forceSync();
-                    }}
-                    className="btn-secondary"
-                  >
-                    مزامنة قسرية الآن
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void sync.pullCloud();
-                    }}
-                    className="btn-secondary"
-                  >
-                    سحب البيانات من السحابة
-                  </button>
-                </>
-              ) : null}
             </div>
           }
         />
@@ -929,7 +908,10 @@ export function PosWorkspace({
             onAdd={addProduct}
             onEdit={() => setPinnedEditorOpen(true)}
           />
-          <div className="grid min-h-0 min-w-0 flex-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(min(100%,28.75rem),min(50%,35rem))] lg:grid-rows-[minmax(0,1fr)]">
+          <div
+            className="grid min-h-0 min-w-0 flex-1 gap-5 lg:grid-cols-[minmax(0,1fr)_var(--pos-cart-width)] lg:grid-rows-[minmax(0,1fr)]"
+            style={{ ["--pos-cart-width" as string]: `${cartSize.widthRem}rem` }}
+          >
             <ProductCatalog
               barcodeField={
                 <BarcodeField
@@ -954,7 +936,16 @@ export function PosWorkspace({
               onTogglePin={pinned.toggle}
               pinNotice={pinned.notice}
             />
-            <div className="hidden h-full min-h-0 lg:flex lg:flex-col">{renderCart()}</div>
+            <div
+              className="hidden min-h-0 lg:flex lg:flex-col"
+              style={{ height: `${cartSize.heightPct}%`, maxHeight: "100%" }}
+            >
+              <CartSizeControls
+                size={cartSize}
+                onChange={(next) => setCartSize(writeCartSize(next))}
+              />
+              <div className="min-h-0 flex-1">{renderCart()}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -990,7 +981,18 @@ export function PosWorkspace({
             className="absolute inset-0 bg-zinc-900/40"
             onClick={() => setCartOpen(false)}
           />
-          <div className="app-overlay absolute inset-x-0 bottom-0 flex h-[min(100dvh,100%)] max-h-[100dvh] flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(40rem,96vw)] md:rounded-none">
+          <div
+            className="app-overlay absolute inset-x-0 bottom-0 flex w-full flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(var(--pos-cart-width),96vw)] md:rounded-none"
+            style={{
+              ["--pos-cart-width" as string]: `${cartSize.widthRem}rem`,
+              height: `min(${cartSize.heightPct}dvh, 100%)`,
+              maxHeight: "100dvh",
+            }}
+          >
+            <CartSizeControls
+              size={cartSize}
+              onChange={(next) => setCartSize(writeCartSize(next))}
+            />
             {renderCart(() => setCartOpen(false))}
           </div>
         </div>
@@ -1016,7 +1018,7 @@ export function PosWorkspace({
         onClose={() => setSplitOpen(false)}
         onConfirm={(parts) => {
           setSplitOpen(false);
-          void handleInstantCheckout("mixed", parts.cashMinor > 0, parts.cashMinor);
+          void handleInstantCheckout("mixed", false, parts.cashMinor);
         }}
       />
 

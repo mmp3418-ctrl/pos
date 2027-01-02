@@ -44,9 +44,21 @@ test("a new product flush keeps the entered opening quantity", () => {
     kind: "product_create",
     payload: { id: "p2", fields: { name: "قهوة", sale_price: "5" }, opening_stock: "12,5" },
   } as SyncItem);
+  assert.equal(fields.name, "قهوة");
   assert.equal(fields.stock_qty, "12.500");
   assert.equal(fields.stock, "12.500");
   assert.equal(fields.quantity, "12.500");
+});
+
+test("an edited product flush keeps the new name and quantity", () => {
+  const fields = productSyncFields({
+    id: "p2",
+    kind: "product_update",
+    payload: { id: "p2", fields: { name: "بن مطحون", stock_qty: "8", stock: "8", quantity: "8" } },
+  } as SyncItem);
+  assert.equal(fields.name, "بن مطحون");
+  assert.equal(fields.stock_qty, "8.000");
+  assert.equal(fields.quantity, "8.000");
 });
 
 test("a failed job keeps lastError and failedAt", () => {

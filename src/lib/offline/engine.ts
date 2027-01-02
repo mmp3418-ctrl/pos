@@ -91,7 +91,19 @@ function prepared(operation: Operation, state: LocalState, remap: boolean): Oper
     };
   }
   if (next.kind === "product_update") {
-    return { ...next, payload: { ...next.payload, fields: normalizeProductFields(next.payload.fields, state.tables.products.get(next.payload.id)) } };
+    const original = next.payload.fields;
+    const fields = normalizeProductFields(original, state.tables.products.get(next.payload.id));
+    const name = typeof original.name === "string" ? original.name.trim() : "";
+    if (name) {
+      fields.name = name;
+    }
+    if ("stock_qty" in original || "stock" in original || "quantity" in original) {
+      const qty = decimal(fixed(original.stock_qty ?? original.stock ?? original.quantity));
+      fields.stock_qty = qty;
+      fields.stock = qty;
+      fields.quantity = qty;
+    }
+    return { ...next, payload: { ...next.payload, fields } };
   }
   return next;
 }
@@ -580,8 +592,17 @@ export async function submitOperation(build: Build, options?: { id?: string; sta
       console.warn("holding sold stock failed", error),
     );
   }
-  if (item.kind === "product_create") {
-    void holdCreatedStock(item.payload.id).catch((error: unknown) => console.warn("holding opening stock failed", error));
+  if (item.kind === "product_create" || item.kind === "product_update" || item.kind === "stock_adjust" || item.kind === "sale_refund") {
+    const ids = item.kind === "product_create" || item.kind === "product_update"
+      ? [item.payload.id]
+      : item.kind === "stock_adjust"
+        ? [item.payload.product_id]
+        : item.effects.filter((effect) => effect.table === "products").map((effect) => effect.id);
+    for (const id of ids) {
+      if (id) {
+        void holdCreatedStock(id).catch((error: unknown) => console.warn("holding product stock failed", error));
+      }
+    }
   }
   if (isUnsynced(item)) {
     announce([item]);
