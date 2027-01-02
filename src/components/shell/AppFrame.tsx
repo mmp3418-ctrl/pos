@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { AuthGate } from "@/components/auth/AuthGate";
+import { BarcodeCapture } from "@/components/hardware/BarcodeCapture";
 import { usePosSession } from "@/components/auth/usePosSession";
 import { ConnectionPill } from "@/components/shell/ConnectionPill";
 import { ShellProvider, useShell } from "@/components/shell/ShellProvider";
@@ -168,6 +169,7 @@ function FrameInner({
 
   return (
     <div className={fill ? "app-frame fill" : "app-frame"}>
+      <BarcodeCapture page={page} />
       {open ? (
         <button type="button" className="fixed inset-0 z-30 bg-black/40 lg:hidden" aria-label="إغلاق القائمة" onClick={() => setOpen(false)} />
       ) : null}

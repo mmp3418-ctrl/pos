@@ -38,6 +38,54 @@ export async function pullStoreSettings(): Promise<StoreSettings> {
   }
 }
 
+function cafeUsbPayload(settings: StoreSettings) {
+  const scanner = settings.hardware.barcode_scanner;
+  return {
+    device: scanner,
+    scanner: scanner,
+    scanner_mode: settings.hardware.scanner_mode,
+    name: scanner.name,
+    model: scanner.usb.productName || scanner.name,
+    transport: scanner.transport,
+    usb: scanner.usb,
+    enabled: scanner.enabled,
+  };
+}
+
+let cafeUsbRpcMissing = false;
+
+async function registerCafeUsbHardware(settings: StoreSettings): Promise<{ ok: true } | { skipped: true } | { error: string }> {
+  if (cafeUsbRpcMissing) {
+    return { skipped: true };
+  }
+  const payload = cafeUsbPayload(settings);
+  try {
+    const result = await invokePayloadRpc("cafe_register_usb_hardware", payload, {
+      p_payload: payload,
+      p_device: payload.device,
+      p_scanner: payload.scanner,
+      p_scanner_mode: payload.scanner_mode,
+      p_name: payload.name,
+      p_transport: payload.transport,
+    });
+    if (result.error) {
+      if (isMissingRpc(result.error, "cafe_register_usb_hardware")) {
+        cafeUsbRpcMissing = true;
+        return { skipped: true };
+      }
+      return { error: result.error.message || "تعذر تسجيل جهاز USB." };
+    }
+    const body = unwrapRpc(result.data);
+    if (body && !rpcSucceeded(body)) {
+      return { error: rpcErrorMessage(body, "تعذر تسجيل جهاز USB.") };
+    }
+    return { ok: true };
+  } catch (error) {
+    console.warn("cafe usb hardware register failed", error instanceof Error ? error.name : "unknown");
+    return { error: "تعذر تسجيل جهاز USB. ستتم إعادة المحاولة تلقائياً." };
+  }
+}
+
 export async function saveStoreSettings(next: StoreSettings, bumpTimestamp = true): Promise<{ settings: StoreSettings } | { error: string }> {
   const settings = writeStoreSettings(bumpTimestamp ? { ...next, updated_at: new Date().toISOString() } : next);
   return withOutbox(
@@ -46,6 +94,10 @@ export async function saveStoreSettings(next: StoreSettings, bumpTimestamp = tru
     async () => {
       const payload = settingsPayload(settings);
       try {
+        const cafe = await registerCafeUsbHardware(settings);
+        if ("error" in cafe) {
+          return { error: cafe.error };
+        }
         const result = await invokePayloadRpc("pos_save_settings", payload, {
           p_payload: payload,
           p_store_name: payload.store_name,

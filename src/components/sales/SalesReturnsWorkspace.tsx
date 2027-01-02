@@ -11,6 +11,7 @@ import type { PosInvoice } from "@/lib/pos/types";
 import { inRange } from "@/lib/ops/dates";
 import { returnableItems } from "@/lib/ops/returns";
 import { PAYMENT_LABELS } from "@/lib/ops/types";
+import { subscribeScan } from "@/lib/hardware/scan-bus";
 import { reprintSale } from "@/lib/settings/print";
 
 function formatWhen(iso: string): string {
@@ -46,11 +47,24 @@ function SalesBody() {
       }
     }
     window.addEventListener("keydown", onKey);
+    const stopScan = subscribeScan((entry) => {
+      const needle = entry.code.trim().toLowerCase();
+      const sale = sales.find(
+        (row) =>
+          row.invoice_number.trim().toLowerCase() === needle ||
+          row.invoice_number.includes(entry.code) ||
+          row.items.some((item) => item.name.trim().toLowerCase() === needle),
+      );
+      if (sale) {
+        setSelected(sale);
+      }
+    });
     return () => {
       window.removeEventListener("keydown", onKey);
+      stopScan();
       window.clearTimeout(toastTimer.current);
     };
-  }, []);
+  }, [sales]);
 
   function showToast(message: string) {
     setToast(message);

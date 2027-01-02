@@ -11,6 +11,7 @@ import type {
   InvoiceSettings,
   OrganizationSettings,
   PaperSize,
+  ScannerCaptureMode,
   StaffUser,
   StoreSettings,
   UsbPairing,
@@ -64,6 +65,10 @@ function asInteger(value: unknown): number | null {
 
 function asTransport(value: unknown, fallback: DeviceTransport): DeviceTransport {
   return value === "usb" || value === "bluetooth" || value === "bridge" || value === "browser" ? value : fallback;
+}
+
+function asScannerMode(value: unknown, fallback: ScannerCaptureMode): ScannerCaptureMode {
+  return value === "hid_keyboard" || value === "serial_com" || value === "agent_usb" ? value : fallback;
 }
 
 function asLinkStatus(value: unknown, fallback: DeviceLinkStatus): DeviceLinkStatus {
@@ -147,6 +152,7 @@ export function mapHardware(row: Record<string, unknown>, fallback: HardwareSett
       open_on_cash_sale: asBool(drawer?.open_on_cash_sale ?? nested.open_cash_drawer, fallback.cash_drawer.open_on_cash_sale),
     },
     silent_print: asBool(nested.silent_print ?? row.silent_print, fallback.silent_print),
+    scanner_mode: asScannerMode(nested.scanner_mode ?? nested.capture_mode ?? row.scanner_mode, fallback.scanner_mode),
   };
 }
 
@@ -198,7 +204,9 @@ export function settingsPayload(settings: StoreSettings) {
     hardware_settings: {
       ...settings.hardware,
       receipt_printer: settings.hardware.invoice_printer,
+      scanner_mode: settings.hardware.scanner_mode,
     },
+    scanner_mode: settings.hardware.scanner_mode,
     header_text: settings.invoice.header_text,
     footer_text: settings.invoice.footer_text,
     show_tax: settings.invoice.show_tax,

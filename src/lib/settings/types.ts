@@ -22,6 +22,10 @@ export type OrganizationSettings = {
 
 export type DeviceTransport = "usb" | "bluetooth" | "bridge" | "browser";
 
+export const SCANNER_CAPTURE_MODES = ["hid_keyboard", "serial_com", "agent_usb"] as const;
+
+export type ScannerCaptureMode = (typeof SCANNER_CAPTURE_MODES)[number];
+
 export type DeviceLinkStatus = "verified" | "disconnected" | "unsupported" | "pending";
 
 export type UsbPairing = {
@@ -55,6 +59,7 @@ export type HardwareSettings = {
   barcode_scanner: DeviceProfile;
   cash_drawer: DeviceProfile & { open_on_cash_sale: boolean };
   silent_print: boolean;
+  scanner_mode: ScannerCaptureMode;
 };
 
 export type HardwareDeviceKey = "invoice_printer" | "label_printer" | "barcode_scanner" | "cash_drawer";

@@ -9,6 +9,7 @@ import { hasPendingKind, pendingOutboxCount } from "@/lib/sync/outbox";
 import { subscribeOperationalReset } from "@/lib/sync/reset-local";
 import { idbDeleteMissing, POS_PRODUCTS } from "@/lib/pos/idb";
 
+import { subscribeScan } from "@/lib/hardware/scan-bus";
 import { CartPanel } from "@/components/pos/CartPanel";
 import { HeldDrawer } from "@/components/pos/HeldDrawer";
 import { PinnedStrip } from "@/components/pos/PinnedStrip";
@@ -219,17 +220,20 @@ function PosBody() {
     };
   }, [flush, refreshCatalog, refreshHeld, refreshPending]);
 
-  function addProduct(product: PosProduct) {
+  const setQueryRef = useRef(shell.setQuery);
+  setQueryRef.current = shell.setQuery;
+
+  const addProduct = useCallback((product: PosProduct) => {
     if (busy || !product.is_active) {
       return;
     }
-    const inCart = cart.find((item) => item.product_id === product.id)?.qty_milli ?? 0;
-    if (product.stock_milli < inCart + QTY_UNIT) {
-      setNotice("المخزون غير كافٍ لهذا الصنف.");
-      return;
-    }
-    setNotice(null);
     setCart((current) => {
+      const inCart = current.find((item) => item.product_id === product.id)?.qty_milli ?? 0;
+      if (product.stock_milli < inCart + QTY_UNIT) {
+        setNotice("المخزون غير كافٍ لهذا الصنف.");
+        return current;
+      }
+      setNotice(null);
       const existing = current.find((item) => item.product_id === product.id);
       if (!existing) {
         return [
@@ -255,7 +259,37 @@ function PosBody() {
           : item,
       );
     });
-  }
+  }, [busy]);
+
+  useEffect(() => {
+    return subscribeScan((entry) => {
+      const needle = entry.code.trim().toLowerCase();
+      if (!needle) {
+        return;
+      }
+      const exact = products.find(
+        (product) =>
+          product.is_active &&
+          ((product.barcode ?? "").trim().toLowerCase() === needle || (product.sku ?? "").trim().toLowerCase() === needle),
+      );
+      const match =
+        exact ??
+        products.find(
+          (product) =>
+            product.is_active &&
+            ((product.barcode ?? "").trim().toLowerCase().includes(needle) ||
+              (product.sku ?? "").trim().toLowerCase().includes(needle) ||
+              product.name.trim().toLowerCase() === needle),
+        );
+      if (match) {
+        addProduct(match);
+        setQueryRef.current("");
+        return;
+      }
+      setQueryRef.current(entry.code);
+      setNotice("لم يُعثر على صنف بهذا الباركود.");
+    });
+  }, [addProduct, products]);
 
   function changeQty(productId: string, deltaMilli: number) {
     const product = products.find((row) => row.id === productId);

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test src/lib/env.test.ts src/lib/pos/money.test.ts src/lib/pos/cart.test.ts src/lib/auth/credentials.test.ts src/lib/products/parse.test.ts src/lib/products/stock.test.ts src/lib/ops/metrics.test.ts src/lib/settings/permissions.test.ts src/lib/sync/outbox-logic.test.ts src/lib/sync/merge-list.test.ts src/lib/sync/reset-local.test.ts src/lib/pos/receipt.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/env.test.ts src/lib/pos/money.test.ts src/lib/pos/cart.test.ts src/lib/auth/credentials.test.ts src/lib/products/parse.test.ts src/lib/products/stock.test.ts src/lib/ops/metrics.test.ts src/lib/settings/permissions.test.ts src/lib/sync/outbox-logic.test.ts src/lib/sync/merge-list.test.ts src/lib/sync/reset-local.test.ts src/lib/pos/receipt.test.ts src/lib/hardware/usb-detect.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

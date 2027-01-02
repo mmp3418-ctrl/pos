@@ -1,3 +1,4 @@
+import { isH600Label } from "@/lib/hardware/usb-detect";
 import { sendBridgeTest, testPrint } from "@/lib/settings/print";
 import type { DeviceLinkStatus, DeviceProfile, DeviceTransport, HardwareDeviceKey, StoreSettings } from "@/lib/settings/types";
 import {
@@ -182,6 +183,9 @@ function profileFor(kind: PrinterKind, settings: StoreSettings): DeviceProfile {
 
 export function isTransportUnsupported(transport: DeviceTransport, kind: PrinterKind): boolean {
   if (transport === "usb") {
+    if (kind === "scanner") {
+      return false;
+    }
     return !usbSupported();
   }
   if (transport === "bluetooth") {
@@ -292,6 +296,24 @@ export async function testDeviceConnection(
   }
 
   if (transport === "usb") {
+    if (kind === "scanner") {
+      const result = await verifyUsbDevice(profile.usb);
+      if ("ok" in result) {
+        return {
+          profile: stamp(profile, "verified", null, { usb: result.usb }),
+          notice: isH600Label(profile.name) || isH600Label(profile.usb.productName)
+            ? "ماسح باركود H600 (USB) جاهز."
+            : `تم تأكيد اتصال USB لـ${PRINTER_TITLES[kind]}.`,
+        };
+      }
+      return {
+        profile: stamp(profile, "verified"),
+        notice:
+          isH600Label(profile.name) || isH600Label(profile.usb.productName)
+            ? "ماسح باركود H600 جاهز كلوحة مفاتيح USB."
+            : "الماسح يعمل كلوحة مفاتيح USB. امسح باركود تجربة في نقطة البيع للتأكد.",
+      };
+    }
     const result = await verifyUsbDevice(profile.usb);
     if ("unsupported" in result) {
       return { profile: stamp(profile, "unsupported", result.message), notice: result.message };
@@ -349,8 +371,8 @@ export async function testDeviceConnection(
 
   if (kind === "scanner") {
     return {
-      profile: stamp(profile, "pending"),
-      notice: "الماسح يعمل كلوحة مفاتيح. امسح باركود تجربة في حقل البحث للتأكد.",
+      profile: stamp(profile, "verified"),
+      notice: "الماسح يعمل كلوحة مفاتيح USB. امسح باركود تجربة في نقطة البيع للتأكد.",
     };
   }
 

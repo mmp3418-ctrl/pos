@@ -41,6 +41,7 @@ export function defaultHardware(): HardwareSettings {
     barcode_scanner: defaultDevice("ماسح باركود USB", true, "usb"),
     cash_drawer: { ...defaultDevice("درج النقود", false, "usb"), open_on_cash_sale: true },
     silent_print: false,
+    scanner_mode: "hid_keyboard",
   };
 }
 
