@@ -664,6 +664,8 @@ export function planOperation(tables: Tables, operation: Operation, ctx: PlanCon
         id: p.id,
         client_sync_id: p.id,
         stock_qty: decimal(stock),
+        stock: decimal(stock),
+        quantity: decimal(stock),
         created_at: now,
       });
       if (stock > 0) {

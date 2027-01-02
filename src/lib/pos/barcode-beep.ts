@@ -26,8 +26,8 @@ export function unlockBarcodeAudio(): void {
     if (context && context.state === "suspended") {
       void context.resume();
     }
-  } catch {
-    // Browsers may block audio until a later gesture.
+  } catch (cause) {
+    console.warn("unlocking barcode audio failed", cause);
   }
 }
 
@@ -53,7 +53,7 @@ export function playBarcodeBeep(): void {
     gain.connect(context.destination);
     oscillator.start();
     oscillator.stop(context.currentTime + 0.1);
-  } catch {
-    // Never interrupt checkout if audio is unavailable.
+  } catch (cause) {
+    console.warn("playing the barcode beep failed", cause);
   }
 }

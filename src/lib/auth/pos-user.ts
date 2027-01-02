@@ -98,7 +98,8 @@ function permissionFlags(value: unknown): Record<string, unknown> {
   if (typeof value === "string") {
     try {
       return permissionFlags(JSON.parse(value) as unknown);
-    } catch {
+    } catch (cause) {
+      console.warn("parsing permission flags failed", cause);
       return {};
     }
   }
@@ -158,7 +159,8 @@ export function decodePosSession(raw: string | undefined | null): PosSession | n
   }
   try {
     return parsePosSession(JSON.parse(raw.startsWith("{") ? raw : decodeURIComponent(raw)));
-  } catch {
+  } catch (cause) {
+    console.warn("decoding the POS session failed", cause);
     return null;
   }
 }

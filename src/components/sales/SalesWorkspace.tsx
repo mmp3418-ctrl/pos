@@ -137,8 +137,8 @@ export function SalesWorkspace({ store, sales, truncated }: SalesWorkspaceProps)
       const catalog = await loadSalesModule(createClient());
       setLiveSales(catalog.sales);
       setLiveTruncated(catalog.truncated);
-    } catch {
-      // Keep the last successful sales list if a background refresh fails.
+    } catch (cause) {
+      console.warn("refreshing sales failed", cause);
     }
   }, []);
 

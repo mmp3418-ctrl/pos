@@ -14,7 +14,8 @@ export function toStoreCalendarDate(
       month: "2-digit",
       day: "2-digit",
     }).format(date);
-  } catch {
+  } catch (cause) {
+    console.warn("formatting the store calendar date failed", cause);
     return null;
   }
 }

@@ -31,7 +31,8 @@ export function loadLastReceipt(): LastReceiptRecord | null {
 
     const parsed: unknown = JSON.parse(raw);
     return isLastReceipt(parsed) ? parsed : null;
-  } catch {
+  } catch (cause) {
+    console.warn("reading the last receipt failed", cause);
     return null;
   }
 }
@@ -45,7 +46,8 @@ export function saveLastReceipt(record: LastReceiptRecord): boolean {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(record));
     void idbSet(IDB_KEYS.lastReceipt, record);
     return true;
-  } catch {
+  } catch (cause) {
+    console.warn("saving the last receipt failed", cause);
     return false;
   }
 }

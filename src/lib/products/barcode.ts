@@ -43,7 +43,8 @@ export async function generateUniqueBarcode(
       if (!(await barcodeExists(db, barcode))) {
         return { barcode, error: null };
       }
-    } catch {
+    } catch (cause) {
+      console.warn("checking barcode uniqueness failed", cause);
       return { barcode: null, error: "تعذر التحقق من فرادة الباركود." };
     }
   }

@@ -3,6 +3,7 @@ import { readComputerSnapshot, type ComputerSnapshot } from "@/lib/offline/durab
 import { readOutboxReplica } from "@/lib/offline/outbox";
 import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 import { localStoreAvailable, mutateState, readState } from "@/lib/offline/store";
+import { normalizeRow } from "@/lib/offline/normalize";
 import { MIRRORED_TABLES, type MirroredTable, type Row } from "@/lib/offline/tables";
 import { hydratePinnedState, normalizePinnedItems, savePinnedState } from "@/lib/pos/pinned-items";
 import { isLocalResetHold } from "@/lib/setup/local-reset";
@@ -41,7 +42,7 @@ async function restoreMirror(snapshot: ComputerSnapshot): Promise<void> {
           continue;
         }
         for (const row of asRows(snapshot[key])) {
-          next.tables[table].set(row.id, row);
+          next.tables[table].set(row.id, table === "products" ? normalizeRow("products", row) : row);
         }
       }
     }

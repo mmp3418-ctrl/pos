@@ -43,7 +43,8 @@ export function ReportsWorkspace({ initialKpis }: { initialKpis: StoreKpis }) {
         }),
       );
       setError(null);
-    } catch {
+    } catch (cause) {
+      console.warn("refreshing reports failed", cause);
       setError("تعذر تحديث التقارير.");
     } finally {
       setPending(false);

@@ -28,7 +28,8 @@ export function loadLocalSetupFlag(): boolean | null {
 
   try {
     return parseSetupFlag(window.localStorage.getItem(SETUP_STORAGE_KEY));
-  } catch {
+  } catch (cause) {
+    console.warn("reading the local setup flag failed", cause);
     return null;
   }
 }

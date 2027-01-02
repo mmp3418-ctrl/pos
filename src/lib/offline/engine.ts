@@ -1,3 +1,4 @@
+import { decimal, fixed, parseFixedNumber } from "@/lib/offline/amounts";
 import { readPosSession } from "@/lib/auth/pos-session";
 import { instanceScoped } from "@/lib/instance";
 import { isBackingOff } from "@/lib/offline/durable/backoff";
@@ -13,7 +14,7 @@ import { requestPersistentStorage } from "@/lib/offline/durable/persistence";
 import { withSyncKeys } from "@/lib/offline/durable/snapshot";
 import { applyEffect, revertEffect } from "@/lib/offline/effects";
 import { claimMirror, ensureMirror, invalidateMirror, refreshMirror, remapIds } from "@/lib/offline/mirror";
-import { holdSoldStock } from "@/lib/pos/local-stock";
+import { holdCreatedStock, holdSoldStock } from "@/lib/pos/local-stock";
 import { clearLocalResetHold } from "@/lib/setup/local-reset";
 import { OPERATION_MUTATION, OperationRejected, normalizeProductFields, planOperation, type Operation, type SyncItem } from "@/lib/offline/operations";
 import { flushOutboxBatch, sendFlushJob } from "@/lib/offline/flush-executor";
@@ -79,7 +80,15 @@ function drop(state: LocalState, items: SyncItem[]): void {
 function prepared(operation: Operation, state: LocalState, remap: boolean): Operation {
   const next = (remap ? { ...operation, payload: remapIds(operation.payload, state.meta.ids) } : operation) as Operation;
   if (next.kind === "product_create") {
-    return { ...next, payload: { ...next.payload, fields: normalizeProductFields(next.payload.fields) } };
+    const opening = decimal(fixed(next.payload.opening_stock));
+    return {
+      ...next,
+      payload: {
+        ...next.payload,
+        opening_stock: opening,
+        fields: { ...normalizeProductFields(next.payload.fields), stock_qty: opening, stock: opening, quantity: opening },
+      },
+    };
   }
   if (next.kind === "product_update") {
     return { ...next, payload: { ...next.payload, fields: normalizeProductFields(next.payload.fields, state.tables.products.get(next.payload.id)) } };
@@ -567,9 +576,12 @@ export async function submitOperation(build: Build, options?: { id?: string; sta
   }
   afterEnqueue();
   if (item.kind === "sale_complete") {
-    void holdSoldStock(item.payload.items.map((line) => ({ product_id: line.product_id, qty: Number(line.qty ?? line.quantity) || 0 }))).catch((error: unknown) =>
+    void holdSoldStock(item.payload.items.map((line) => ({ product_id: line.product_id, qty: parseFixedNumber(line.qty ?? line.quantity) ?? 0 }))).catch((error: unknown) =>
       console.warn("holding sold stock failed", error),
     );
+  }
+  if (item.kind === "product_create") {
+    void holdCreatedStock(item.payload.id).catch((error: unknown) => console.warn("holding opening stock failed", error));
   }
   if (isUnsynced(item)) {
     announce([item]);

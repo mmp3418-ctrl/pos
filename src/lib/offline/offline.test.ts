@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { decimal, fixed, roundDiv } from "@/lib/offline/amounts";
+import { decimal, fixed, parseFixedNumber, roundDiv } from "@/lib/offline/amounts";
 import { revertEffect } from "@/lib/offline/effects";
 import { LocalQuery } from "@/lib/offline/local-query";
 import { deriveRefunds, normalizeRow } from "@/lib/offline/normalize";
@@ -40,6 +40,8 @@ test("amounts round half away from zero", () => {
   assert.equal(roundDiv(5, 10), 1);
   assert.equal(roundDiv(-5, 10), -1);
   assert.equal(decimal(fixed("12.5")), "12.500");
+  assert.equal(parseFixedNumber("١٢,٥"), 12.5);
+  assert.equal(decimal(fixed("١٢٫٥")), "12.500");
 });
 
 test("a sale deducts stock and records items and movements", () => {
@@ -95,7 +97,21 @@ test("products keep their sync id and enforce unique barcodes and admin rights",
   rejects(() => run(tables, create("222"), cashier));
   run(tables, create("222"));
   assert.equal(tables.products.get("p2")?.client_sync_id, "p2");
+  assert.equal(tables.products.get("p2")?.stock_qty, "3.000");
+  assert.equal(tables.products.get("p2")?.stock, "3.000");
+  assert.equal(tables.products.get("p2")?.quantity, "3.000");
   assert.equal(tables.stock_movements.size, 1);
+});
+
+test("product rows keep quantity aliases from stock or quantity columns", () => {
+  const fromStock = normalizeRow("products", { id: "p9", name: "سكر", stock: "١٢,٥", sale_price: 2 });
+  assert.equal(fromStock.stock_qty, "12.500");
+  assert.equal(fromStock.quantity, "12.500");
+  const fromQty = normalizeRow("products", { id: "p8", name: "شاي", quantity: "4.25", sale_price: 2 });
+  assert.equal(fromQty.stock_qty, "4.250");
+  assert.equal(fromQty.stock, "4.250");
+  const fromAlias = normalizeRow("products", { id: "p7", name: "ملح", stock_qty: 0, quantity: 9, sale_price: 1 });
+  assert.equal(fromAlias.stock_qty, "9.000");
 });
 
 test("shifts open once and close with expected cash", () => {

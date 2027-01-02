@@ -88,7 +88,8 @@ async function probe(): Promise<boolean> {
       },
     );
     return settle(response.status > 0 && response.status < 500);
-  } catch {
+  } catch (cause) {
+    console.warn("connectivity probe failed", cause);
     return settle(false);
   } finally {
     clearTimeout(timer);

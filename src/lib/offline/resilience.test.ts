@@ -201,11 +201,11 @@ function worker() {
 test("the service worker caches routes and nested chunks and answers offline", async () => {
   const sw = worker();
   await sw.dispatch("install");
-  const shell = sw.stores.get("shop:manzuma-shell-v5")!;
+  const shell = sw.stores.get("shop:manzuma-shell-v6")!;
   for (const route of ["/", "/pos", "/shifts", "/products", "/settings", "/reports"]) {
     assert.ok(shell.has(`https://pos.example${route}`), route);
   }
-  assert.ok(sw.stores.get("shop:manzuma-static-v5")!.has("https://pos.example/_next/static/chunks/b.js"));
+  assert.ok(sw.stores.get("shop:manzuma-static-v6")!.has("https://pos.example/_next/static/chunks/b.js"));
 
   sw.state.online = false;
   assert.match(await (await sw.go("/reports"))!.text(), /\/reports/);

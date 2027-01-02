@@ -156,7 +156,8 @@ export async function startCameraScanner(
       video: { facingMode: "environment" },
       audio: false,
     });
-  } catch {
+  } catch (cause) {
+    console.warn("starting the camera scanner failed", cause);
     return {
       stop: () => undefined,
       result: {
@@ -209,8 +210,8 @@ export async function startCameraScanner(
         lastAt = now;
         onScan(normalized);
       }
-    } catch {
-      // Keep scanning; a single failed frame should not stop the session.
+    } catch (cause) {
+      console.warn("reading a camera scanner frame failed", cause);
     }
     if (active) {
       window.requestAnimationFrame(() => {

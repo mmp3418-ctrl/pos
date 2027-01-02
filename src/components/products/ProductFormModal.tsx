@@ -158,9 +158,8 @@ export function ProductFormModal({
     const saleMinor = parseMoneyInput(form.salePrice, scale);
     const wholesaleMinor = parseMoneyInput(form.wholesalePrice, scale);
     const minAlertMilli = parseQtyInput(form.minStockAlert);
-    const stockMilli = product
-      ? product.stock_qty_milli
-      : parseQtyInput(form.stockQty.trim() || "0");
+    const enteredStock = form.stockQty.trim();
+    const stockMilli = product ? product.stock_qty_milli : parseQtyInput(enteredStock === "" ? "0" : enteredStock);
 
     if (costMinor === null || saleMinor === null || wholesaleMinor === null) {
       setError("أدخل أسعارًا صحيحة دون تجاوز دقة العملة.");

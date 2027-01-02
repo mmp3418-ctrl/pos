@@ -51,7 +51,8 @@ export function readSessionCache<T>(rawKey: string): T | null {
     const value = JSON.parse(raw) as T;
     snapshotMemo.set(key, { raw, value });
     return value;
-  } catch {
+  } catch (cause) {
+    console.warn("reading the session cache failed", cause);
     snapshotMemo.set(key, { raw, value: null });
     return null;
   }
@@ -67,8 +68,8 @@ export function writeSessionCache(rawKey: string, value: unknown): void {
     const raw = JSON.stringify(value);
     window.sessionStorage.setItem(key, raw);
     snapshotMemo.set(key, { raw, value });
-  } catch {
-    // Quota or private-mode failures should not block navigation.
+  } catch (cause) {
+    console.warn("writing the session cache failed", cause);
   }
 }
 
@@ -98,7 +99,8 @@ export function parseShellCookie(raw: string | undefined): unknown {
 
   try {
     return JSON.parse(decodeURIComponent(raw)) as unknown;
-  } catch {
+  } catch (cause) {
+    console.warn("parsing the shell cookie failed", cause);
     return null;
   }
 }
@@ -126,8 +128,8 @@ function writeShellCookie(value: unknown): void {
 
   try {
     document.cookie = `${SHELL_COOKIE}=${encodeURIComponent(JSON.stringify(value))}; Path=/; SameSite=Lax`;
-  } catch {
-    // Cookie write failures should not block navigation.
+  } catch (cause) {
+    console.warn("writing the shell cookie failed", cause);
   }
 }
 

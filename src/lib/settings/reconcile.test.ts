@@ -153,6 +153,26 @@ test("reads address the canonical row", async () => {
   assert.equal(result.data, saved);
 });
 
+test("a UUID settings key falls back to the only store_settings row", async () => {
+  let reads = 0;
+  const query = {
+    select: () => query,
+    eq: () => query,
+    limit: () => query,
+    retry: () => query,
+    abortSignal: () => query,
+    maybeSingle: async () => {
+      reads += 1;
+      return reads === 1
+        ? { data: null, error: { code: "22P02", message: 'invalid input syntax for type uuid: "default"' }, status: 400 }
+        : { data: { ...saved, id: "fa437094-f441-4215-87c2-a5dfc34462bf" }, error: null, status: 200 };
+    },
+  };
+  const result = await fetchSettingsRow({ from: () => query } as unknown as SupabaseClient);
+  assert.equal(reads, 2);
+  assert.equal(result.data?.id, "fa437094-f441-4215-87c2-a5dfc34462bf");
+});
+
 test("a background refresh keeps unsaved form edits", () => {
   const next = { ...local, store_name: "من السحابة", address: "بنغازي", updated_at: T3 };
   const merged = mergeSettingsForm({ ...local, store_name: "قيد الكتابة", updated_at: T1 }, { ...local, updated_at: T2 }, next);

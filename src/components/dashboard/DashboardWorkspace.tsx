@@ -67,7 +67,8 @@ export function DashboardWorkspace({
     try {
       setKpis(await loadStoreKpis(createClient()));
       setError(null);
-    } catch {
+    } catch (cause) {
+      console.warn("refreshing dashboard KPIs failed", cause);
       setError("تعذر تحديث مؤشرات لوحة التحكم.");
     }
   }, []);

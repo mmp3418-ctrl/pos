@@ -12,7 +12,14 @@ export function milliToQtyString(qtyMilli: number): string {
 }
 
 export function parseQtyInput(raw: string): number | null {
-  return parseMoneyInput(raw, QTY_SCALE);
+  const normalized = toWesternDigits(raw).trim().replace(/,/g, ".").replace(/٫/g, ".");
+  if (!normalized) {
+    return 0;
+  }
+  if (!Number.isFinite(Number(normalized))) {
+    return null;
+  }
+  return parseMoneyInput(normalized, QTY_SCALE);
 }
 
 export function parseSignedQtyInput(raw: string): number | null {

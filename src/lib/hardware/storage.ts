@@ -61,7 +61,8 @@ export function loadHardwareRegistry(): HardwareRegistry {
       }
     }
     return next;
-  } catch {
+  } catch (cause) {
+    console.warn("reading the hardware registry failed", cause);
     return fallback;
   }
 }
@@ -104,7 +105,8 @@ export function appendHardwareLog(message: string): void {
     }>;
     current.unshift({ at: new Date().toISOString(), message });
     window.localStorage.setItem(HARDWARE_LOG_KEY, JSON.stringify(current.slice(0, 40)));
-  } catch {
+  } catch (cause) {
+    console.warn("appending the hardware log failed", cause);
     window.localStorage.setItem(
       HARDWARE_LOG_KEY,
       JSON.stringify([{ at: new Date().toISOString(), message }]),
@@ -124,7 +126,8 @@ export function loadHardwareLog(): Array<{ at: string; message: string }> {
       at: string;
       message: string;
     }>;
-  } catch {
+  } catch (cause) {
+    console.warn("reading the hardware log failed", cause);
     return [];
   }
 }

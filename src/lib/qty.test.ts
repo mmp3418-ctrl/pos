@@ -6,6 +6,7 @@ import { formatQty, parseQtyInput, parseSignedQtyInput, qtyToMilli } from "./qty
 test("parseQtyInput accepts Arabic digits and three decimal places", () => {
   assert.equal(parseQtyInput("٢.٥"), 2500);
   assert.equal(parseQtyInput("1.250"), 1250);
+  assert.equal(parseQtyInput("12,5"), 12500);
   assert.equal(parseQtyInput(""), 0);
 });
 

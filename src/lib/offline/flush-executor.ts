@@ -1,4 +1,6 @@
+import { fixed } from "@/lib/offline/amounts";
 import type { SyncItem } from "@/lib/offline/operations";
+import { productQtyDecimal, productQtyNumber, withProductQty } from "@/lib/products/stock";
 import { toOutboxRecord } from "@/lib/offline/outbox";
 import type { Outcome } from "@/lib/offline/queue";
 import { asFields, confirmsWrite, isAcceptedSyncAnswer, rpcBody, rpcRejection, salePayload } from "@/lib/offline/rpc-contracts";
@@ -16,7 +18,16 @@ const FAILED = "رفضت قاعدة البيانات هذه العملية.";
 export function isSchemaRpcError(response: { status?: number; error?: { code?: string; message?: string } | null }): boolean {
   const code = response.error?.code ?? "";
   const status = response.status ?? 0;
-  return code === "PGRST202" || code === "PGRST204" || code === "42883" || code === "42703" || code === "42P01" || status === 400 || status === 404;
+  const message = response.error?.message ?? "";
+  return (
+    code === "PGRST202" ||
+    code === "PGRST204" ||
+    code === "42883" ||
+    code === "42703" ||
+    code === "42P01" ||
+    status === 404 ||
+    /could not find the (function|column)|schema cache|does not exist/i.test(message)
+  );
 }
 
 export function isSchemaOutcome(outcome: Outcome): boolean {
@@ -76,10 +87,69 @@ function dedicatedCall(item: SyncItem): { name: string; args: Fields } | null {
     case "product_update":
       return {
         name: "upsert_product_sync",
-        args: { p_payload: { id: item.payload.id, ...("fields" in item.payload ? item.payload.fields : {}) } },
+        args: { p_payload: productSyncFields(item) },
       };
     default:
       return null;
+  }
+}
+
+/** Product fields sent to the cloud, including the entered opening quantity. */
+export function productSyncFields(item: SyncItem): Fields {
+  const payload = item.payload as Fields;
+  const fields = payload.fields && typeof payload.fields === "object" && !Array.isArray(payload.fields) ? { ...(payload.fields as Fields) } : {};
+  const id = typeof payload.id === "string" ? payload.id : item.id;
+  if (item.kind !== "product_create") {
+    return { id, ...fields };
+  }
+  return withProductQty({ id, ...fields }, payload.opening_stock ?? fields.stock_qty ?? fields.stock ?? fields.quantity ?? 0);
+}
+
+async function persistOpeningStock(item: SyncItem): Promise<void> {
+  if (item.kind !== "product_create") {
+    return;
+  }
+  const payload = item.payload as Fields;
+  const fields = payload.fields && typeof payload.fields === "object" && !Array.isArray(payload.fields) ? (payload.fields as Fields) : {};
+  const qty = productQtyDecimal({
+    stock_qty: payload.opening_stock ?? fields.stock_qty,
+    stock: fields.stock,
+    quantity: fields.quantity,
+    initial_stock: fields.initial_stock,
+  });
+  if (fixed(qty) <= 0) {
+    return;
+  }
+  const id = typeof payload.id === "string" ? payload.id : item.id;
+  const client = createSyncClient();
+  const current = await client.from("products").select("id, stock_qty, stock, quantity").eq("id", id).abortSignal(deadline()).maybeSingle();
+  let currentRow = (current.data as Record<string, unknown> | null) ?? null;
+  if (current.error) {
+    const fallback = await client.from("products").select("id, stock_qty").eq("id", id).abortSignal(deadline()).maybeSingle();
+    if (fallback.error) {
+      console.warn("opening stock was not checked on the cloud", fallback.error.message);
+      return;
+    }
+    currentRow = (fallback.data as Record<string, unknown> | null) ?? null;
+  }
+  if (!currentRow || productQtyNumber(currentRow) > 0) {
+    return;
+  }
+  const sold = await client.from("sale_items").select("id").eq("product_id", id).limit(1).abortSignal(deadline());
+  if (sold.error) {
+    console.warn("opening stock was not restored because sales could not be read", sold.error.message);
+    return;
+  }
+  if ((sold.data?.length ?? 0) > 0) {
+    return;
+  }
+  const full = await client.from("products").update({ stock_qty: qty, stock: qty, quantity: qty }).eq("id", id).abortSignal(deadline());
+  if (!full.error) {
+    return;
+  }
+  const fallbackWrite = await client.from("products").update({ stock_qty: qty }).eq("id", id).abortSignal(deadline());
+  if (fallbackWrite.error) {
+    console.warn("opening stock was not written to the cloud", fallbackWrite.error.message ?? full.error.message);
   }
 }
 
@@ -145,7 +215,12 @@ function batchPayload(item: SyncItem): unknown {
   }
   if ((item.kind === "product_create" || item.kind === "product_update") && "fields" in item.payload) {
     // pos1_flush_outbox reads payload.fields, not a flattened product object.
-    return { id: item.payload.id, fields: { id: item.payload.id, ...item.payload.fields } };
+    const fields = productSyncFields(item);
+    return {
+      id: item.payload.id,
+      opening_stock: item.kind === "product_create" ? fields.stock_qty : undefined,
+      fields,
+    };
   }
   return item.payload;
 }
@@ -239,9 +314,13 @@ export async function flushOutboxBatch(items: SyncItem[]): Promise<BatchFlushRes
     const data = parseJson(response.data);
     if (isAcceptedSyncAnswer(data) && !Array.isArray(data) && !Array.isArray(asFields(data).results)) {
       const outcomes = new Map(items.map((item) => [item.id, { status: "synced" as const, result: rpcBody(data) }]));
+      await Promise.all(items.map((item) => persistOpeningStock(item)));
       return { status: "ok", outcomes };
     }
     const outcomes = parseBatchOutcomes(data, items);
+    if (outcomes) {
+      await Promise.all(items.filter((item) => outcomes.get(item.id)?.status === "synced").map((item) => persistOpeningStock(item)));
+    }
     return outcomes ? { status: "ok", outcomes } : { status: "skip" };
   } catch (error) {
     console.error("sync RPC failed", {
@@ -258,6 +337,7 @@ export async function sendFlushJob(item: SyncItem, ids: MirrorMeta["ids"], full 
   try {
     const dedicated = await sendDedicated(item);
     if (dedicated?.status === "synced") {
+      await persistOpeningStock(item);
       const result = dedicated.result ?? {};
       const remote = result.sale_id ?? result.refund_id ?? result.shift_id ?? result.id;
       const idsMap = typeof remote === "string" && remote && remote !== item.id ? { [item.id]: remote } : undefined;
@@ -267,6 +347,9 @@ export async function sendFlushJob(item: SyncItem, ids: MirrorMeta["ids"], full 
       return { outcome: dedicated };
     }
     const sent = await sendOperation(item, ids, full);
+    if (sent.outcome.status === "synced") {
+      await persistOpeningStock(item);
+    }
     if ((sent.outcome.status === "retry" || sent.outcome.status === "failed") && isSchemaOutcome(sent.outcome)) {
       return { outcome: failedSchema(sent.outcome.error || SCHEMA_FAILED) };
     }

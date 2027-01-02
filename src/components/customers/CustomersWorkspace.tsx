@@ -115,8 +115,8 @@ export function CustomersWorkspace({
     try {
       const catalog = await loadCustomersModule(createClient());
       setLiveCustomers(catalog.customers);
-    } catch {
-      // Keep the last successful customer list if a background refresh fails.
+    } catch (cause) {
+      console.warn("refreshing customers failed", cause);
     }
   }, []);
 

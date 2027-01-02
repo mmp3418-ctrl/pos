@@ -1,16 +1,31 @@
 import { majorToMinor, minorToDecimalString } from "@/lib/money";
+import { toWesternDigits } from "@/lib/utils";
 
 /** Every stored amount and quantity is handled in thousandths, the database precision. */
 export const FIXED_SCALE = 3;
 
-export function fixed(value: unknown): number {
+/** Parses decimals, comma fractions, and Arabic digits with `Number()`. */
+export function parseFixedNumber(value: unknown): number | null {
   if (typeof value === "number") {
-    return Number.isFinite(value) ? majorToMinor(value.toFixed(FIXED_SCALE), FIXED_SCALE) : 0;
+    return Number.isFinite(value) ? value : null;
   }
-  if (typeof value === "string" && /^-?\d*(\.\d+)?$/.test(value.trim())) {
-    return majorToMinor(value.trim(), FIXED_SCALE);
+  if (typeof value !== "string") {
+    return null;
   }
-  return 0;
+  const normalized = toWesternDigits(value).trim().replace(/,/g, ".").replace(/٫/g, ".");
+  if (!normalized) {
+    return null;
+  }
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function fixed(value: unknown): number {
+  const parsed = parseFixedNumber(value);
+  if (parsed === null) {
+    return 0;
+  }
+  return majorToMinor(parsed.toFixed(FIXED_SCALE), FIXED_SCALE);
 }
 
 export function decimal(amount: number): string {
@@ -18,8 +33,7 @@ export function decimal(amount: number): string {
 }
 
 export function isDecimal(value: unknown): boolean {
-  return (typeof value === "number" && Number.isFinite(value)) ||
-    (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim()));
+  return parseFixedNumber(value) !== null;
 }
 
 /** Rounds half away from zero, like PostgreSQL round(). */

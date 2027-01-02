@@ -329,13 +329,24 @@ async function recordedSale(key: string): Promise<string | null> {
   return null;
 }
 
-/** Whether create_sale_atomic is installed. A read-only call never records a sale. */
+let atomicSaleMissing = false;
+
+/** Records that a real sale call found create_sale_atomic missing or unusable. */
+export function markAtomicSaleMissing(): void {
+  atomicSaleMissing = true;
+}
+
+/** Test helper: forget a previous missing-function result. */
+export function resetAtomicSaleProbe(): void {
+  atomicSaleMissing = false;
+}
+
+/**
+ * Whether create_sale_atomic should be tried.
+ * Existence is not probed with an empty payload: the live function inserts a sale row before rejecting that payload.
+ */
 export async function hasAtomicSale(): Promise<boolean | null> {
-  const response = await send(db().rpc("create_sale_atomic", { p_payload: {} }, { get: true }).abortSignal(deadline()));
-  if (isTransient(response)) {
-    return null;
-  }
-  return !isMissingFunction(response) && !isBrokenFunction(response.error) && response.status !== 404 && response.error?.code !== "42501";
+  return atomicSaleMissing ? false : true;
 }
 
 async function recordSale(key: string, p: OperationPayloads["sale_complete"], actorId: string | null, full: boolean): Promise<unknown> {
@@ -343,6 +354,9 @@ async function recordSale(key: string, p: OperationPayloads["sale_complete"], ac
   const atomic = await rpc("create_sale_atomic", { p_payload: salePayload(key, p, actorId) });
   if (!atomic.error) {
     return confirmed(atomic.data);
+  }
+  if (isMissingFunction(atomic) || isBrokenFunction(atomic.error)) {
+    markAtomicSaleMissing();
   }
   if (full && isMissingFunction(atomic)) {
     throw new Stop({ status: "retry", error: RELOADING });
@@ -457,7 +471,7 @@ async function dispatch(item: SyncItem, full: boolean): Promise<Sent> {
   switch (item.kind) {
     case "product_create": {
       const p = item.payload;
-      await insertOnce("products", p.id, { ...(await productFields(p.id, p.fields)), stock_qty: p.opening_stock });
+      await insertOnce("products", p.id, { ...(await productFields(p.id, p.fields)), stock_qty: p.opening_stock, stock: p.opening_stock, quantity: p.opening_stock });
       if (fixed(p.opening_stock) > 0 && !(await exists("stock_movements", p.id))) {
         const response = await adaptive(
           "stock_movements",

@@ -1,6 +1,7 @@
 import type { AppDb } from "@/lib/data/db";
 import { loadStoreSettings } from "@/lib/data/settings";
 import { getCurrencyScale, majorToMinor } from "@/lib/money";
+import { productQtyNumber } from "@/lib/products/stock";
 import { qtyToMilli } from "@/lib/qty";
 import type { UserRole } from "@/types/database";
 
@@ -70,7 +71,7 @@ export async function loadProductsModule(
   let productsQuery = supabase
     .from("products")
     .select(
-      "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, allow_backorder, stock_qty, min_stock_alert, is_active",
+      "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, allow_backorder, stock_qty, stock, quantity, min_stock_alert, is_active",
     )
     .order("name")
     .limit(1000);
@@ -89,7 +90,9 @@ export async function loadProductsModule(
     sale_price: number | string;
     wholesale_price?: number | string | null;
     allow_backorder?: boolean | null;
-    stock_qty: number | string;
+    stock_qty?: number | string | null;
+    stock?: number | string | null;
+    quantity?: number | string | null;
     min_stock_alert: number | string;
     is_active: boolean;
   }> = productsResult.data ?? [];
@@ -99,7 +102,7 @@ export async function loadProductsModule(
     let withoutBackorder = supabase
       .from("products")
       .select(
-        "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, stock_qty, min_stock_alert, is_active",
+        "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, stock_qty, stock, quantity, min_stock_alert, is_active",
       )
       .order("name")
       .limit(1000);
@@ -113,11 +116,29 @@ export async function loadProductsModule(
     productsError = withoutBackorderResult.error;
   }
 
+  if (isMissingColumn(productsError?.message, "stock") || isMissingColumn(productsError?.message, "quantity")) {
+    let withoutAlias = supabase
+      .from("products")
+      .select(
+        "id, category_id, name, barcode, cost_price, sale_price, wholesale_price, stock_qty, min_stock_alert, is_active",
+      )
+      .order("name")
+      .limit(1000);
+
+    if (!isAdmin) {
+      withoutAlias = withoutAlias.eq("is_active", true);
+    }
+
+    const withoutAliasResult = await withoutAlias;
+    productRows = withoutAliasResult.data ?? [];
+    productsError = withoutAliasResult.error;
+  }
+
   if (isMissingColumn(productsError?.message, "wholesale_price")) {
     let fallbackQuery = supabase
       .from("products")
       .select(
-        "id, category_id, name, barcode, cost_price, sale_price, stock_qty, min_stock_alert, is_active",
+        "id, category_id, name, barcode, cost_price, sale_price, stock_qty, stock, quantity, min_stock_alert, is_active",
       )
       .order("name")
       .limit(1000);
@@ -166,7 +187,7 @@ export async function loadProductsModule(
       wholesale_price_minor: isAdmin
         ? majorToMinor(asNumber(product.wholesale_price ?? 0), scale)
         : 0,
-      stock_qty_milli: qtyToMilli(asNumber(product.stock_qty)),
+      stock_qty_milli: qtyToMilli(productQtyNumber(product)),
       min_stock_alert_milli: qtyToMilli(asNumber(product.min_stock_alert)),
       is_active: product.is_active,
       allow_backorder: product.allow_backorder === true,

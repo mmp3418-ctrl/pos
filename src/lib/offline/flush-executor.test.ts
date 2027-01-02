@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isSchemaOutcome, isSchemaRpcError, markFailed, parseBatchOutcomes } from "./flush-executor";
+import { isSchemaOutcome, isSchemaRpcError, markFailed, parseBatchOutcomes, productSyncFields } from "./flush-executor";
 import type { SyncItem } from "./operations";
 
 test("schema and RPC errors are treated as a single-job failure", () => {
   assert.equal(isSchemaRpcError({ status: 404, error: { code: "PGRST202" } }), true);
   assert.equal(isSchemaRpcError({ status: 400, error: { code: "PGRST204" } }), true);
-  assert.equal(isSchemaRpcError({ status: 400, error: { code: "22P02", message: "invalid input" } }), true);
+  assert.equal(isSchemaRpcError({ status: 400, error: { code: "22P02", message: "invalid input" } }), false);
   assert.equal(isSchemaRpcError({ status: 503, error: { code: "57014" } }), false);
   assert.equal(isSchemaOutcome({ status: "retry", error: "دوال المزامنة غير متاحة مؤقتًا في الخادم. ستتم إعادة المحاولة تلقائيًا." }), true);
   assert.equal(isSchemaOutcome({ status: "retry", error: "تعذر الوصول إلى الخادم. ستتم إعادة المحاولة تلقائيًا." }), false);
   assert.equal(isSchemaOutcome({ status: "failed", error: "PGRST204 column missing" }), true);
-  assert.equal(isSchemaRpcError({ status: 400, error: { message: "Bad Request" } }), true);
+  assert.equal(isSchemaRpcError({ status: 400, error: { message: "Bad Request" } }), false);
+  assert.equal(isSchemaRpcError({ status: 400, error: { message: "Could not find the function public.sync_operation" } }), true);
 });
 
 test("batch answers with ok archived or replay are synced", () => {
@@ -35,6 +36,17 @@ test("batch answers with ok archived or replay are synced", () => {
     [{ id: "sale-5", idempotency_key: "sale-5" } as SyncItem],
   );
   assert.equal(live?.get("sale-5")?.status, "synced");
+});
+
+test("a new product flush keeps the entered opening quantity", () => {
+  const fields = productSyncFields({
+    id: "p2",
+    kind: "product_create",
+    payload: { id: "p2", fields: { name: "قهوة", sale_price: "5" }, opening_stock: "12,5" },
+  } as SyncItem);
+  assert.equal(fields.stock_qty, "12.500");
+  assert.equal(fields.stock, "12.500");
+  assert.equal(fields.quantity, "12.500");
 });
 
 test("a failed job keeps lastError and failedAt", () => {

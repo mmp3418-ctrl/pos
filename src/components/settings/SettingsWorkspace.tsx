@@ -131,7 +131,8 @@ export function SettingsWorkspace({
       loaded.current = next;
       // Input typed since the last load survives a background refresh.
       setForm((current) => (known ? mergeSettingsForm(current, before, next) : next));
-    } catch {
+    } catch (cause) {
+      console.warn("refreshing store settings failed", cause);
       setError("تعذر تحديث إعدادات المتجر.");
     }
   }, []);

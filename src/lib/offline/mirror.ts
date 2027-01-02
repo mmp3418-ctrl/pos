@@ -7,6 +7,7 @@ import { isUnsynced, rebase, recordedRoot, rootTable } from "@/lib/offline/queue
 import { deadline, isMissingTable, isOptionalReadMiss, isTransient, logHttp400, observe, type RemoteResponse } from "@/lib/offline/remote";
 import { localStoreAvailable, mutateState, readState, type LocalState, type MirrorMeta } from "@/lib/offline/store";
 import { MIRRORED_TABLES, emptyTables, type MirroredTable, type Row, type Tables } from "@/lib/offline/tables";
+import { productQtyNumber, withProductQty } from "@/lib/products/stock";
 import { fetchCloudSnapshot } from "@/lib/offline/pull-snapshot";
 import { isLocalResetHold } from "@/lib/setup/local-reset";
 import { createSyncClient } from "@/lib/supabase/client";
@@ -64,12 +65,32 @@ export function applyHeldProductStock(tables: Tables): void {
     if (!row) {
       continue;
     }
-    const remote = Number(row.stock_qty);
-    if (!Number.isFinite(remote) || remote <= hold.qty) {
+    const remote = productQtyNumber(row);
+    if (remote === hold.qty) {
       heldStock.delete(id);
       continue;
     }
-    tables.products.set(id, { ...row, stock_qty: hold.qty });
+    tables.products.set(id, withProductQty({ ...row }, hold.qty));
+  }
+}
+
+/** A cloud zero must not erase a local quantity when this product has no recorded sale. */
+function keepLocalStockWhenRemoteCleared(before: Tables, tables: Tables): void {
+  const sold = new Set<string>();
+  for (const row of tables.sale_items.values()) {
+    if (typeof row.product_id === "string" && row.product_id) {
+      sold.add(row.product_id);
+    }
+  }
+  for (const [id, local] of before.products) {
+    const remote = tables.products.get(id);
+    if (!remote || sold.has(id)) {
+      continue;
+    }
+    const localQty = productQtyNumber(local);
+    if (productQtyNumber(remote) === 0 && localQty > 0) {
+      tables.products.set(id, withProductQty({ ...remote }, localQty));
+    }
   }
 }
 
@@ -297,6 +318,9 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
     const before = await readState([]);
     const confirmed = new Set(before.queue.filter((i) => !isUnsynced(i)).map((i) => i.id));
     const tables = new Set(requested);
+    if (tables.has("products")) {
+      tables.add("sale_items");
+    }
     if (tables.has("products") && before.queue.some((item) => item.kind === "sale_complete" && isUnsynced(item))) {
       tables.add("sales");
       tables.add("sale_items");
@@ -411,6 +435,9 @@ async function pull(requested: MirroredTable[]): Promise<boolean> {
         }
       }
       rebase(state.tables, current, mine, confirmed, recorded);
+      if (current.products) {
+        keepLocalStockWhenRemoteCleared(before.tables, state.tables);
+      }
       applyHeldProductStock(state.tables);
       const capped = MIRRORED_TABLES.filter((t) => truncated.get(t) ?? state.meta.truncated?.includes(t));
       state.meta = { ...state.meta, pulled_at: new Date().toISOString(), local_only: false, columns: { ...state.meta.columns, ...columns }, truncated: capped, read_at: readAt };

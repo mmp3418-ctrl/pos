@@ -32,7 +32,14 @@ export function applyEffect(tables: Tables, effect: Effect): void {
   }
   const row = table.get(effect.id);
   if (row) {
-    table.set(effect.id, shift({ ...row, ...effect.set }, effect.add ?? {}, 1));
+    const next = shift({ ...row, ...effect.set }, effect.add ?? {}, 1);
+    if (effect.table === "products" && ("stock_qty" in (effect.add ?? {}) || "stock_qty" in (effect.set ?? {}))) {
+      const qty = decimal(fixed(next.stock_qty));
+      next.stock = qty;
+      next.quantity = qty;
+      next.stock_qty = qty;
+    }
+    table.set(effect.id, next);
   }
 }
 
@@ -55,7 +62,14 @@ export function revertEffect(tables: Tables, effect: Effect): void {
   const row = table.get(effect.id);
   if (row) {
     const restored = Object.entries(effect.previous ?? {}).filter(([key]) => !effect.set || !(key in effect.set) || sameValue(row[key], effect.set[key]));
-    table.set(effect.id, shift({ ...row, ...Object.fromEntries(restored) }, effect.add ?? {}, -1));
+    const next = shift({ ...row, ...Object.fromEntries(restored) }, effect.add ?? {}, -1);
+    if (effect.table === "products" && ("stock_qty" in (effect.add ?? {}) || "stock_qty" in (effect.set ?? {}) || "stock_qty" in (effect.previous ?? {}))) {
+      const qty = decimal(fixed(next.stock_qty));
+      next.stock = qty;
+      next.quantity = qty;
+      next.stock_qty = qty;
+    }
+    table.set(effect.id, next);
   }
 }
 

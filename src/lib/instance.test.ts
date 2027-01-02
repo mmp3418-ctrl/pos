@@ -175,8 +175,8 @@ test("service worker only uses and prunes this instance's caches", async () => {
   await worker.dispatch("activate");
   await worker.dispatch("message", { type: "CLEAR_SHELLS" });
   assert.deepEqual([...worker.names].slice(0, 2), foreign);
-  assert.ok(worker.names.has(instanceScoped("manzuma-shell-v5")));
-  assert.ok([...worker.names].slice(2).every((name) => isInstanceScoped(name) && name.endsWith("-v5")));
+  assert.ok(worker.names.has(instanceScoped("manzuma-shell-v6")));
+  assert.ok([...worker.names].slice(2).every((name) => isInstanceScoped(name) && name.endsWith("-v6")));
 });
 
 test("service worker without a valid key replaces the old one and serves nothing", async () => {

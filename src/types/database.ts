@@ -89,6 +89,8 @@ export type Product = {
   wholesale_price?: number | string;
   allow_backorder?: boolean;
   stock_qty: number;
+  stock?: number | string;
+  quantity?: number | string;
   min_stock_alert: number;
   is_active: boolean;
   created_at: string;
@@ -465,6 +467,8 @@ export type Database = {
             wholesale_price?: number | string;
             allow_backorder?: boolean;
             stock_qty?: number | string;
+            stock?: number | string;
+            quantity?: number | string;
             min_stock_alert?: number | string;
           },
         Partial<
@@ -478,6 +482,8 @@ export type Database = {
           wholesale_price?: number | string;
           allow_backorder?: boolean;
           stock_qty?: number | string;
+          stock?: number | string;
+          quantity?: number | string;
           min_stock_alert?: number | string;
         }
       >;

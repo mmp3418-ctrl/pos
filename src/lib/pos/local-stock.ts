@@ -1,5 +1,7 @@
+import { parseFixedNumber } from "@/lib/offline/amounts";
 import { holdLocalStock, invalidateMirror } from "@/lib/offline/mirror";
 import { localStoreAvailable, mutateState, readState } from "@/lib/offline/store";
+import { productQtyNumber, withProductQty } from "@/lib/products/stock";
 
 type SoldLine = { product_id: string; qty: number };
 
@@ -12,6 +14,18 @@ function soldQty(lines: readonly SoldLine[]): Map<string, number> {
     sold.set(line.product_id, (sold.get(line.product_id) ?? 0) + line.qty);
   }
   return sold;
+}
+
+/** Holds the opening quantity so a defaulted cloud zero cannot wipe a newly saved product. */
+export async function holdCreatedStock(productId: string): Promise<void> {
+  if (!localStoreAvailable() || !productId) {
+    return;
+  }
+  const state = await readState(["products"]);
+  const product = state.tables.products.get(productId);
+  if (product) {
+    holdLocalStock(productId, Math.max(0, productQtyNumber(product)));
+  }
 }
 
 /** Holds the current local stock so a stale pull cannot put sold quantities back. */
@@ -27,7 +41,7 @@ export async function holdSoldStock(lines: readonly SoldLine[]): Promise<void> {
   for (const productId of sold.keys()) {
     const product = state.tables.products.get(productId);
     if (product) {
-      holdLocalStock(productId, Math.max(0, Number(product.stock_qty) || 0));
+      holdLocalStock(productId, Math.max(0, parseFixedNumber(product.stock_qty) ?? 0));
     }
   }
 }
@@ -45,8 +59,8 @@ export async function decrementLocalStock(lines: readonly SoldLine[]): Promise<v
         if (!product) {
           continue;
         }
-        const next = Math.max(0, (Number(product.stock_qty) || 0) - qty);
-        state.tables.products.set(productId, { ...product, stock_qty: next });
+        const next = Math.max(0, (parseFixedNumber(product.stock_qty) ?? 0) - qty);
+        state.tables.products.set(productId, withProductQty({ ...product }, next));
         holdLocalStock(productId, next);
       }
     });

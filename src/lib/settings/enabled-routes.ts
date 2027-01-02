@@ -70,7 +70,8 @@ export function loadLocalEnabledRoutes(): EnabledRoutes | null {
       return null;
     }
     return parseEnabledRoutes(JSON.parse(raw));
-  } catch {
+  } catch (cause) {
+    console.warn("reading enabled routes failed", cause);
     return null;
   }
 }

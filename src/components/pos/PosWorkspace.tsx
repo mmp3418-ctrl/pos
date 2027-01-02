@@ -442,7 +442,8 @@ export function PosWorkspace({
       setLiveCategories(catalog.categories);
       setLiveCustomers(catalog.customers);
       writeModuleCache("pos", catalog);
-    } catch {
+    } catch (cause) {
+      console.warn("refreshing the POS catalog failed", cause);
       const cached =
         readModuleCache<{
           products: PosProduct[];
@@ -873,14 +874,14 @@ export function PosWorkspace({
         onReadyChange={handleShiftReady}
       />
 
-      <div className="pos-workspace flex flex-col gap-5 lg:h-[calc(100dvh-7.5rem)] lg:min-h-[38rem]">
+      <div className="pos-workspace flex min-h-0 flex-1 flex-col gap-3 lg:h-[calc(100dvh-5.75rem)]">
         <PageHeader
           title="نقطة البيع"
           description={shift ? undefined : shiftReady ? "افتح وردية للمتابعة." : undefined}
           action={
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               {hardwareMessage ? (
-                <p role="status" className="text-sm text-zinc-500">
+                <p role="status" className="text-sm text-zinc-700">
                   {hardwareMessage}
                 </p>
               ) : null}
@@ -953,7 +954,7 @@ export function PosWorkspace({
               onTogglePin={pinned.toggle}
               pinNotice={pinned.notice}
             />
-            <div className="hidden h-full min-h-0 lg:flex">{renderCart()}</div>
+            <div className="hidden h-full min-h-0 lg:flex lg:flex-col">{renderCart()}</div>
           </div>
         </div>
       </div>
@@ -989,7 +990,7 @@ export function PosWorkspace({
             className="absolute inset-0 bg-zinc-900/40"
             onClick={() => setCartOpen(false)}
           />
-          <div className="app-overlay absolute inset-x-0 bottom-0 flex max-h-[94dvh] flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(40rem,96vw)] md:rounded-none">
+          <div className="app-overlay absolute inset-x-0 bottom-0 flex h-[min(100dvh,100%)] max-h-[100dvh] flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] md:inset-y-0 md:start-auto md:end-0 md:h-full md:max-h-none md:w-[min(40rem,96vw)] md:rounded-none">
             {renderCart(() => setCartOpen(false))}
           </div>
         </div>

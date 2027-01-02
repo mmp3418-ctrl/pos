@@ -75,7 +75,7 @@ const PAYMENT_KEYS: Array<{ method: QuickMethod; label: string; icon: LucideIcon
 ];
 
 const STEP_BUTTON =
-  "inline-flex size-11 items-center justify-center rounded-xl text-zinc-600 transition-colors duration-150 hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-900/15 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex size-11 items-center justify-center rounded-xl text-zinc-700 transition-colors duration-150 hover:bg-zinc-200/70 hover:text-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-900/15 disabled:cursor-not-allowed disabled:opacity-40";
 
 export function CartPanel({
   items,
@@ -121,7 +121,7 @@ export function CartPanel({
   return (
     <aside
       aria-label="السلة"
-      className="@container flex h-full min-h-0 w-full flex-1 flex-col overflow-y-auto bg-white text-base text-zinc-900 lg:rounded-2xl lg:border lg:border-zinc-200/80 lg:shadow-xs"
+      className="@container flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-white text-base text-zinc-900 lg:h-full lg:rounded-2xl lg:border lg:border-zinc-200/80 lg:shadow-xs"
     >
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-zinc-200/80 px-5 py-3 [@media(max-height:820px)]:py-2">
         <div className="flex items-center gap-1">
@@ -132,7 +132,7 @@ export function CartPanel({
           ) : null}
           <h2 className="text-lg font-semibold">السلة</h2>
           {items.length > 0 ? (
-            <span className="ms-1 text-zinc-500 tabular-nums font-medium">{items.length}</span>
+            <span className="ms-1 text-zinc-600 tabular-nums font-medium">{items.length}</span>
           ) : null}
         </div>
         <div className="-me-2 flex items-center">
@@ -166,13 +166,13 @@ export function CartPanel({
         </div>
       </div>
 
-      <div className="min-h-52 flex-1 overflow-y-auto px-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-5">
         {items.length === 0 ? (
           <div className="flex h-full min-h-44 flex-col items-center justify-center gap-3 py-8 text-center">
             <Icon icon={ShoppingBag} className="text-zinc-400" />
             <div>
               <p className="font-medium text-zinc-900">السلة فارغة</p>
-              <p className="mt-0.5 text-zinc-500">امسح باركودًا أو اختر صنفًا للبدء.</p>
+              <p className="mt-0.5 text-zinc-600">امسح باركودًا أو اختر صنفًا للبدء.</p>
             </div>
           </div>
         ) : (
@@ -234,7 +234,7 @@ export function CartPanel({
 
       {heldCarts.length > 0 ? (
         <div className="flex shrink-0 items-center gap-3 border-t border-zinc-200/80 px-5 py-2.5">
-          <p className="shrink-0 text-zinc-500">معلّقة</p>
+          <p className="shrink-0 text-zinc-600">معلّقة</p>
           <div className="flex min-w-0 gap-2 overflow-x-auto p-0.5">
             {heldCarts.map((cart, index) => (
               <button
@@ -245,7 +245,7 @@ export function CartPanel({
                 className="btn-secondary btn-row shrink-0"
               >
                 <span className="tabular-nums font-medium">سلة {index + 1}</span>
-                <span className="text-zinc-500 tabular-nums font-medium">
+                <span className="text-zinc-600 tabular-nums font-medium">
                   {cart.items.length} أصناف
                 </span>
               </button>
@@ -254,9 +254,9 @@ export function CartPanel({
         </div>
       ) : null}
 
-      <div className="shrink-0 space-y-4 border-t border-zinc-200/80 p-6 [@media(max-height:820px)]:space-y-3 [@media(max-height:820px)]:py-4">
+      <div className="shrink-0 space-y-3 border-t border-zinc-200/80 p-3 sm:p-4">
         <div className="flex items-center gap-2.5">
-          <span className="me-auto text-zinc-500">الخصم</span>
+          <span className="me-auto text-zinc-600">الخصم</span>
           <div className="segmented shrink-0 flex-nowrap" role="group" aria-label="نوع الخصم" title="F6">
             <button
               type="button"
@@ -290,26 +290,26 @@ export function CartPanel({
 
         <dl className="space-y-1.5">
           <div className="flex justify-between gap-3">
-            <dt className="text-zinc-500">المجموع الفرعي</dt>
+            <dt className="text-zinc-600">المجموع الفرعي</dt>
             <dd className="tabular-nums font-medium">{money(subtotalMinor)}</dd>
           </div>
           <div className="flex justify-between gap-3">
-            <dt className="text-zinc-500">قيمة الخصم</dt>
+            <dt className="text-zinc-600">قيمة الخصم</dt>
             <dd className="tabular-nums font-medium">{money(discountMinor)}</dd>
           </div>
           {roundingMinor !== 0 ? (
             <div className="flex justify-between gap-3">
-              <dt className="text-zinc-500">التقريب</dt>
+              <dt className="text-zinc-600">التقريب</dt>
               <dd className="tabular-nums font-medium">{money(roundingMinor)}</dd>
             </div>
           ) : null}
           <div className="flex items-baseline justify-between gap-3 pt-1.5">
             <dt className="text-base font-semibold">الإجمالي</dt>
-            <dd className="text-3xl font-semibold tracking-tight tabular-nums">{money(totalMinor)}</dd>
+            <dd className="text-2xl font-semibold tracking-tight tabular-nums">{money(totalMinor)}</dd>
           </div>
           {taxRate > 0 ? (
             <div className="flex justify-between gap-3">
-              <dt className="text-zinc-500">
+              <dt className="text-zinc-600">
                 شامل ضريبة <bdi dir="ltr">{formatTaxPercent(taxRate)}%</bdi>
               </dt>
               <dd className="tabular-nums font-medium">{money(taxMinor)}</dd>
@@ -357,7 +357,7 @@ export function CartPanel({
                 disabled={checkoutLocked}
                 onClick={() => onPay(method)}
                 aria-label={`دفع ${label}`}
-                className="btn-primary min-h-14 px-2 text-base active:scale-[0.98]"
+                className="btn-primary min-h-11 px-2 text-base active:scale-[0.98]"
               >
                 <Icon icon={icon} />
                 {label}

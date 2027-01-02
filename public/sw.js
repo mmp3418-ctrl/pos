@@ -2,9 +2,9 @@
 const INSTANCE_PARAM = new URL(self.location.href).searchParams.get("instance") || "";
 const INSTANCE_KEY = /^[a-z0-9_-]{1,200}$/.test(INSTANCE_PARAM) ? INSTANCE_PARAM : "";
 const CACHE_PREFIX = `${INSTANCE_KEY}:manzuma-`;
-const SHELL_CACHE = `${CACHE_PREFIX}shell-v5`;
-const STATIC_CACHE = `${CACHE_PREFIX}static-v5`;
-const MEDIA_CACHE = `${CACHE_PREFIX}media-v5`;
+const SHELL_CACHE = `${CACHE_PREFIX}shell-v6`;
+const STATIC_CACHE = `${CACHE_PREFIX}static-v6`;
+const MEDIA_CACHE = `${CACHE_PREFIX}media-v6`;
 
 /** Without an instance key the worker stays passive so it never shares caches. */
 function on(type, handler) {
@@ -214,6 +214,11 @@ const delay = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(v
 /** Carries pages over from an older cache of this instance. */
 async function migrate(oldKey) {
   const target = oldKey.includes("shell") ? SHELL_CACHE : oldKey.includes("static") ? STATIC_CACHE : oldKey.includes("media") ? MEDIA_CACHE : null;
+  // Turbopack can reuse a chunk URL after the file changes, so old scripts must not be copied forward.
+  if (target === STATIC_CACHE) {
+    await caches.delete(oldKey);
+    return;
+  }
   if (target) {
     try {
       const [from, to] = await Promise.all([caches.open(oldKey), caches.open(target)]);
@@ -322,16 +327,27 @@ async function staticAsset(event, url) {
   const hashed = url.pathname.startsWith("/_next/static/");
   const key = hashed ? url.pathname : request;
   const cached = (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
-  if (cached && hashed) {
-    return cached;
-  }
   const network = fetch(request).then(async (response) => {
     if (response.ok) {
       await cache.put(key, response.clone()).catch((error) => console.warn("asset not cached", error));
     }
     return response;
   });
-  // Build output is content-hashed; other files refresh in the background.
+  // Prefer the network while online: a reused chunk URL must not keep an old script.
+  if (hashed) {
+    try {
+      const fresh = await network;
+      if (fresh.ok || !cached) {
+        return fresh;
+      }
+    } catch (error) {
+      console.warn("static asset network fetch failed", error);
+    }
+    if (cached) {
+      return cached;
+    }
+    return new Response("", { status: 503, headers: { "content-type": "text/plain" } });
+  }
   if (cached) {
     event.waitUntil(network.catch(() => undefined));
     return cached;

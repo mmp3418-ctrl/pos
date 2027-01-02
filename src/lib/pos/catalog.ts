@@ -1,6 +1,7 @@
 import { majorToMinor, getCurrencyScale } from "@/lib/money";
 import type { AppDb } from "@/lib/data/db";
 import { loadStoreSettings } from "@/lib/data/settings";
+import { productQtyNumber } from "@/lib/products/stock";
 import { loadProductSkus } from "@/lib/products/sku";
 import type { PosCategory, PosCustomer, PosProduct, PosStore } from "@/lib/pos/types";
 
@@ -31,17 +32,29 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
       supabase
         .from("products")
         .select(
-          "id, category_id, name, barcode, sale_price, wholesale_price, cost_price, stock_qty, is_active",
+          "id, category_id, name, barcode, sale_price, wholesale_price, cost_price, stock_qty, stock, quantity, is_active",
         )
         .eq("is_active", true)
         .order("name"),
       supabase.from("customers").select("id, name, phone, balance").order("name"),
     ]);
 
-  const productsFallback =
+  const missingStockAlias =
     productsPrimary.error &&
-    (productsPrimary.error.message.includes("wholesale_price") ||
-      productsPrimary.error.message.includes("cost_price"))
+    (productsPrimary.error.message.includes("stock") || productsPrimary.error.message.includes("quantity"));
+  const productsAliasFallback = missingStockAlias
+    ? await supabase
+        .from("products")
+        .select("id, category_id, name, barcode, sale_price, wholesale_price, cost_price, stock_qty, is_active")
+        .eq("is_active", true)
+        .order("name")
+    : null;
+  const productsAfterAlias = productsAliasFallback ?? productsPrimary;
+
+  const productsFallback =
+    productsAfterAlias.error &&
+    (productsAfterAlias.error.message.includes("wholesale_price") ||
+      productsAfterAlias.error.message.includes("cost_price"))
       ? await supabase
           .from("products")
           .select("id, category_id, name, barcode, sale_price, stock_qty, is_active")
@@ -49,7 +62,7 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
           .order("name")
       : null;
 
-  const productsResult = productsFallback ?? productsPrimary;
+  const productsResult = productsFallback ?? productsAfterAlias;
   const productRows = (productsResult.data ?? []) as Array<{
     id: string;
     category_id: string | null;
@@ -58,7 +71,9 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
     sale_price: number | string;
     wholesale_price?: number | string | null;
     cost_price?: number | string | null;
-    stock_qty: number | string;
+    stock_qty?: number | string | null;
+    stock?: number | string | null;
+    quantity?: number | string | null;
     is_active: boolean;
   }>;
 
@@ -125,7 +140,7 @@ export async function loadPosCatalog(supabase: AppDb): Promise<{
       sale_price_minor: majorToMinor(asNumber(product.sale_price), scale),
       wholesale_price_minor: majorToMinor(asNumber(product.wholesale_price), scale),
       cost_price_minor: majorToMinor(asNumber(product.cost_price), scale),
-      stock_qty: asNumber(product.stock_qty),
+      stock_qty: productQtyNumber(product),
       is_active: product.is_active,
     })),
     customers: customers.map((customer) => ({

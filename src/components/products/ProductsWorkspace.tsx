@@ -198,7 +198,8 @@ export function ProductsWorkspace({
       const catalog = await loadProductsModule(createClient(), role);
       setLiveCategories(catalog.categories);
       setLiveProducts(catalog.products);
-    } catch {
+    } catch (cause) {
+      console.warn("refreshing the products catalog failed", cause);
       setActionError("تعذر تحديث قائمة الأصناف.");
     }
   }, [role]);

@@ -13,6 +13,7 @@ import {
 import { refundLineTotalMinor } from "@/lib/sales/refund-math";
 import { getSaleStatusLabel } from "@/lib/sales/status";
 import { isMissingColumn, isMissingRelation } from "@/lib/sales/schema";
+import { productQtyNumber } from "@/lib/products/stock";
 import { qtyToMilli } from "@/lib/qty";
 import type { DocumentStatus, PaymentMethod } from "@/types/database";
 
@@ -246,10 +247,17 @@ export async function loadStoreKpis(remote: AppDb, range?: ReportRange): Promise
     }
   }
 
-  const products = await db
+  const productsPrimary = await db
     .from("products")
-    .select("id, name, category_id, stock_qty, min_stock_alert, is_active")
+    .select("id, name, category_id, stock_qty, stock, quantity, min_stock_alert, is_active")
     .limit(2000);
+  const products =
+    productsPrimary.error && (isMissingColumn(productsPrimary.error, "stock") || isMissingColumn(productsPrimary.error, "quantity"))
+      ? await db
+          .from("products")
+          .select("id, name, category_id, stock_qty, min_stock_alert, is_active")
+          .limit(2000)
+      : productsPrimary;
   let lowStock = 0;
   const productNameById = new Map<string, string>();
   const productCategoryById = new Map<string, string | null>();
@@ -260,7 +268,7 @@ export async function loadStoreKpis(remote: AppDb, range?: ReportRange): Promise
       if (!product.is_active) {
         continue;
       }
-      if (asNumber(product.stock_qty) <= asNumber(product.min_stock_alert)) {
+      if (productQtyNumber(product) <= asNumber(product.min_stock_alert)) {
         lowStock += 1;
       }
     }

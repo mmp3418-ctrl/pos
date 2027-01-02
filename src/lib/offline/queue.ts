@@ -60,9 +60,6 @@ export type DrainHandlers = {
   /** Stop at an operation whose backoff has not passed. */
   respectBackoff?: boolean;
   jitter?: () => number;
-  /** Unused: outbox flush continues through session errors when anon RPCs are enabled. */
-  authPaused?: () => boolean;
-  onAuthPause?: () => void;
 };
 
 const PRODUCT_KINDS = new Set<SyncItem["kind"]>([

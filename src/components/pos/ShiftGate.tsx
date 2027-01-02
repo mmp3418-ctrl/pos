@@ -101,7 +101,8 @@ export function ShiftGate({
       }
 
       show(data);
-    } catch {
+    } catch (cause) {
+      console.warn("opening the shift failed", cause);
       setError("تعذر فتح الوردية. حاول مرة أخرى.");
     } finally {
       setIsPending(false);

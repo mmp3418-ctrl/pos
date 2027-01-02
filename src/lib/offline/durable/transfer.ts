@@ -131,7 +131,8 @@ export function parseTransfer(raw: string): QueueTransfer {
   let data: unknown;
   try {
     data = parseSafeJson(raw.replace(/^\uFEFF/, ""));
-  } catch {
+  } catch (cause) {
+    console.warn("parsing a transfer file failed", cause);
     throw new TransferError("الملف ليس بصيغة JSON صالحة.");
   }
   if (!isFields(data) || data.format !== TRANSFER_FORMAT) {

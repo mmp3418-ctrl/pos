@@ -1,4 +1,5 @@
 import { decimal, fixed, lineTotal, roundDiv } from "@/lib/offline/amounts";
+import { withProductQty } from "@/lib/products/stock";
 import type { MirroredTable, Row } from "@/lib/offline/tables";
 
 type Raw = Record<string, unknown>;
@@ -21,7 +22,7 @@ export function normalizeRow(table: MirroredTable, raw: Raw): Row {
     case "categories":
       return { ...row, is_active: raw.is_active !== false };
     case "products":
-      return {
+      return withProductQty({
         ...row,
         category_id: raw.category_id ?? null,
         barcode: raw.barcode || null,
@@ -29,11 +30,10 @@ export function normalizeRow(table: MirroredTable, raw: Raw): Row {
         cost_price: amount(raw.cost_price),
         sale_price: amount(pick(raw, "sale_price", "sell_price")),
         wholesale_price: amount(raw.wholesale_price),
-        stock_qty: amount(raw.stock_qty),
         min_stock_alert: amount(raw.min_stock_alert),
         is_active: raw.is_active !== false,
         allow_backorder: raw.allow_backorder === true,
-      };
+      });
     case "customers":
     case "suppliers":
       return {

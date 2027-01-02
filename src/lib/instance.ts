@@ -32,7 +32,8 @@ function projectRef(supabaseUrl: string): string {
   let url: URL;
   try {
     url = new URL(supabaseUrl);
-  } catch {
+  } catch (cause) {
+    console.warn("parsing the Supabase URL failed", cause);
     return sanitize(`url-${supabaseUrl}`);
   }
   const hosted = /^([a-z0-9]+)\.supabase\.co$/.exec(url.hostname);

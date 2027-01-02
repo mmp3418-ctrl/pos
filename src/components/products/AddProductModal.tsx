@@ -144,7 +144,8 @@ export function AddProductModal({
       return;
     }
 
-    const stockMilli = parseQtyInput(stockQty.trim() || "0");
+    const enteredStock = stockQty.trim();
+    const stockMilli = parseQtyInput(enteredStock === "" ? "0" : enteredStock);
     if (stockMilli === null || stockMilli < 0) {
       setError("أدخل كمية صحيحة لا تقل عن صفر.");
       return;

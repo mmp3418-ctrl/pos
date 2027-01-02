@@ -11,7 +11,7 @@ import { normalizeProductFields, planOperation, type Operation, type OperationPa
 import { drainQueue, rebase, recordedRoot, type Outcome } from "@/lib/offline/queue";
 import { isTransient } from "@/lib/offline/remote";
 import { compactShiftArgs, isAcceptedSyncAnswer, isBrokenFunction, rpcRejection, saleAnswer, salePayload, saleStatus, saleTotals, shiftAnswer } from "@/lib/offline/rpc-contracts";
-import { hasAtomicSale, sendOperation } from "@/lib/offline/sender";
+import { hasAtomicSale, resetAtomicSaleProbe, sendOperation } from "@/lib/offline/sender";
 import { emptyTables, type Tables } from "@/lib/offline/tables";
 import { createClient } from "@/lib/supabase/client";
 import { serialRefresh } from "@/lib/sync/serial";
@@ -97,6 +97,7 @@ beforeEach(() => {
   tables = {};
   functions = {};
   calls = [];
+  resetAtomicSaleProbe();
 });
 
 function seed(): Tables {
@@ -224,7 +225,7 @@ function atomicSales() {
 test("a repeated checkout records one sale and deducts stock once", async () => {
   atomicSales();
   assert.equal(await hasAtomicSale(), true);
-  assert.equal(calls[0].method, "GET");
+  assert.ok(!calls.some((call) => call.name === "rpc/create_sale_atomic"));
   const first = await sendOperation(saleItem("key-1"), {});
   assert.equal(first.outcome.status, "synced");
   assert.deepEqual(first.ids, { "key-1": "db-1" });
@@ -249,8 +250,8 @@ test("checkout retries after a lost connection and falls back from a broken func
   assert.equal((await send(saleItem("key-1"))).status, "retry");
 
   functions.create_sale_atomic.run = () => fail("42703", 'column "client_sync_id" does not exist');
-  assert.equal(await hasAtomicSale(), false);
   assert.deepEqual(await send(saleItem("key-1")), { status: "failed", error: "هذه العملية غير متاحة في قاعدة البيانات. يلزم تحديث قاعدة البيانات." });
+  assert.equal(await hasAtomicSale(), false);
   functions.complete_sale_instant_keyed = {
     args: ["p_shift_id", "p_discount", "p_payment_method", "p_items", "p_customer_id", "p_idempotency_key"],
     run: () => ({ sale_id: "old", invoice_number: 7, total: 18, paid_amount: 18, status: "paid" }),
@@ -258,6 +259,8 @@ test("checkout retries after a lost connection and falls back from a broken func
   const fallback = await send(saleItem("key-1"));
   assert.equal(fallback.status === "synced" && fallback.result?.invoice_number, "7");
   delete functions.create_sale_atomic;
+  resetAtomicSaleProbe();
+  assert.equal((await send(saleItem("key-4"))).status, "synced");
   assert.equal(await hasAtomicSale(), false);
 });
 

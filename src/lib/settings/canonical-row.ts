@@ -34,7 +34,9 @@ export async function fetchSettingsRow(
       query = query.abortSignal(options.signal);
     }
     const { data, error, status } = await query.maybeSingle();
-    if (error && status === 400) {
+    // UUID-keyed live rows reject id "default". That probe is expected, then the only row is read.
+    const expectedKeyProbe = canonical && isWrongKeyType(error);
+    if (error && status === 400 && !expectedKeyProbe) {
       logHttp400("store_settings", { status, error });
     }
     return { data: (data as Row | null) ?? null, error, status };

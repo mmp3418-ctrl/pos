@@ -32,7 +32,8 @@ function isSecretKey(key: string): boolean {
   try {
     const claims = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as { role?: unknown } | null;
     return claims?.role === "service_role";
-  } catch {
+  } catch (cause) {
+    console.warn("reading the Supabase key role failed", cause);
     return false;
   }
 }

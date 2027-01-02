@@ -4,6 +4,7 @@ import { readPosSession } from "@/lib/auth/pos-session";
 import { submitOperation } from "@/lib/offline/engine";
 import { localInvoiceNumber } from "@/lib/offline/operations";
 import { isBrokenFunction, rpcRejection, saleAnswer, salePayload, saleStatus, saleTotals } from "@/lib/offline/rpc-contracts";
+import { markAtomicSaleMissing } from "@/lib/offline/sender";
 import { readerFor } from "@/lib/offline/reader";
 import { loadPosCatalog as readPosCatalog } from "@/lib/pos/catalog";
 import { getSaleErrorMessage } from "@/lib/pos/errors";
@@ -149,9 +150,11 @@ async function completeSaleAtomic(
     p_payload: salePayload(key, payload, readPosSession()?.user.id ?? null) as Json,
   });
   if (error) {
-    return isMissingRpc(error, "create_sale_atomic") || isBrokenFunction(error)
-      ? null
-      : { data: null, error: getSaleErrorMessage(error) };
+    if (isMissingRpc(error, "create_sale_atomic") || isBrokenFunction(error)) {
+      markAtomicSaleMissing();
+      return null;
+    }
+    return { data: null, error: getSaleErrorMessage(error) };
   }
   const rejection = rpcRejection(data, "تعذر إتمام البيع. حاول مرة أخرى.");
   if (rejection) {

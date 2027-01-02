@@ -70,7 +70,8 @@ export function loadHeldCarts(): HeldCart[] {
     }
 
     return parsed.filter(isHeldCart);
-  } catch {
+  } catch (cause) {
+    console.warn("reading held carts failed", cause);
     return [];
   }
 }
@@ -85,7 +86,8 @@ export function saveHeldCarts(carts: HeldCart[]): boolean {
     void idbSet(IDB_KEYS.heldCarts, carts);
     window.dispatchEvent(new Event(HELD_CARTS_EVENT));
     return true;
-  } catch {
+  } catch (cause) {
+    console.warn("saving held carts failed", cause);
     return false;
   }
 }

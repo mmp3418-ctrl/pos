@@ -47,7 +47,8 @@ export async function probePrintAgent(url = loadPrintAgentSettings().url): Promi
   try {
     const response = await fetch(`${url}/health`, { method: "GET", signal: AbortSignal.timeout(600) });
     return response.ok;
-  } catch {
+  } catch (cause) {
+    console.warn("print agent health check failed", cause);
     return false;
   }
 }
@@ -67,7 +68,8 @@ export async function sendToPrintAgent(payload: {
       signal: AbortSignal.timeout(1500),
     });
     return response.ok;
-  } catch {
+  } catch (cause) {
+    console.warn("print agent send failed", cause);
     return false;
   }
 }

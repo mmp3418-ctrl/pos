@@ -1,4 +1,5 @@
 import type { AppDb } from "@/lib/data/db";
+import { parseFixedNumber } from "@/lib/offline/amounts";
 import { afterSuccessfulMutation } from "@/lib/data/mutate";
 import { submitOperation } from "@/lib/offline/engine";
 import type { CatalogCategory } from "@/lib/products/types";
@@ -138,6 +139,8 @@ export async function saveProduct(
     .insert({
       ...writePayload,
       stock_qty: input.openingStock ?? "0",
+      stock: input.openingStock ?? "0",
+      quantity: input.openingStock ?? "0",
     })
     .select("id")
     .single();
@@ -150,6 +153,8 @@ export async function saveProduct(
       .insert({
         ...withoutBackorder,
         stock_qty: input.openingStock ?? "0",
+        stock: input.openingStock ?? "0",
+        quantity: input.openingStock ?? "0",
       })
       .select("id")
       .single();
@@ -168,6 +173,8 @@ export async function saveProduct(
       .insert({
         ...withoutWholesale,
         stock_qty: input.openingStock ?? "0",
+        stock: input.openingStock ?? "0",
+        quantity: input.openingStock ?? "0",
       })
       .select("id")
       .single();
@@ -179,7 +186,7 @@ export async function saveProduct(
     return { error: getProductErrorMessage(error, "تعذر إنشاء الصنف.") };
   }
 
-  if (input.openingStock && Number(input.openingStock) > 0) {
+  if (input.openingStock && (parseFixedNumber(input.openingStock) ?? 0) > 0) {
     const { error: movementError } = await db.from("stock_movements").insert({
       product_id: data.id,
       movement_type: "adjustment",

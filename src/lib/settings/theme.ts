@@ -108,7 +108,8 @@ function readStorage(key: string): string | null {
 
   try {
     return window.localStorage.getItem(key);
-  } catch {
+  } catch (cause) {
+    console.warn("reading theme storage failed", cause);
     return null;
   }
 }
@@ -122,7 +123,8 @@ export function loadLocalTheme(): StoreTheme | null {
   try {
     const parsed = JSON.parse(raw) as Partial<StoreTheme>;
     return parseStoreTheme(parsed.theme_palette, parsed.theme_accent);
-  } catch {
+  } catch (cause) {
+    console.warn("parsing the stored theme failed", cause);
     return null;
   }
 }
