@@ -1,0 +1,63 @@
+export type SyncKind = "product" | "sale" | "held" | "return" | "expense" | "settings";
+
+export type OutboxOp = {
+  op_key: string;
+  kind: SyncKind;
+  entity_id: string;
+  created_at: string;
+  attempts: number;
+  last_error: string | null;
+  status: "pending" | "syncing" | "failed";
+};
+
+export const LATEST_WINS: ReadonlySet<SyncKind> = new Set(["product", "settings", "held"]);
+
+export function sortOutbox(ops: OutboxOp[]): OutboxOp[] {
+  return [...ops].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.op_key.localeCompare(b.op_key));
+}
+
+export function upsertOutbox(existing: OutboxOp[], incoming: OutboxOp): OutboxOp[] {
+  const current = existing.find((row) => row.op_key === incoming.op_key);
+  if (!current) {
+    return sortOutbox([...existing, incoming]);
+  }
+  if (!LATEST_WINS.has(incoming.kind)) {
+    return existing;
+  }
+  return sortOutbox(
+    existing.map((row) =>
+      row.op_key === incoming.op_key
+        ? {
+            ...row,
+            entity_id: incoming.entity_id,
+            last_error: null,
+            status: "pending",
+          }
+        : row,
+    ),
+  );
+}
+
+export function dropOutbox(existing: OutboxOp[], opKey: string): OutboxOp[] {
+  return existing.filter((row) => row.op_key !== opKey);
+}
+
+export function shouldReplay(op: OutboxOp): boolean {
+  return Boolean(op.op_key) && (op.status === "pending" || op.status === "failed");
+}
+
+export function nextAttempt(op: OutboxOp, error: string | null): OutboxOp {
+  return {
+    ...op,
+    attempts: op.attempts + 1,
+    last_error: error,
+    status: error ? "failed" : "pending",
+  };
+}
+
+export function opKeyFor(kind: SyncKind, entityId: string): string {
+  if (kind === "settings") {
+    return "settings:store";
+  }
+  return `${kind}:${entityId}`;
+}

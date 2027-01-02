@@ -1,0 +1,44 @@
+import { completeOp, enqueueOp, saveOutboxOp } from "@/lib/sync/outbox";
+import { recordSyncOp } from "@/lib/sync/record";
+import type { SyncKind } from "@/lib/sync/types";
+
+const inflight = new Map<string, Promise<unknown>>();
+
+export function isOpInflight(opKey: string): boolean {
+  return inflight.has(opKey);
+}
+
+export async function withOutbox<T>(
+  kind: SyncKind,
+  entityId: string,
+  run: () => Promise<T>,
+  ok: (result: T) => boolean,
+  opKey?: string,
+): Promise<T> {
+  const op = await enqueueOp(kind, entityId, opKey);
+  const current = inflight.get(op.op_key) as Promise<T> | undefined;
+  if (current) {
+    return current;
+  }
+  const job = (async () => {
+    const result = await run();
+    if (ok(result)) {
+      await completeOp(op.op_key);
+      await recordSyncOp(op);
+      return result;
+    }
+    await saveOutboxOp({
+      ...op,
+      attempts: op.attempts + 1,
+      status: "failed",
+      last_error: "تعذر الدفع إلى السحابة. ستتم إعادة المحاولة تلقائياً.",
+    });
+    return result;
+  })();
+  inflight.set(op.op_key, job);
+  try {
+    return await job;
+  } finally {
+    inflight.delete(op.op_key);
+  }
+}

@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { HardwareStatusStrip } from "@/components/hardware/HardwareStatusStrip";
 import { AppNav } from "@/components/nav/AppNav";
 import { useStoreBranding } from "@/components/store/useStoreBranding";
-import { flushPendingOps } from "@/lib/ops/flush";
+import { flushAllPending } from "@/lib/sync/engine";
+import { pendingOutboxCount } from "@/lib/sync/outbox";
 
 import { CartPanel } from "@/components/pos/CartPanel";
 import { HeldDrawer } from "@/components/pos/HeldDrawer";
@@ -70,7 +72,9 @@ export function PosWorkspace() {
   }, []);
 
   const refreshPending = useCallback(async () => {
-    setPending((await pendingInvoices()).length);
+    const queued = await pendingOutboxCount();
+    const invoices = queued > 0 ? queued : (await pendingInvoices()).length;
+    setPending(invoices);
   }, []);
 
   const applyProducts = useCallback(async (next: PosProduct[]) => {
@@ -120,7 +124,7 @@ export function PosWorkspace() {
   }, []);
 
   const flush = useCallback(async () => {
-    await flushPendingOps();
+    await flushAllPending();
     await refreshPending();
   }, [refreshPending]);
 
@@ -161,7 +165,7 @@ export function PosWorkspace() {
       if (table === "returns") {
         void refreshCatalog();
       }
-    });
+    }, "pos");
     const stopLocal = subscribeProductsChanged(() => {
       void loadLocalProducts().then((rows) => {
         const pins = new Set(readPinnedIds());
@@ -327,14 +331,15 @@ export function PosWorkspace() {
   }
 
   return (
-    <div className="flex h-dvh min-h-0 flex-col bg-zinc-50 text-zinc-900">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-4 py-2.5">
-        <div>
-          <p className="text-xs font-medium text-zinc-600">{branding.store_name}</p>
-          <h1 className="text-lg font-semibold">نقطة البيع</h1>
+    <div className="flex h-dvh min-h-0 flex-col bg-[var(--surface)] text-[var(--ink)]">
+      <header className="nav-glass flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-[var(--muted)]">{branding.store_name}</p>
+          <h1 className="text-lg font-semibold leading-7">نقطة البيع</h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <p role="status" className="text-sm tabular-nums text-zinc-600">
+          <HardwareStatusStrip compact />
+          <p role="status" className="text-sm tabular-nums text-[var(--muted)]">
             {pending > 0 ? `${pending} بانتظار المزامنة` : "متزامن"}
           </p>
           <AppNav />

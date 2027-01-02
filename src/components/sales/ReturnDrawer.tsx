@@ -99,7 +99,7 @@ export function ReturnDrawer({ open, sale, lines, onClose, onSaved }: ReturnDraw
             {lines.map((line) => {
               const current = qty[line.product_id] ?? 0;
               return (
-                <li key={line.product_id} className="rounded-2xl border border-zinc-200 p-4">
+                <li key={line.product_id} className="surface-card p-4">
                   <p className="font-medium">{line.name}</p>
                   <p className="mt-1 text-sm tabular-nums text-zinc-600">
                     المتبقي {formatQty(line.remaining_milli)} · سعر الوحدة {formatMinor(line.unit_price_minor)}

@@ -5,7 +5,7 @@ import { DEFAULT_STORE_NAME } from "@/lib/store-defaults";
 
 export const metadata: Metadata = {
   title: `الإعدادات | ${DEFAULT_STORE_NAME}`,
-  description: "حساب المدير واسم المحل",
+  description: "إعدادات المنشأة والطابعات والفواتير والمستخدمين والصلاحيات",
 };
 
 export default function SettingsPage() {

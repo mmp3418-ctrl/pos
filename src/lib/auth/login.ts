@@ -2,7 +2,22 @@ import { localCredentialsMatch, normalizeUsername, validatePassword, validateUse
 import { rpcErrorMessage, rpcSession, unwrapRpc } from "@/lib/auth/rpc-envelope";
 import { saveSession, type PosSession } from "@/lib/auth/session";
 import { hydrateBranding } from "@/lib/branding";
+import { ALL_PAGE_KEYS } from "@/lib/settings/permissions";
 import { createClient, resetClient } from "@/lib/supabase/client";
+
+function localAdminSession(username: string): PosSession {
+  return {
+    user: {
+      id: "admin-local",
+      username,
+      full_name: null,
+      role: "admin",
+      permissions: [...ALL_PAGE_KEYS],
+    },
+    token: null,
+    signed_in_at: new Date().toISOString(),
+  };
+}
 
 function isMissingRpc(error: { message?: string; code?: string } | null, functionName: string): boolean {
   if (!error) {
@@ -67,25 +82,11 @@ export async function signIn(usernameInput: string, password: string): Promise<{
     }
 
     if (await localCredentialsMatch(username, password)) {
-      saveSession({
-        user: {
-          id: "admin-local",
-          username,
-          full_name: null,
-          role: "admin",
-        },
-        token: null,
-        signed_in_at: new Date().toISOString(),
-      });
+      const session = localAdminSession(username);
+      saveSession(session);
       resetClient();
       await hydrateBranding();
-      return {
-        session: {
-          user: { id: "admin-local", username, full_name: null, role: "admin" },
-          token: null,
-          signed_in_at: new Date().toISOString(),
-        },
-      };
+      return { session };
     }
 
     console.warn("login rpc failed", result.error.code ?? "unknown");
@@ -93,20 +94,11 @@ export async function signIn(usernameInput: string, password: string): Promise<{
   } catch (error) {
     console.warn("login failed", error instanceof Error ? error.name : "unknown");
     if (await localCredentialsMatch(username, password)) {
-      saveSession({
-        user: { id: "admin-local", username, full_name: null, role: "admin" },
-        token: null,
-        signed_in_at: new Date().toISOString(),
-      });
+      const session = localAdminSession(username);
+      saveSession(session);
       resetClient();
       await hydrateBranding();
-      return {
-        session: {
-          user: { id: "admin-local", username, full_name: null, role: "admin" },
-          token: null,
-          signed_in_at: new Date().toISOString(),
-        },
-      };
+      return { session };
     }
     return { error: "تعذر الاتصال للتحقق من الدخول. تحقق من الشبكة ثم أعد المحاولة." };
   }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { loadExpenses, pullExpenses } from "@/lib/ops/expenses";
-import { flushPendingOps } from "@/lib/ops/flush";
+import { flushAllPending } from "@/lib/sync/engine";
 import { loadReturns, pullReturns } from "@/lib/ops/returns";
 import { hydrateSaleItems, loadSalesHistory } from "@/lib/ops/sales";
 import { fetchCloudProducts, loadLocalProducts, mergeProducts } from "@/lib/pos/products";
@@ -67,7 +67,7 @@ export function useOpsLive() {
   }, [refreshExpenses, refreshProducts, refreshReturns, refreshSales]);
 
   const flush = useCallback(async () => {
-    await flushPendingOps();
+    await flushAllPending();
     await refreshAll();
   }, [refreshAll]);
 
@@ -75,7 +75,7 @@ export function useOpsLive() {
     let alive = true;
     void (async () => {
       await refreshAll();
-      await flushPendingOps();
+      await flushAllPending();
       if (alive) {
         setError(null);
         setLoading(false);
@@ -103,7 +103,7 @@ export function useOpsLive() {
       if (table === "products") {
         void refreshProducts();
       }
-    });
+    }, "ops");
     const stopLocal = subscribeProductsChanged(() => {
       void loadLocalProducts().then(setProducts);
     });

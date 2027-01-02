@@ -6,6 +6,8 @@ import { notifyProductsChanged } from "@/lib/products/bus";
 import { isPlaceholderProductName, normalizeProductName, validateProductDraft } from "@/lib/products/parse";
 import { mirroredStockQuantity, shouldKeepLocalStock } from "@/lib/products/stock";
 import type { CatalogProduct, ProductDraft } from "@/lib/products/types";
+import { enqueueOp } from "@/lib/sync/outbox";
+import { withOutbox } from "@/lib/sync/track";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -137,6 +139,9 @@ async function writeLocal(product: CatalogProduct): Promise<void> {
 
 export async function saveLocalCatalogProduct(product: CatalogProduct): Promise<CatalogProduct> {
   await writeLocal(product);
+  if (product.sync_status !== "synced") {
+    await enqueueOp("product", product.id);
+  }
   notifyProductsChanged();
   return product;
 }
@@ -185,42 +190,49 @@ async function invokeUpsert(product: CatalogProduct) {
 }
 
 export async function syncCatalogProduct(product: CatalogProduct): Promise<CatalogProduct> {
-  const working: CatalogProduct = { ...product, sync_status: "syncing", last_error: null };
-  await writeLocal(working);
-  try {
-    const result = await invokeUpsert(working);
-    if (result.error) {
-      const failed: CatalogProduct = {
-        ...working,
-        sync_status: "failed",
-        last_error: result.error.message || "تعذر مزامنة المنتج.",
-      };
-      await writeLocal(failed);
-      return failed;
-    }
-    const body = asRecord(Array.isArray(result.data) ? result.data[0] : result.data);
-    const synced = toCatalog({ ...rpcPayload(working), ...(body ?? {}) }, working) ?? working;
-    const saved: CatalogProduct = {
-      ...synced,
-      name: working.name,
-      price_minor: working.price_minor,
-      wholesale_price_minor: working.wholesale_price_minor,
-      stock_milli: working.stock_milli,
-      sync_status: "synced",
-      last_error: null,
-    };
-    await writeLocal(saved);
-    return saved;
-  } catch (error) {
-    console.warn("product upsert failed", error instanceof Error ? error.name : "unknown");
-    const failed: CatalogProduct = {
-      ...working,
-      sync_status: "failed",
-      last_error: "تعذر مزامنة المنتج. ستتم إعادة المحاولة تلقائياً.",
-    };
-    await writeLocal(failed);
-    return failed;
-  }
+  return withOutbox(
+    "product",
+    product.id,
+    async () => {
+      const working: CatalogProduct = { ...product, sync_status: "syncing", last_error: null };
+      await writeLocal(working);
+      try {
+        const result = await invokeUpsert(working);
+        if (result.error) {
+          const failed: CatalogProduct = {
+            ...working,
+            sync_status: "failed",
+            last_error: result.error.message || "تعذر مزامنة المنتج.",
+          };
+          await writeLocal(failed);
+          return failed;
+        }
+        const body = asRecord(Array.isArray(result.data) ? result.data[0] : result.data);
+        const synced = toCatalog({ ...rpcPayload(working), ...(body ?? {}) }, working) ?? working;
+        const saved: CatalogProduct = {
+          ...synced,
+          name: working.name,
+          price_minor: working.price_minor,
+          wholesale_price_minor: working.wholesale_price_minor,
+          stock_milli: working.stock_milli,
+          sync_status: "synced",
+          last_error: null,
+        };
+        await writeLocal(saved);
+        return saved;
+      } catch (error) {
+        console.warn("product upsert failed", error instanceof Error ? error.name : "unknown");
+        const failed: CatalogProduct = {
+          ...working,
+          sync_status: "failed",
+          last_error: "تعذر مزامنة المنتج. ستتم إعادة المحاولة تلقائياً.",
+        };
+        await writeLocal(failed);
+        return failed;
+      }
+    },
+    (row) => row.sync_status === "synced",
+  );
 }
 
 let flushing = false;

@@ -3,6 +3,8 @@ import { idbDelete, idbGetAll, idbPut, POS_HELD } from "@/lib/pos/idb";
 import { computeCartTotals } from "@/lib/pos/money";
 import { newId } from "@/lib/pos/id";
 import type { CartItem, HeldInvoice } from "@/lib/pos/types";
+import { completeOp, enqueueOp } from "@/lib/sync/outbox";
+import { withOutbox } from "@/lib/sync/track";
 
 function asHeld(value: unknown): HeldInvoice | null {
   if (!value || typeof value !== "object") {
@@ -37,6 +39,9 @@ export async function loadHeldInvoices(): Promise<HeldInvoice[]> {
 
 export async function saveHeldLocal(invoice: HeldInvoice): Promise<void> {
   await idbPut(POS_HELD, invoice);
+  if (invoice.sync_status !== "synced") {
+    await enqueueOp("held", invoice.id);
+  }
 }
 
 export async function deleteHeldLocal(id: string): Promise<void> {
@@ -58,27 +63,35 @@ export function createHeldInvoice(items: CartItem[]): HeldInvoice {
 }
 
 export async function syncHeldInvoice(invoice: HeldInvoice): Promise<HeldInvoice> {
-  const client = createClient();
-  const payload = {
-    id: invoice.id,
-    items: invoice.items,
-    subtotal_minor: invoice.subtotal_minor,
-    total_minor: invoice.total_minor,
-    created_at: invoice.created_at,
-    updated_at: invoice.updated_at,
-    status: "held",
-  };
-  const result = await client.from("held_invoices").upsert(payload, { onConflict: "id" });
-  const next = { ...invoice, sync_status: result.error ? "failed" : "synced" } as HeldInvoice;
-  if (result.error) {
-    console.warn("held invoice cloud save failed", result.error.message);
-  }
-  await saveHeldLocal(next);
-  return next;
+  return withOutbox(
+    "held",
+    invoice.id,
+    async () => {
+      const client = createClient();
+      const payload = {
+        id: invoice.id,
+        items: invoice.items,
+        subtotal_minor: invoice.subtotal_minor,
+        total_minor: invoice.total_minor,
+        created_at: invoice.created_at,
+        updated_at: invoice.updated_at,
+        status: "held",
+      };
+      const result = await client.from("held_invoices").upsert(payload, { onConflict: "id" });
+      const next = { ...invoice, sync_status: result.error ? "failed" : "synced" } as HeldInvoice;
+      if (result.error) {
+        console.warn("held invoice cloud save failed", result.error.message);
+      }
+      await saveHeldLocal(next);
+      return next;
+    },
+    (row) => row.sync_status === "synced",
+  );
 }
 
 export async function removeHeldInvoice(id: string): Promise<void> {
   await deleteHeldLocal(id);
+  await completeOp(`held:${id}`);
   const result = await createClient().from("held_invoices").delete().eq("id", id);
   if (result.error) {
     console.warn("held invoice cloud delete failed", result.error.message);

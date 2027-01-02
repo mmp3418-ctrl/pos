@@ -109,6 +109,7 @@ export function ReportsWorkspace() {
   return (
     <AppShell
       title="صفحة التقارير"
+      page="reports"
       actions={
         <div className="flex gap-2 print:hidden">
           <button type="button" className="btn-pos min-h-10" onClick={exportCsv}>
@@ -125,7 +126,7 @@ export function ReportsWorkspace() {
           {error}
         </p>
       ) : null}
-      <section className="no-print rounded-2xl border border-zinc-200 bg-white p-4">
+      <section className="no-print surface-card p-4">
         <h2 className="text-base font-semibold">الفترة</h2>
         <div className="mt-3 flex flex-wrap gap-2">
           {PRESETS.map((item) => (
@@ -179,11 +180,11 @@ export function ReportsWorkspace() {
       </p>
       {loading ? <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل التقارير...</p> : null}
       {kind === "sales" ? (
-        <section className="mt-4 rounded-2xl border border-zinc-200 bg-white p-4">
+        <section className="mt-4 surface-card p-4">
           <h2 className="text-base font-semibold">تقرير المبيعات حسب طريقة الدفع</h2>
           <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {(Object.keys(PAYMENT_LABELS) as Array<keyof typeof PAYMENT_LABELS>).map((method) => (
-              <li key={method} className="rounded-2xl border border-zinc-200 p-4">
+              <li key={method} className="surface-card p-4">
                 <p className="text-sm text-zinc-600">{PAYMENT_LABELS[method]}</p>
                 <p className="mt-2 text-lg font-semibold tabular-nums">{formatMinor(paymentTotals[method])}</p>
               </li>
@@ -218,7 +219,7 @@ export function ReportsWorkspace() {
         </section>
       ) : null}
       {kind === "returns" ? (
-        <section className="mt-4 rounded-2xl border border-zinc-200 bg-white p-4">
+        <section className="mt-4 surface-card p-4">
           <h2 className="text-base font-semibold">تقرير المرتجعات</h2>
           {rangedReturns.length === 0 ? (
             <p className="mt-4 text-sm text-zinc-600">لا توجد مرتجعات في هذه الفترة.</p>
@@ -251,7 +252,7 @@ export function ReportsWorkspace() {
         </section>
       ) : null}
       {kind === "expenses" ? (
-        <section className="mt-4 rounded-2xl border border-zinc-200 bg-white p-4">
+        <section className="mt-4 surface-card p-4">
           <h2 className="text-base font-semibold">تقرير المصروفات</h2>
           {rangedExpenses.length === 0 ? (
             <p className="mt-4 text-sm text-zinc-600">لا توجد مصروفات في هذه الفترة.</p>
@@ -282,26 +283,26 @@ export function ReportsWorkspace() {
         </section>
       ) : null}
       {kind === "profit" ? (
-        <section className="mt-4 rounded-2xl border border-zinc-200 bg-white p-4">
+        <section className="mt-4 surface-card p-4">
           <h2 className="text-base font-semibold">تقرير الأرباح وحركة المنتجات</h2>
           <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <li className="rounded-2xl border border-zinc-200 p-4">
+            <li className="surface-card p-4">
               <p className="text-sm text-zinc-600">المبيعات</p>
               <p className="mt-2 font-semibold tabular-nums">{formatMinor(totals.sales_minor)}</p>
             </li>
-            <li className="rounded-2xl border border-zinc-200 p-4">
+            <li className="surface-card p-4">
               <p className="text-sm text-zinc-600">المرتجعات</p>
               <p className="mt-2 font-semibold tabular-nums">{formatMinor(totals.returns_minor)}</p>
             </li>
-            <li className="rounded-2xl border border-zinc-200 p-4">
+            <li className="surface-card p-4">
               <p className="text-sm text-zinc-600">تكلفة الجملة</p>
               <p className="mt-2 font-semibold tabular-nums">{formatMinor(totals.wholesale_minor)}</p>
             </li>
-            <li className="rounded-2xl border border-zinc-200 p-4">
+            <li className="surface-card p-4">
               <p className="text-sm text-zinc-600">المصروفات</p>
               <p className="mt-2 font-semibold tabular-nums">{formatMinor(totals.expenses_minor)}</p>
             </li>
-            <li className="rounded-2xl border border-zinc-200 p-4">
+            <li className="surface-card p-4">
               <p className="text-sm text-zinc-600">صافي الأرباح</p>
               <p className="mt-2 font-semibold tabular-nums">{formatMinor(totals.profit_minor)}</p>
             </li>

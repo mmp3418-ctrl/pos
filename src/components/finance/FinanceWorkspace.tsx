@@ -82,7 +82,7 @@ export function FinanceWorkspace() {
   }
 
   return (
-    <AppShell title="صفحة المالية">
+    <AppShell title="صفحة المالية" page="finance">
       {error ? (
         <p role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
@@ -93,7 +93,7 @@ export function FinanceWorkspace() {
       ) : null}
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {cards.map((card) => (
-          <article key={card.label} className="rounded-2xl border border-zinc-200 bg-white p-4">
+          <article key={card.label} className="surface-card p-4">
             <h2 className="text-sm font-medium text-zinc-600">{card.label}</h2>
             <p className="mt-2 text-xl font-semibold tabular-nums">{formatMinor(card.value)}</p>
           </article>
@@ -103,7 +103,7 @@ export function FinanceWorkspace() {
         صافي الأرباح = المبيعات − المرتجعات − تكلفة الجملة الصافية − المصروفات. تكلفة الجملة تُحسب من سعر الجملة للصنف بعد خصم المرتجع.
       </p>
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <form onSubmit={(event) => void submitExpense(event)} className="rounded-2xl border border-zinc-200 bg-white p-4">
+        <form onSubmit={(event) => void submitExpense(event)} className="surface-card p-4">
           <h2 className="text-base font-semibold">إضافة مصروف</h2>
           <label className="mt-4 block text-sm font-medium">
             العنوان
@@ -179,14 +179,14 @@ export function FinanceWorkspace() {
             {busy ? "جارٍ الحفظ..." : "حفظ المصروف"}
           </button>
         </form>
-        <section className="rounded-2xl border border-zinc-200 bg-white p-4">
+        <section className="surface-card p-4">
           <h2 className="text-base font-semibold">سجل المصروفات</h2>
           {expenses.length === 0 ? (
             <p className="mt-4 text-sm text-zinc-600">لا توجد مصروفات بعد.</p>
           ) : (
             <ul className="mt-4 space-y-3">
               {expenses.map((row) => (
-                <li key={row.id} className="rounded-2xl border border-zinc-200 p-4">
+                <li key={row.id} className="surface-card p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold">{row.title}</p>

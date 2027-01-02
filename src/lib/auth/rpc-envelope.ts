@@ -1,4 +1,5 @@
 import { parseSession, type PosSession, type PosUser } from "@/lib/auth/session";
+import { defaultPermissionsForRole } from "@/lib/settings/permissions";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -66,11 +67,13 @@ export function rpcSession(value: unknown, username: string): PosSession | null 
   }
   const token = asText(body.token) || asText(body.session_token) || asText(asRecord(body.session)?.token);
   const userBody = asRecord(body.user) ?? body;
+  const role = userBody.role === "cashier" ? "cashier" : "admin";
   const user: PosUser = {
     id: asText(userBody.id) || asText(body.user_id) || "admin-local",
     username: asText(userBody.username) || username,
     full_name: asText(userBody.full_name) || null,
-    role: userBody.role === "cashier" ? "cashier" : "admin",
+    role,
+    permissions: parseSession({ ...body, user: { ...userBody, id: asText(userBody.id) || "admin-local", username: asText(userBody.username) || username } })?.user.permissions ?? defaultPermissionsForRole(role),
   };
   if (!user.username) {
     return null;

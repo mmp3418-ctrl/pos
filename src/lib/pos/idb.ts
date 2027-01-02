@@ -1,11 +1,12 @@
 const DB_NAME = "manzuma-pos";
-const DB_VERSION = 4;
+const DB_VERSION = 6;
 export const POS_PRODUCTS = "products";
 export const POS_INVOICES = "invoices";
 export const POS_HELD = "held_invoices";
 export const STOCK_APPLIED = "stock_applied";
 export const POS_RETURNS = "returns";
 export const POS_EXPENSES = "expenses";
+export const POS_OUTBOX = "outbox";
 
 type StoreName =
   | typeof POS_PRODUCTS
@@ -13,7 +14,8 @@ type StoreName =
   | typeof POS_HELD
   | typeof STOCK_APPLIED
   | typeof POS_RETURNS
-  | typeof POS_EXPENSES;
+  | typeof POS_EXPENSES
+  | typeof POS_OUTBOX;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -41,6 +43,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(POS_EXPENSES)) {
         db.createObjectStore(POS_EXPENSES, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(POS_OUTBOX)) {
+        db.createObjectStore(POS_OUTBOX, { keyPath: "op_key" });
       }
     };
     request.onsuccess = () => resolve(request.result);

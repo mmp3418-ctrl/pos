@@ -46,10 +46,10 @@ export function LoginForm() {
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-6 py-12">
-      <section className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
-        <p className="text-sm font-medium text-zinc-600">{branding.store_name}</p>
-        <h1 className="mt-1 text-2xl font-semibold text-zinc-900">تسجيل الدخول</h1>
-        <p className="mt-2 text-sm leading-6 text-zinc-600">أدخل اسم المستخدم وكلمة المرور للمتابعة إلى نقطة البيع.</p>
+      <section className="surface-card p-6">
+        <p className="text-sm font-medium text-[var(--muted)]">{branding.store_name}</p>
+        <h1 className="mt-1 text-2xl font-semibold text-[var(--ink)]">تسجيل الدخول</h1>
+        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">أدخل اسم المستخدم وكلمة المرور للمتابعة إلى نقطة البيع.</p>
         <form className="mt-6 grid gap-4" onSubmit={(event) => void onSubmit(event)}>
           <label className="grid gap-1.5">
             <span className="text-sm font-medium">اسم المستخدم</span>
@@ -58,7 +58,7 @@ export function LoginForm() {
               autoComplete="username"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
-              className="min-h-11 rounded-xl border border-zinc-300 bg-white px-3 text-sm outline-none focus:border-zinc-900"
+              className="min-h-11 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm outline-none focus:border-[var(--ink)]"
               required
             />
           </label>
@@ -70,12 +70,12 @@ export function LoginForm() {
               autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="min-h-11 rounded-xl border border-zinc-300 bg-white px-3 text-sm outline-none focus:border-zinc-900"
+              className="min-h-11 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm outline-none focus:border-[var(--ink)]"
               required
             />
           </label>
           {error ? (
-            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+            <p role="alert" className="rounded-xl border border-[var(--border)] bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger)]">
               {error}
             </p>
           ) : null}

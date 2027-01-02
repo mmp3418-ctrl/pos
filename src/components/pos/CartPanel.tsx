@@ -41,29 +41,29 @@ export function CartPanel({
   const payDisabled = busy || empty;
 
   return (
-    <aside className="flex h-full min-h-0 w-full flex-col border-zinc-200 bg-white md:border-s">
-      <div className="border-b border-zinc-200 px-4 py-3">
-        <h2 className="text-lg font-semibold">السلة</h2>
+    <aside className="flex h-full min-h-0 w-full flex-col border-[var(--border)] bg-[var(--card)] md:border-s">
+      <div className="border-b border-[var(--border)] px-4 py-3">
+        <h2 className="text-lg font-semibold leading-7">السلة</h2>
       </div>
 
       {empty ? (
-        <p className="flex-1 px-4 py-8 text-zinc-600">السلة فارغة. أضف صنفاً من المثبتات أو الشبكة.</p>
+        <p className="flex-1 px-4 py-8 text-[var(--muted)]">السلة فارغة. أضف صنفاً من المثبتات أو الشبكة.</p>
       ) : (
         <ul className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           {items.map((item) => (
-            <li key={item.product_id} className="rounded-2xl border border-zinc-200 p-4">
+            <li key={item.product_id} className="surface-card p-4">
               <div className="flex items-start justify-between gap-3">
-                <p className="min-w-0 flex-1 text-base font-semibold leading-7 text-zinc-900">{item.name}</p>
+                <p className="min-w-0 flex-1 text-base font-semibold leading-7 text-[var(--ink)]">{item.name}</p>
                 <button
                   type="button"
                   onClick={() => onRemove(item.product_id)}
                   disabled={busy}
-                  className="min-h-10 shrink-0 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-50"
+                  className="min-h-10 shrink-0 rounded-xl border border-[var(--border)] px-3 text-sm disabled:opacity-50"
                 >
                   حذف
                 </button>
               </div>
-              <p className="mt-2 text-sm tabular-nums text-zinc-700">سعر الوحدة: {formatMinor(item.unit_price_minor)}</p>
+              <p className="mt-2 text-sm tabular-nums text-[var(--muted)]">سعر الوحدة: {formatMinor(item.unit_price_minor)}</p>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <button
@@ -71,7 +71,7 @@ export function CartPanel({
                     aria-label="إنقاص الكمية"
                     disabled={busy}
                     onClick={() => onQty(item.product_id, -1000)}
-                    className="grid size-11 place-items-center rounded-xl border border-zinc-300 text-lg disabled:opacity-50"
+                    className="grid size-11 place-items-center rounded-xl border border-[var(--border)] text-lg disabled:opacity-50"
                   >
                     −
                   </button>
@@ -81,7 +81,7 @@ export function CartPanel({
                     aria-label="زيادة الكمية"
                     disabled={busy}
                     onClick={() => onQty(item.product_id, 1000)}
-                    className="grid size-11 place-items-center rounded-xl border border-zinc-300 text-lg disabled:opacity-50"
+                    className="grid size-11 place-items-center rounded-xl border border-[var(--border)] text-lg disabled:opacity-50"
                   >
                     +
                   </button>
@@ -93,13 +93,13 @@ export function CartPanel({
         </ul>
       )}
 
-      <div className="space-y-3 border-t border-zinc-200 p-4">
+      <div className="space-y-3 border-t border-[var(--border)] p-4">
         <div className="flex items-center justify-between text-base">
           <span>الإجمالي</span>
           <span className="font-semibold tabular-nums">{formatMinor(totals.totalMinor)}</span>
         </div>
         {notice ? (
-          <p role="status" className="text-sm font-medium text-zinc-800">
+          <p role="status" className="text-sm font-medium text-[var(--ink)]">
             {notice}
           </p>
         ) : null}
@@ -139,7 +139,7 @@ export function CartPanel({
                   event.stopPropagation();
                   onOpenHeld();
                 }}
-                className="ms-2 inline-flex min-w-6 justify-center rounded-full bg-zinc-900 px-1.5 text-xs tabular-nums text-white"
+                className="ms-2 inline-flex min-w-6 justify-center rounded-full bg-[var(--primary)] px-1.5 text-xs tabular-nums text-[var(--primary-ink)]"
               >
                 {heldCount}
               </span>

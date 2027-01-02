@@ -32,7 +32,7 @@ export function ProductGrid({
           value={search}
           onChange={(event) => onSearch(event.target.value)}
           placeholder="الاسم أو الباركود"
-          className="min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm outline-none ring-zinc-900 focus:ring-2"
+          className="min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 text-sm outline-none focus:border-[var(--ink)]"
         />
       </label>
       {loading ? <p className="text-zinc-600">جارٍ تحميل الأصناف...</p> : null}
@@ -47,7 +47,7 @@ export function ProductGrid({
         <ul className="grid min-h-0 auto-rows-max grid-cols-2 gap-3 overflow-y-auto sm:grid-cols-3 xl:grid-cols-4">
           {products.map((product) => (
             <li key={product.id}>
-              <div className="flex h-full flex-col rounded-2xl border border-zinc-200 bg-white p-3">
+              <div className="flex h-full flex-col surface-card p-3">
                 <button
                   type="button"
                   disabled={disabled || !product.is_active || product.stock_milli <= 0}

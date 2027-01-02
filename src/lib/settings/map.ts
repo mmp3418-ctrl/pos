@@ -1,0 +1,152 @@
+import { resolveStoreName } from "@/lib/branding";
+import { defaultStoreSettings } from "@/lib/settings/defaults";
+import { ALL_PAGE_KEYS, normalizePermissions, type PageKey } from "@/lib/settings/permissions";
+import type { CurrencyCode, HardwareSettings, InvoiceSettings, OrganizationSettings, PaperSize, StaffUser, StoreSettings } from "@/lib/settings/types";
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function asText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
+}
+
+function asBool(value: unknown, fallback: boolean): boolean {
+  if (value === true || value === "true" || value === "t" || value === 1 || value === "1") {
+    return true;
+  }
+  if (value === false || value === "false" || value === "f" || value === 0 || value === "0") {
+    return false;
+  }
+  return fallback;
+}
+
+function asCurrency(value: unknown, fallback: CurrencyCode): CurrencyCode {
+  return value === "USD" || value === "EUR" || value === "LYD" ? value : fallback;
+}
+
+function asPaper(value: unknown, fallback: PaperSize): PaperSize {
+  return value === "A4" || value === "80mm" ? value : fallback;
+}
+
+function asDevice(value: unknown, fallbackName: string, fallbackEnabled: boolean) {
+  const body = asRecord(value);
+  return {
+    name: asText(body?.name) || fallbackName,
+    enabled: asBool(body?.enabled ?? body?.is_enabled, fallbackEnabled),
+  };
+}
+
+export function mergeSettings(base: StoreSettings, patch: Partial<StoreSettings>): StoreSettings {
+  return {
+    organization: { ...base.organization, ...patch.organization },
+    hardware: {
+      ...base.hardware,
+      ...patch.hardware,
+      invoice_printer: { ...base.hardware.invoice_printer, ...patch.hardware?.invoice_printer },
+      label_printer: { ...base.hardware.label_printer, ...patch.hardware?.label_printer },
+      barcode_scanner: { ...base.hardware.barcode_scanner, ...patch.hardware?.barcode_scanner },
+      cash_drawer: { ...base.hardware.cash_drawer, ...patch.hardware?.cash_drawer },
+    },
+    invoice: { ...base.invoice, ...patch.invoice },
+    updated_at: patch.updated_at || base.updated_at,
+  };
+}
+
+export function mapOrganization(row: Record<string, unknown>, fallback: OrganizationSettings): OrganizationSettings {
+  const nested = asRecord(row.organization) ?? {};
+  return {
+    store_name: resolveStoreName(asText(nested.store_name) || asText(row.store_name) || asText(row.name) || fallback.store_name),
+    phone: asText(nested.phone) || asText(row.phone) || asText(row.phone_number) || fallback.phone,
+    address: asText(nested.address) || asText(row.address) || fallback.address,
+    tax_number: asText(nested.tax_number) || asText(row.tax_number) || asText(row.tax_id) || asText(row.vat_number) || fallback.tax_number,
+    currency: asCurrency(nested.currency ?? row.currency, fallback.currency),
+  };
+}
+
+export function mapHardware(row: Record<string, unknown>, fallback: HardwareSettings): HardwareSettings {
+  const nested = asRecord(row.hardware) ?? asRecord(row.printers) ?? {};
+  const drawer = asRecord(nested.cash_drawer);
+  return {
+    invoice_printer: asDevice(nested.invoice_printer ?? nested.receipt_printer, fallback.invoice_printer.name, fallback.invoice_printer.enabled),
+    label_printer: asDevice(nested.label_printer, fallback.label_printer.name, fallback.label_printer.enabled),
+    barcode_scanner: asDevice(nested.barcode_scanner ?? nested.scanner, fallback.barcode_scanner.name, fallback.barcode_scanner.enabled),
+    cash_drawer: {
+      ...asDevice(nested.cash_drawer, fallback.cash_drawer.name, fallback.cash_drawer.enabled),
+      open_on_cash_sale: asBool(drawer?.open_on_cash_sale ?? nested.open_cash_drawer, fallback.cash_drawer.open_on_cash_sale),
+    },
+    silent_print: asBool(nested.silent_print ?? row.silent_print, fallback.silent_print),
+  };
+}
+
+export function mapInvoice(row: Record<string, unknown>, fallback: InvoiceSettings): InvoiceSettings {
+  const nested = asRecord(row.invoice) ?? {};
+  return {
+    header_text: asText(nested.header_text ?? row.header_text ?? row.invoice_header) || fallback.header_text,
+    footer_text: asText(nested.footer_text ?? row.footer_text ?? row.invoice_footer) || fallback.footer_text,
+    show_tax: asBool(nested.show_tax ?? row.show_tax, fallback.show_tax),
+    show_note: asBool(nested.show_note ?? row.show_note, fallback.show_note),
+    auto_print_after_sale: asBool(nested.auto_print_after_sale ?? row.auto_print_after_sale, fallback.auto_print_after_sale),
+    paper_size: asPaper(nested.paper_size ?? nested.paper ?? row.paper_size, fallback.paper_size),
+  };
+}
+
+export function mapStoreSettingsRow(row: unknown, current = defaultStoreSettings()): StoreSettings {
+  const body = asRecord(row) ?? {};
+  const nested = asRecord(body.settings) ?? asRecord(body.payload) ?? asRecord(body.data) ?? {};
+  const source = { ...body, ...nested };
+  return mergeSettings(current, {
+    organization: mapOrganization(source, current.organization),
+    hardware: mapHardware(source, current.hardware),
+    invoice: mapInvoice(source, current.invoice),
+    updated_at: asText(source.updated_at) || asText(body.updated_at) || new Date().toISOString(),
+  });
+}
+
+export function settingsPayload(settings: StoreSettings) {
+  const org = settings.organization;
+  return {
+    store_name: org.store_name,
+    name: org.store_name,
+    phone: org.phone,
+    address: org.address,
+    tax_number: org.tax_number,
+    currency: org.currency,
+    organization: org,
+    hardware: settings.hardware,
+    printers: settings.hardware,
+    invoice: settings.invoice,
+    header_text: settings.invoice.header_text,
+    footer_text: settings.invoice.footer_text,
+    show_tax: settings.invoice.show_tax,
+    show_note: settings.invoice.show_note,
+    auto_print_after_sale: settings.invoice.auto_print_after_sale,
+    paper_size: settings.invoice.paper_size,
+    silent_print: settings.hardware.silent_print,
+    updated_at: settings.updated_at,
+  };
+}
+
+export function mapStaffUser(row: unknown): StaffUser | null {
+  const body = asRecord(row);
+  if (!body) {
+    return null;
+  }
+  const id = asText(body.id) || asText(body.user_id);
+  const username = asText(body.username);
+  if (!id || !username) {
+    return null;
+  }
+  const role = body.role === "cashier" ? "cashier" : "admin";
+  const permissions = normalizePermissions(body.permissions ?? body.pages ?? body.allowed_pages, role);
+  return {
+    id,
+    username,
+    full_name: asText(body.full_name) || asText(body.display_name) || username,
+    role,
+    is_active: asBool(body.is_active ?? body.active, true),
+    permissions: permissions.length ? permissions : role === "admin" ? [...ALL_PAGE_KEYS] : (["pos"] as PageKey[]),
+    sync_status: "synced",
+    last_error: null,
+  };
+}

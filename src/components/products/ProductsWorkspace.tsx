@@ -86,7 +86,7 @@ export function ProductsWorkspace() {
   }
 
   return (
-    <AuthGate>
+    <AuthGate page="products">
       <div className="min-h-dvh bg-zinc-50">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4 py-3">
           <div>

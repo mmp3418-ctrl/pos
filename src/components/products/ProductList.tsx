@@ -30,7 +30,7 @@ export function ProductList({
   onEdit: (product: CatalogProduct) => void;
 }) {
   return (
-    <section className="rounded-2xl border border-zinc-200 bg-white p-5">
+    <section className="surface-card p-5">
       <h2 className="text-lg font-semibold">المنتجات</h2>
       {loading ? <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل المنتجات...</p> : null}
       {error ? (

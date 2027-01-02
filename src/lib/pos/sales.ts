@@ -5,6 +5,8 @@ import { idbGetAll, idbPut, POS_INVOICES } from "@/lib/pos/idb";
 import { newId } from "@/lib/pos/id";
 import { milliToQtyString, minorToDecimalString } from "@/lib/pos/money";
 import type { CartItem, PaymentMethod, PosInvoice, SplitTender } from "@/lib/pos/types";
+import { enqueueOp } from "@/lib/sync/outbox";
+import { withOutbox } from "@/lib/sync/track";
 
 export function buildInvoice(input: {
   items: CartItem[];
@@ -33,6 +35,9 @@ export function buildInvoice(input: {
 
 export async function saveInvoice(invoice: PosInvoice): Promise<void> {
   await idbPut(POS_INVOICES, invoice);
+  if (invoice.sync_status !== "synced") {
+    await enqueueOp("sale", invoice.id, invoice.idempotency_key);
+  }
 }
 
 export async function loadInvoices(): Promise<PosInvoice[]> {
@@ -85,39 +90,47 @@ function salePayload(invoice: PosInvoice) {
 }
 
 export async function syncInvoice(invoice: PosInvoice): Promise<PosInvoice> {
-  const client = createClient();
-  const payload = salePayload(invoice);
-  const result = await client.rpc("pos_create_sale", { p_payload: payload });
-  if (result.error) {
-    const retry = await client.rpc("pos_create_sale", { payload });
-    if (retry.error) {
-      const failed: PosInvoice = {
+  return withOutbox(
+    "sale",
+    invoice.id,
+    async () => {
+      const client = createClient();
+      const payload = salePayload(invoice);
+      const result = await client.rpc("pos_create_sale", { p_payload: payload });
+      if (result.error) {
+        const retry = await client.rpc("pos_create_sale", { payload });
+        if (retry.error) {
+          const failed: PosInvoice = {
+            ...invoice,
+            sync_status: "failed",
+            last_error: retry.error.message || result.error.message,
+          };
+          await saveInvoice(failed);
+          return failed;
+        }
+        const body = (retry.data ?? {}) as { invoice_number?: string };
+        const synced: PosInvoice = {
+          ...invoice,
+          invoice_number: body.invoice_number || invoice.invoice_number,
+          sync_status: "synced",
+          last_error: null,
+        };
+        await saveInvoice(synced);
+        return synced;
+      }
+      const body = (Array.isArray(result.data) ? result.data[0] : result.data) as { invoice_number?: string } | null;
+      const synced: PosInvoice = {
         ...invoice,
-        sync_status: "failed",
-        last_error: retry.error.message || result.error.message,
+        invoice_number: body?.invoice_number || invoice.invoice_number,
+        sync_status: "synced",
+        last_error: null,
       };
-      await saveInvoice(failed);
-      return failed;
-    }
-    const body = (retry.data ?? {}) as { invoice_number?: string };
-    const synced: PosInvoice = {
-      ...invoice,
-      invoice_number: body.invoice_number || invoice.invoice_number,
-      sync_status: "synced",
-      last_error: null,
-    };
-    await saveInvoice(synced);
-    return synced;
-  }
-  const body = (Array.isArray(result.data) ? result.data[0] : result.data) as { invoice_number?: string } | null;
-  const synced: PosInvoice = {
-    ...invoice,
-    invoice_number: body?.invoice_number || invoice.invoice_number,
-    sync_status: "synced",
-    last_error: null,
-  };
-  await saveInvoice(synced);
-  return synced;
+      await saveInvoice(synced);
+      return synced;
+    },
+    (row) => row.sync_status === "synced",
+    invoice.idempotency_key,
+  );
 }
 
 let flushing = false;

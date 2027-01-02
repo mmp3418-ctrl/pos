@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Sans_Arabic } from "next/font/google";
 
+import { SyncRuntime } from "@/components/sync/SyncRuntime";
 import { DEFAULT_STORE_NAME } from "@/lib/store-defaults";
 
 import "./globals.css";
@@ -21,7 +22,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ar" dir="rtl" className={`${ibmPlexArabic.variable} ${ibmPlexArabic.className} min-h-dvh antialiased`}>
-      <body className="min-h-dvh bg-zinc-50 font-sans text-sm text-zinc-900">{children}</body>
+      <body className="min-h-dvh bg-[var(--surface)] font-sans text-sm text-[var(--ink)]">
+        <SyncRuntime />
+        {children}
+      </body>
     </html>
   );
 }

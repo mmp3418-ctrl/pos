@@ -1,8 +1,11 @@
+import { defaultPermissionsForRole, normalizePermissions, type PageKey } from "@/lib/settings/permissions";
+
 export type PosUser = {
   id: string;
   username: string;
   full_name: string | null;
   role: "admin" | "cashier";
+  permissions: PageKey[];
 };
 
 export type PosSession = {
@@ -32,12 +35,18 @@ export function parseSession(value: unknown): PosSession | null {
     return null;
   }
   const tokenValue = body.token ?? body.session_token ?? asRecord(body.session)?.token;
+  const role = userBody.role === "cashier" ? "cashier" : "admin";
+  const permissions = normalizePermissions(
+    userBody.permissions ?? userBody.pages ?? userBody.allowed_pages ?? body.permissions ?? body.pages,
+    role,
+  );
   return {
     user: {
       id,
       username,
       full_name: typeof userBody.full_name === "string" ? userBody.full_name : null,
-      role: userBody.role === "cashier" ? "cashier" : "admin",
+      role,
+      permissions: permissions.length > 0 ? permissions : defaultPermissionsForRole(role),
     },
     token: typeof tokenValue === "string" && tokenValue ? tokenValue : null,
     signed_in_at: typeof body.signed_in_at === "string" ? body.signed_in_at : new Date().toISOString(),

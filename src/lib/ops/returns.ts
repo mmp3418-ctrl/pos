@@ -8,6 +8,8 @@ import { remainingReturnable, returnedQtyByProduct } from "@/lib/ops/metrics";
 import { invokePayloadRpc } from "@/lib/ops/rpc";
 import type { SaleReturn } from "@/lib/ops/types";
 import { createClient } from "@/lib/supabase/client";
+import { enqueueOp } from "@/lib/sync/outbox";
+import { withOutbox } from "@/lib/sync/track";
 
 export async function loadReturns(): Promise<SaleReturn[]> {
   try {
@@ -20,6 +22,9 @@ export async function loadReturns(): Promise<SaleReturn[]> {
 
 export async function saveReturn(entry: SaleReturn): Promise<void> {
   await idbPut(POS_RETURNS, entry);
+  if (entry.sync_status !== "synced") {
+    await enqueueOp("return", entry.id, entry.idempotency_key);
+  }
 }
 
 function returnPayload(entry: SaleReturn) {
@@ -43,30 +48,38 @@ function returnPayload(entry: SaleReturn) {
 }
 
 export async function syncReturn(entry: SaleReturn): Promise<SaleReturn> {
-  const working: SaleReturn = { ...entry, sync_status: "syncing", last_error: null };
-  await saveReturn(working);
-  try {
-    const payload = returnPayload(working);
-    const result = await invokePayloadRpc("pos_create_return", payload, {
-      p_id: payload.id,
-      p_idempotency_key: payload.idempotency_key,
-      p_sale_id: payload.sale_id,
-      p_payload: payload,
-    });
-    if (result.error) {
-      const failed: SaleReturn = { ...working, sync_status: "failed", last_error: result.error.message || "تعذر مزامنة المرتجع." };
-      await saveReturn(failed);
-      return failed;
-    }
-    const synced: SaleReturn = { ...working, sync_status: "synced", last_error: null };
-    await saveReturn(synced);
-    return synced;
-  } catch (error) {
-    console.warn("return sync failed", error instanceof Error ? error.name : "unknown");
-    const failed: SaleReturn = { ...working, sync_status: "failed", last_error: "تعذر مزامنة المرتجع. ستتم إعادة المحاولة تلقائياً." };
-    await saveReturn(failed);
-    return failed;
-  }
+  return withOutbox(
+    "return",
+    entry.id,
+    async () => {
+      const working: SaleReturn = { ...entry, sync_status: "syncing", last_error: null };
+      await saveReturn(working);
+      try {
+        const payload = returnPayload(working);
+        const result = await invokePayloadRpc("pos_create_return", payload, {
+          p_id: payload.id,
+          p_idempotency_key: payload.idempotency_key,
+          p_sale_id: payload.sale_id,
+          p_payload: payload,
+        });
+        if (result.error) {
+          const failed: SaleReturn = { ...working, sync_status: "failed", last_error: result.error.message || "تعذر مزامنة المرتجع." };
+          await saveReturn(failed);
+          return failed;
+        }
+        const synced: SaleReturn = { ...working, sync_status: "synced", last_error: null };
+        await saveReturn(synced);
+        return synced;
+      } catch (error) {
+        console.warn("return sync failed", error instanceof Error ? error.name : "unknown");
+        const failed: SaleReturn = { ...working, sync_status: "failed", last_error: "تعذر مزامنة المرتجع. ستتم إعادة المحاولة تلقائياً." };
+        await saveReturn(failed);
+        return failed;
+      }
+    },
+    (row) => row.sync_status === "synced",
+    entry.idempotency_key,
+  );
 }
 
 let flushing = false;

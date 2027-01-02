@@ -1,0 +1,114 @@
+import { createClient } from "@/lib/supabase/client";
+import { invokePayloadRpc } from "@/lib/ops/rpc";
+import { rpcErrorMessage, rpcSucceeded, unwrapRpc } from "@/lib/auth/rpc-envelope";
+import { mapStoreSettingsRow, settingsPayload } from "@/lib/settings/map";
+import { readStoreSettings, writeStoreSettings } from "@/lib/settings/storage";
+import type { StoreSettings } from "@/lib/settings/types";
+import { withOutbox } from "@/lib/sync/track";
+
+function isMissingRpc(error: { message?: string; code?: string } | null, functionName: string): boolean {
+  if (!error) {
+    return false;
+  }
+  if (error.code === "PGRST202") {
+    return true;
+  }
+  const message = error.message?.toLowerCase() ?? "";
+  return message.includes("could not find the function") && message.includes(functionName.toLowerCase());
+}
+
+export async function pullStoreSettings(): Promise<StoreSettings> {
+  const local = readStoreSettings();
+  try {
+    const client = createClient();
+    const query = await client.from("store_settings").select("*").limit(1).maybeSingle();
+    if (query.error || !query.data) {
+      return local;
+    }
+    const remote = mapStoreSettingsRow(query.data, local);
+    const localTime = Date.parse(local.updated_at);
+    const remoteTime = Date.parse(remote.updated_at);
+    if (Number.isFinite(localTime) && Number.isFinite(remoteTime) && localTime > remoteTime) {
+      return local;
+    }
+    return writeStoreSettings(remote);
+  } catch (error) {
+    console.warn("store settings pull failed", error);
+    return local;
+  }
+}
+
+export async function saveStoreSettings(next: StoreSettings, bumpTimestamp = true): Promise<{ settings: StoreSettings } | { error: string }> {
+  const settings = writeStoreSettings(bumpTimestamp ? { ...next, updated_at: new Date().toISOString() } : next);
+  return withOutbox(
+    "settings",
+    "store",
+    async () => {
+      const payload = settingsPayload(settings);
+      try {
+        const result = await invokePayloadRpc("pos_save_settings", payload, {
+          p_payload: payload,
+          p_store_name: payload.store_name,
+          p_phone: payload.phone,
+          p_address: payload.address,
+          p_tax_number: payload.tax_number,
+          p_currency: payload.currency,
+        });
+        if (result.error) {
+          if (isMissingRpc(result.error, "pos_save_settings")) {
+            return { settings };
+          }
+          return { error: result.error.message || "تعذر مزامنة الإعدادات مع السحابة." };
+        }
+        const body = unwrapRpc(result.data);
+        if (body && !rpcSucceeded(body)) {
+          return { error: rpcErrorMessage(body, "تعذر حفظ الإعدادات.") };
+        }
+        return { settings: writeStoreSettings(mapStoreSettingsRow(body ?? payload, settings)) };
+      } catch (error) {
+        console.warn("store settings save failed", error instanceof Error ? error.name : "unknown");
+        return { error: "تعذر حفظ الإعدادات. ستتم إعادة المحاولة تلقائياً." };
+      }
+    },
+    (row) => !("error" in row),
+  );
+}
+
+let flushing = false;
+
+export async function flushStoreSettings(): Promise<StoreSettings> {
+  if (flushing) {
+    return readStoreSettings();
+  }
+  flushing = true;
+  try {
+    const local = readStoreSettings();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return local;
+    }
+    if (Date.parse(local.updated_at) <= 0) {
+      return local;
+    }
+    const saved = await saveStoreSettings(local, false);
+    if ("error" in saved) {
+      return local;
+    }
+    return saved.settings;
+  } finally {
+    flushing = false;
+  }
+}
+
+export function subscribeStoreSettingsRealtime(onChange: () => void): () => void {
+  const supabase = createClient();
+  const channel = supabase.channel("pos-live-store-settings");
+  channel.on("postgres_changes", { event: "*", schema: "public", table: "store_settings" }, () => onChange());
+  channel.subscribe((status) => {
+    if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+      console.warn("store settings realtime unavailable");
+    }
+  });
+  return () => {
+    void supabase.removeChannel(channel);
+  };
+}

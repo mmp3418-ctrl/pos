@@ -60,7 +60,7 @@ export function ProductForm({
   }
 
   return (
-    <section className="rounded-2xl border border-zinc-200 bg-white p-5">
+    <section className="surface-card p-5">
       <h2 className="text-lg font-semibold">{selected ? "تعديل المنتج" : "إضافة منتج"}</h2>
       <p className="mt-1 text-sm leading-6 text-zinc-600">أدخل الاسم والسعر وسعر الجملة والكمية فقط.</p>
       <form className="mt-5 grid gap-4" onSubmit={(event) => void onSubmit(event)}>

@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { dropOutbox, opKeyFor, shouldReplay, sortOutbox, upsertOutbox, type OutboxOp } from "./outbox-logic.ts";
+
+function op(partial: Partial<OutboxOp> & Pick<OutboxOp, "op_key" | "kind">): OutboxOp {
+  return {
+    entity_id: "e1",
+    created_at: "2027-01-02T00:00:00.000Z",
+    attempts: 0,
+    last_error: null,
+    status: "pending",
+    ...partial,
+  };
+}
+
+test("the same sale op_key is never queued twice", () => {
+  const first = op({ op_key: "sale:1", kind: "sale", created_at: "2027-01-02T00:00:00.000Z" });
+  const again = op({ op_key: "sale:1", kind: "sale", created_at: "2027-01-02T00:01:00.000Z" });
+  const merged = upsertOutbox([first], again);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.created_at, "2027-01-02T00:00:00.000Z");
+});
+
+test("latest product payload replaces the pending outbox row", () => {
+  const first = op({ op_key: "product:p1", kind: "product", entity_id: "p1" });
+  const next = op({ op_key: "product:p1", kind: "product", entity_id: "p1" });
+  const merged = upsertOutbox([first], next);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.status, "pending");
+});
+
+test("outbox flushes oldest first and drops completed keys", () => {
+  const later = op({ op_key: "sale:2", kind: "sale", created_at: "2027-01-02T00:02:00.000Z" });
+  const earlier = op({ op_key: "sale:1", kind: "sale", created_at: "2027-01-02T00:01:00.000Z" });
+  const ordered = sortOutbox([later, earlier]);
+  assert.equal(ordered[0]?.op_key, "sale:1");
+  assert.equal(dropOutbox(ordered, "sale:1")[0]?.op_key, "sale:2");
+  assert.equal(shouldReplay(earlier), true);
+  assert.equal(opKeyFor("settings", "x"), "settings:store");
+});

@@ -1,0 +1,173 @@
+import { flushPendingCatalog, loadLocalCatalog, pullCloudCatalog, syncCatalogProduct } from "@/lib/products/catalog";
+import { flushPendingOps as flushDomainOps } from "@/lib/ops/flush";
+import { loadExpenses, pullExpenses, syncExpense } from "@/lib/ops/expenses";
+import { loadReturns, pullReturns, syncReturn } from "@/lib/ops/returns";
+import { loadSalesHistory } from "@/lib/ops/sales";
+import { loadHeldInvoices, pullHeldInvoices, syncHeldInvoice } from "@/lib/pos/held";
+import { loadInvoices, syncInvoice } from "@/lib/pos/sales";
+import { flushStoreSettings, pullStoreSettings } from "@/lib/settings/rpc";
+import { completeOp, pendingOutbox, saveOutboxOp } from "@/lib/sync/outbox";
+import { recordSyncOp } from "@/lib/sync/record";
+import { isOpInflight } from "@/lib/sync/track";
+import type { OutboxOp } from "@/lib/sync/types";
+
+const FLUSH_MS = 8_000;
+
+let flushing = false;
+let started = false;
+
+async function dispatch(op: OutboxOp): Promise<void> {
+  if (op.kind === "product") {
+    const product = (await loadLocalCatalog()).find((row) => row.id === op.entity_id);
+    if (!product) {
+      await completeOp(op.op_key);
+      return;
+    }
+    if (product.sync_status === "synced") {
+      await completeOp(op.op_key);
+      await recordSyncOp(op);
+      return;
+    }
+    await syncCatalogProduct(product);
+    return;
+  }
+  if (op.kind === "sale") {
+    const invoice = (await loadInvoices()).find((row) => row.id === op.entity_id || row.idempotency_key === op.op_key);
+    if (!invoice || invoice.sync_status === "synced") {
+      await completeOp(op.op_key);
+      if (invoice) {
+        await recordSyncOp(op);
+      }
+      return;
+    }
+    await syncInvoice(invoice);
+    return;
+  }
+  if (op.kind === "return") {
+    const entry = (await loadReturns()).find((row) => row.id === op.entity_id || row.idempotency_key === op.op_key);
+    if (!entry || entry.sync_status === "synced") {
+      await completeOp(op.op_key);
+      if (entry) {
+        await recordSyncOp(op);
+      }
+      return;
+    }
+    await syncReturn(entry);
+    return;
+  }
+  if (op.kind === "expense") {
+    const entry = (await loadExpenses()).find((row) => row.id === op.entity_id);
+    if (!entry || entry.sync_status === "synced") {
+      await completeOp(op.op_key);
+      if (entry) {
+        await recordSyncOp(op);
+      }
+      return;
+    }
+    await syncExpense(entry);
+    return;
+  }
+  if (op.kind === "held") {
+    const invoice = (await loadHeldInvoices()).find((row) => row.id === op.entity_id);
+    if (!invoice) {
+      await completeOp(op.op_key);
+      return;
+    }
+    if (invoice.sync_status === "synced") {
+      await completeOp(op.op_key);
+      await recordSyncOp(op);
+      return;
+    }
+    await syncHeldInvoice(invoice);
+    return;
+  }
+  await flushStoreSettings();
+}
+
+export async function flushOutbox(): Promise<void> {
+  if (flushing) {
+    return;
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return;
+  }
+  flushing = true;
+  try {
+    for (const op of await pendingOutbox()) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
+      if (isOpInflight(op.op_key)) {
+        continue;
+      }
+      try {
+        await dispatch(op);
+      } catch (error) {
+        console.warn("outbox dispatch failed", error instanceof Error ? error.name : "unknown");
+        await saveOutboxOp({
+          ...op,
+          attempts: op.attempts + 1,
+          status: "failed",
+          last_error: "تعذر الدفع إلى السحابة. ستتم إعادة المحاولة تلقائياً.",
+        });
+      }
+    }
+  } finally {
+    flushing = false;
+  }
+}
+
+export async function flushAllPending(): Promise<void> {
+  await flushOutbox();
+  await flushPendingCatalog();
+  await flushDomainOps();
+  await flushStoreSettings();
+}
+
+export async function reconcileCloud(): Promise<void> {
+  await flushAllPending();
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return;
+  }
+  await Promise.allSettled([
+    pullCloudCatalog(),
+    loadSalesHistory(),
+    pullReturns(),
+    pullExpenses(),
+    pullHeldInvoices(),
+    pullStoreSettings(),
+  ]);
+}
+
+export function startSyncEngine(): () => void {
+  if (typeof window === "undefined") {
+    return () => undefined;
+  }
+  if (started) {
+    return () => undefined;
+  }
+  started = true;
+  const run = () => {
+    void flushAllPending();
+  };
+  const onOnline = () => {
+    void reconcileCloud();
+  };
+  const onForeground = () => {
+    if (document.visibilityState === "visible") {
+      void reconcileCloud();
+    }
+  };
+  window.addEventListener("online", onOnline);
+  window.addEventListener("focus", onForeground);
+  document.addEventListener("visibilitychange", onForeground);
+  const timer = window.setInterval(run, FLUSH_MS);
+  void reconcileCloud();
+  return () => {
+    started = false;
+    window.removeEventListener("online", onOnline);
+    window.removeEventListener("focus", onForeground);
+    document.removeEventListener("visibilitychange", onForeground);
+    window.clearInterval(timer);
+  };
+}

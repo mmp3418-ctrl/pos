@@ -4,6 +4,8 @@ import { idbGetAll, idbPut, POS_EXPENSES } from "@/lib/pos/idb";
 import { invokePayloadRpc } from "@/lib/ops/rpc";
 import type { ExpenseCategory, StoreExpense } from "@/lib/ops/types";
 import { createClient } from "@/lib/supabase/client";
+import { enqueueOp } from "@/lib/sync/outbox";
+import { withOutbox } from "@/lib/sync/track";
 
 export async function loadExpenses(): Promise<StoreExpense[]> {
   try {
@@ -16,6 +18,9 @@ export async function loadExpenses(): Promise<StoreExpense[]> {
 
 export async function saveExpense(entry: StoreExpense): Promise<void> {
   await idbPut(POS_EXPENSES, entry);
+  if (entry.sync_status !== "synced") {
+    await enqueueOp("expense", entry.id, entry.idempotency_key);
+  }
 }
 
 function expensePayload(entry: StoreExpense) {
@@ -32,29 +37,37 @@ function expensePayload(entry: StoreExpense) {
 }
 
 export async function syncExpense(entry: StoreExpense): Promise<StoreExpense> {
-  const working: StoreExpense = { ...entry, sync_status: "syncing", last_error: null };
-  await saveExpense(working);
-  try {
-    const payload = expensePayload(working);
-    const result = await invokePayloadRpc("pos_upsert_expense", payload, {
-      p_id: payload.id,
-      p_idempotency_key: payload.idempotency_key,
-      p_payload: payload,
-    });
-    if (result.error) {
-      const failed: StoreExpense = { ...working, sync_status: "failed", last_error: result.error.message || "تعذر مزامنة المصروف." };
-      await saveExpense(failed);
-      return failed;
-    }
-    const synced: StoreExpense = { ...working, sync_status: "synced", last_error: null };
-    await saveExpense(synced);
-    return synced;
-  } catch (error) {
-    console.warn("expense sync failed", error instanceof Error ? error.name : "unknown");
-    const failed: StoreExpense = { ...working, sync_status: "failed", last_error: "تعذر مزامنة المصروف. ستتم إعادة المحاولة تلقائياً." };
-    await saveExpense(failed);
-    return failed;
-  }
+  return withOutbox(
+    "expense",
+    entry.id,
+    async () => {
+      const working: StoreExpense = { ...entry, sync_status: "syncing", last_error: null };
+      await saveExpense(working);
+      try {
+        const payload = expensePayload(working);
+        const result = await invokePayloadRpc("pos_upsert_expense", payload, {
+          p_id: payload.id,
+          p_idempotency_key: payload.idempotency_key,
+          p_payload: payload,
+        });
+        if (result.error) {
+          const failed: StoreExpense = { ...working, sync_status: "failed", last_error: result.error.message || "تعذر مزامنة المصروف." };
+          await saveExpense(failed);
+          return failed;
+        }
+        const synced: StoreExpense = { ...working, sync_status: "synced", last_error: null };
+        await saveExpense(synced);
+        return synced;
+      } catch (error) {
+        console.warn("expense sync failed", error instanceof Error ? error.name : "unknown");
+        const failed: StoreExpense = { ...working, sync_status: "failed", last_error: "تعذر مزامنة المصروف. ستتم إعادة المحاولة تلقائياً." };
+        await saveExpense(failed);
+        return failed;
+      }
+    },
+    (row) => row.sync_status === "synced",
+    entry.idempotency_key,
+  );
 }
 
 let flushing = false;

@@ -33,19 +33,19 @@ export function SalesReturnsWorkspace() {
   const lines = useMemo(() => (selected ? returnableItems(selected, returns) : []), [selected, returns]);
 
   return (
-    <AppShell title="صفحة المبيعات والمرتجعات">
+    <AppShell title="صفحة المبيعات والمرتجعات" page="sales">
       {error ? (
         <p role="alert" className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="mb-4 rounded-2xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-800">
+        <p role="status" className="mb-4 surface-card px-4 py-3 text-sm">
           {notice}
         </p>
       ) : null}
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-zinc-200 bg-white p-4">
+        <section className="surface-card p-4">
           <h2 className="text-base font-semibold">فواتير المبيعات</h2>
           {loading && sales.length === 0 ? (
             <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل المبيعات...</p>
@@ -56,7 +56,7 @@ export function SalesReturnsWorkspace() {
               {sales.map((sale) => {
                 const remaining = returnableItems(sale, returns);
                 return (
-                  <li key={sale.id} className="rounded-2xl border border-zinc-200 p-4">
+                  <li key={sale.id} className="surface-card p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <p className="font-semibold">{sale.invoice_number}</p>
@@ -93,7 +93,7 @@ export function SalesReturnsWorkspace() {
             </ul>
           )}
         </section>
-        <section className="rounded-2xl border border-zinc-200 bg-white p-4">
+        <section className="surface-card p-4">
           <h2 className="text-base font-semibold">سجل المرتجعات</h2>
           {loading && returns.length === 0 ? (
             <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل المرتجعات...</p>
@@ -102,7 +102,7 @@ export function SalesReturnsWorkspace() {
           ) : (
             <ul className="mt-4 space-y-3">
               {returns.map((entry) => (
-                <li key={entry.id} className="rounded-2xl border border-zinc-200 p-4">
+                <li key={entry.id} className="surface-card p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="font-semibold">مرتجع {entry.invoice_number}</p>

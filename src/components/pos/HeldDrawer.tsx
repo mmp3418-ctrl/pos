@@ -26,7 +26,7 @@ export function HeldDrawer({ open, invoices, onClose, onResume, onDiscard }: Hel
         ) : (
           <ul className="mt-4 space-y-3">
             {invoices.map((invoice) => (
-              <li key={invoice.id} className="rounded-2xl border border-zinc-200 p-4">
+              <li key={invoice.id} className="surface-card p-4">
                 <p className="text-sm text-zinc-600">{new Date(invoice.created_at).toLocaleString("ar")}</p>
                 <p className="mt-1 font-medium">
                   {invoice.items.length} أصناف · <span className="tabular-nums">{formatMinor(invoice.total_minor)}</span>

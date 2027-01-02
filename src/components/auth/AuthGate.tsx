@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 
 import { readSession } from "@/lib/auth/session";
 import { hydrateBranding, isSetupCompleted, writeBranding } from "@/lib/branding";
+import { canAccessPage, firstAllowedHref, type PageKey } from "@/lib/settings/permissions";
 
-export function AuthGate({ children }: { children: ReactNode }) {
+export function AuthGate({ children, page }: { children: ReactNode; page?: PageKey }) {
   const router = useRouter();
   const [ready, setReady] = useState(false);
 
@@ -15,6 +16,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const session = readSession();
     if (!session) {
       router.replace("/login");
+      return;
+    }
+    if (page && !canAccessPage(session.user.permissions, page, session.user.role)) {
+      router.replace(firstAllowedHref(session.user.permissions, session.user.role));
       return;
     }
     writeBranding({ setup_completed: true });
@@ -30,7 +35,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [page, router]);
 
   if (!ready) {
     return (

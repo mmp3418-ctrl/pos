@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 export default function PosPage() {
   return (
-    <AuthGate>
+    <AuthGate page="pos">
       <PosWorkspace />
     </AuthGate>
   );
