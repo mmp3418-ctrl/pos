@@ -3,6 +3,7 @@ import { idbGet, idbGetAll, idbPutAll, persistStockDeduction, POS_PRODUCTS, STOC
 import { majorToMinor, milliToQtyString, qtyToMilli } from "@/lib/pos/money";
 import { notifyProductsChanged } from "@/lib/products/bus";
 import { deductStockOnce, mirroredStockQuantity, restoreStockOnce, shouldKeepLocalStock } from "@/lib/products/stock";
+import { isLocalNewer } from "@/lib/sync/merge-list";
 import type { CartItem, PosProduct } from "@/lib/pos/types";
 
 function asText(value: unknown): string {
@@ -194,12 +195,18 @@ export async function fetchCloudProducts(pinnedIds: ReadonlySet<string>): Promis
   return (rows.data ?? []).map((row) => mapProductRow(row as Record<string, unknown>, pinnedIds));
 }
 
-export function mergeProducts(local: PosProduct[], remote: PosProduct[], heldStock: Map<string, number>): PosProduct[] {
+export function mergeProducts(
+  local: PosProduct[],
+  remote: PosProduct[],
+  heldStock: Map<string, number>,
+  wipeMissing = false,
+): PosProduct[] {
   const byId = new Map(local.map((product) => [product.id, product]));
+  const remoteIds = new Set(remote.map((product) => product.id));
   for (const product of remote) {
     const current = byId.get(product.id);
     const hold = heldStock.get(product.id);
-    if (current && shouldKeepLocalStock(current, product)) {
+    if (current && (shouldKeepLocalStock(current, product) || isLocalNewer(current, product))) {
       byId.set(product.id, {
         ...product,
         name: current.name || product.name,
@@ -217,6 +224,13 @@ export function mergeProducts(local: PosProduct[], remote: PosProduct[], heldSto
       stock_milli: stock,
       is_pinned: product.is_pinned || current?.is_pinned === true,
     });
+  }
+  if (wipeMissing) {
+    for (const id of [...byId.keys()]) {
+      if (!remoteIds.has(id)) {
+        byId.delete(id);
+      }
+    }
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, "ar"));
 }

@@ -90,9 +90,13 @@ function SalesBody() {
                       ))}
                     </ul>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs text-zinc-500">
-                        {sale.sync_status === "synced" ? "متزامن" : sale.sync_status === "failed" ? "بانتظار إعادة المزامنة" : "محفوظ محلياً"}
-                      </p>
+                      {sale.sync_status !== "synced" ? (
+                        <p className="text-xs text-[var(--muted)]">
+                          {sale.sync_status === "failed" ? "بانتظار إعادة المزامنة" : "محفوظ محلياً"}
+                        </p>
+                      ) : (
+                        <span />
+                      )}
                       {remaining.length > 0 ? (
                         <button type="button" className="btn-pos min-h-11" onClick={() => setSelected(sale)}>
                           إرجاع
@@ -134,9 +138,9 @@ function SalesBody() {
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-3 text-xs text-zinc-500">
-                    {entry.sync_status === "synced" ? "متزامن" : entry.last_error || "محفوظ محلياً وستتم المزامنة تلقائياً"}
-                  </p>
+                  {entry.sync_status !== "synced" ? (
+                    <p className="mt-3 text-xs text-[var(--muted)]">{entry.last_error || "محفوظ محلياً"}</p>
+                  ) : null}
                 </li>
               ))}
             </ul>

@@ -27,6 +27,7 @@ function FinanceBody() {
   const [notes, setNotes] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [expenseQuery, setExpenseQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
 
@@ -45,9 +46,9 @@ function FinanceBody() {
     [rangedSales, rangedReturns, rangedExpenses, catalogWholesale],
   );
   const visibleExpenses = useMemo(() => {
-    const query = shell.query.trim();
+    const query = expenseQuery.trim();
     return rangedExpenses.filter((row) => !query || row.title.includes(query) || row.category.includes(query));
-  }, [rangedExpenses, shell.query]);
+  }, [rangedExpenses, expenseQuery]);
 
   const cards = [
     { label: "إجمالي المبيعات", value: totals.sales_minor, highlight: true },
@@ -176,12 +177,12 @@ function FinanceBody() {
             />
           </label>
           {formError ? (
-            <p role="alert" className="mt-3 text-sm text-red-700">
+            <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
               {formError}
             </p>
           ) : null}
           {notice ? (
-            <p role="status" className="mt-3 text-sm text-zinc-700">
+            <p role="status" className="mt-3 text-sm text-[var(--muted)]">
               {notice}
             </p>
           ) : null}
@@ -191,6 +192,15 @@ function FinanceBody() {
         </form>
         <section className="surface-card p-4">
           <h2 className="text-base font-semibold">سجل المصروفات</h2>
+          <label className="mt-3 block text-sm font-medium">
+            بحث
+            <input
+              value={expenseQuery}
+              onChange={(event) => setExpenseQuery(event.target.value)}
+              className="input-app mt-1"
+              placeholder="عنوان أو فئة"
+            />
+          </label>
           {visibleExpenses.length === 0 ? (
             <p className="mt-4 text-sm text-[var(--muted)]">لا توجد مصروفات بعد.</p>
           ) : (
@@ -206,10 +216,10 @@ function FinanceBody() {
                     </div>
                     <p className="text-base font-semibold tabular-nums">{formatMinor(row.amount_minor)}</p>
                   </div>
-                  {row.notes ? <p className="mt-2 text-sm text-zinc-700">{row.notes}</p> : null}
-                  <p className="mt-2 text-xs text-zinc-500">
-                    {row.sync_status === "synced" ? "متزامن" : row.last_error || "محفوظ محلياً وستتم المزامنة تلقائياً"}
-                    {row.created_at ? ` · ${formatWhen(row.created_at)}` : ""}
+                  {row.notes ? <p className="mt-2 text-sm text-[var(--muted)]">{row.notes}</p> : null}
+                  <p className="mt-2 text-xs text-[var(--muted)]">
+                    {row.sync_status !== "synced" ? `${row.last_error || "محفوظ محلياً"} · ` : ""}
+                    {row.created_at ? formatWhen(row.created_at) : ""}
                   </p>
                 </li>
               ))}

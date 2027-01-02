@@ -14,8 +14,9 @@ import {
   subscribeCatalogRealtime,
 } from "@/lib/products/catalog";
 import type { CatalogProduct } from "@/lib/products/types";
+import { subscribeOperationalReset } from "@/lib/sync/reset-local";
 
-const FLUSH_MS = 8_000;
+const FLUSH_MS = 2_500;
 
 function ProductsBody() {
   const shell = useShell();
@@ -59,6 +60,11 @@ function ProductsBody() {
         setSelected((current) => (current ? rows.find((row) => row.id === current.id) ?? current : null));
       });
     });
+    const stopReset = subscribeOperationalReset(() => {
+      setSelected(null);
+      setProducts([]);
+      void refresh();
+    });
     const timer = window.setInterval(() => {
       void flush();
     }, FLUSH_MS);
@@ -66,12 +72,20 @@ function ProductsBody() {
       void flush();
       void refresh();
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void flush();
+      }
+    };
     window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       unsubscribe();
       stopLocal();
+      stopReset();
       window.clearInterval(timer);
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [flush, refresh]);
 

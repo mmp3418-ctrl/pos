@@ -1,6 +1,6 @@
 import { cartLineTotal, milliToQtyString, minorToDecimalString } from "@/lib/pos/money";
 import { newId } from "@/lib/pos/id";
-import { idbGetAll, idbPut, POS_RETURNS } from "@/lib/pos/idb";
+import { idbClearStores, idbDeleteMissing, idbGetAll, idbPut, POS_RETURNS } from "@/lib/pos/idb";
 import { applyReturnStockOnce } from "@/lib/pos/products";
 import type { CartItem, PosInvoice } from "@/lib/pos/types";
 import { mapCartItem } from "@/lib/ops/map";
@@ -8,7 +8,8 @@ import { remainingReturnable, returnedQtyByProduct } from "@/lib/ops/metrics";
 import { invokePayloadRpc } from "@/lib/ops/rpc";
 import type { SaleReturn } from "@/lib/ops/types";
 import { createClient } from "@/lib/supabase/client";
-import { enqueueOp } from "@/lib/sync/outbox";
+import { enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
+import { mergeRemoteRecords } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
 
 export async function loadReturns(): Promise<SaleReturn[]> {
@@ -135,15 +136,17 @@ export async function pullReturns(): Promise<SaleReturn[]> {
     const remote = (query.data ?? [])
       .map((row) => mapReturnRow(row as Record<string, unknown>))
       .filter((row): row is SaleReturn => row !== null);
-    const byId = new Map(remote.map((row) => [row.id, row]));
-    for (const row of local) {
-      if (row.sync_status !== "synced" || !byId.has(row.id)) {
-        byId.set(row.id, row);
-      }
+    const wipeMissing = !(await hasPendingKind("return"));
+    const merged = mergeRemoteRecords(local, remote, wipeMissing).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    if (wipeMissing && merged.length === 0) {
+      await idbClearStores([POS_RETURNS]);
+      return [];
     }
-    const merged = [...byId.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
     for (const row of merged) {
       await saveReturn(row);
+    }
+    if (wipeMissing) {
+      await idbDeleteMissing(POS_RETURNS, new Set(merged.map((row) => row.id)));
     }
     return merged;
   } catch (error) {

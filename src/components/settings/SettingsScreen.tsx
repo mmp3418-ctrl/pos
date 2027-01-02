@@ -11,9 +11,9 @@ import { useStoreSettings } from "@/components/settings/useStoreSettings";
 import type { SettingsTab } from "@/lib/settings/types";
 
 const TABS: Array<{ id: SettingsTab; label: string }> = [
-  { id: "organization", label: "إعدادات المنشأة" },
-  { id: "hardware", label: "إعدادات الطابعات والأجهزة" },
-  { id: "invoice", label: "إعدادات الفواتير" },
+  { id: "organization", label: "المنشأة" },
+  { id: "hardware", label: "الطابعات والأجهزة" },
+  { id: "invoice", label: "الفواتير" },
   { id: "users", label: "المستخدمون والصلاحيات" },
 ];
 

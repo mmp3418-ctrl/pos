@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { HardwareStatusStrip } from "@/components/hardware/HardwareStatusStrip";
 import { DeviceCard } from "@/components/settings/DeviceCard";
 import {
   isTransportUnsupported,
@@ -259,11 +258,8 @@ export function HardwareSection({
       <div className="surface-card p-5">
         <h2 className="text-lg font-semibold">إعدادات الطابعات والأجهزة</h2>
         <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
-          اربط طابعة الفواتير، طابعة الملصقات، ماسح الباركود، ودرج النقود عبر USB أو Bluetooth أو جسر ويندوز المحلي. يُحفظ الاختيار محلياً ويُرسل تلقائياً دون زر مزامنة.
+          اربط طابعة الفواتير، طابعة الملصقات، ماسح الباركود، ودرج النقود عبر USB أو Bluetooth أو الجسر المحلي. تُحفظ الإعدادات تلقائياً.
         </p>
-        <div className="mt-4">
-          <HardwareStatusStrip />
-        </div>
       </div>
       <form className="grid gap-4" onSubmit={(event) => void onSubmit(event)}>
         {DEVICE_CARDS.map((item) => {

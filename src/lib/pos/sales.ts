@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/client";
 import { computeCartTotals, cartLineTotal } from "@/lib/pos/money";
 import { idbGetAll, idbPut, POS_INVOICES } from "@/lib/pos/idb";
 import { newId } from "@/lib/pos/id";
+import { nextInvoiceNumber } from "@/lib/pos/sequence";
 import { milliToQtyString, minorToDecimalString } from "@/lib/pos/money";
 import type { CartItem, PaymentMethod, PosInvoice, SplitTender } from "@/lib/pos/types";
 import { enqueueOp } from "@/lib/sync/outbox";
@@ -20,7 +21,7 @@ export function buildInvoice(input: {
   return {
     id,
     idempotency_key: id,
-    invoice_number: `محلي-${id.slice(0, 8)}`,
+    invoice_number: nextInvoiceNumber(),
     created_at,
     payment_method: input.payment_method,
     items: input.items,

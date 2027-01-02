@@ -6,7 +6,7 @@ import { flushStoreSettings, pullStoreSettings, saveStoreSettings } from "@/lib/
 import { readStoreSettings, SETTINGS_EVENT } from "@/lib/settings/storage";
 import type { StoreSettings } from "@/lib/settings/types";
 
-const FLUSH_MS = 8_000;
+const FLUSH_MS = 2_500;
 
 export function useStoreSettings() {
   const [settings, setSettings] = useState<StoreSettings>(readStoreSettings);
@@ -44,11 +44,18 @@ export function useStoreSettings() {
     const onOnline = () => {
       void flushStoreSettings().then(setSettings);
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void flushStoreSettings();
+      }
+    };
     window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;
       window.removeEventListener(SETTINGS_EVENT, onLocal);
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(timer);
     };
   }, [refresh]);
@@ -63,7 +70,11 @@ export function useStoreSettings() {
       return false;
     }
     setSettings(result.settings);
-    setNotice("حُفظت الإعدادات محلياً وستتم مزامنتها تلقائياً.");
+    const message = "حُفظت الإعدادات.";
+    setNotice(message);
+    window.setTimeout(() => {
+      setNotice((current) => (current === message ? null : current));
+    }, 2_500);
     return true;
   }, []);
 

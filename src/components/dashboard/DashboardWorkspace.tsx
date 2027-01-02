@@ -6,7 +6,7 @@ import { useOpsLive } from "@/components/ops/useOpsLive";
 import { AppFrame } from "@/components/shell/AppFrame";
 import { KpiCard } from "@/components/shell/KpiCard";
 import { useShell } from "@/components/shell/ShellProvider";
-import { inRange, occurredOnInRange, toDateInput } from "@/lib/ops/dates";
+import { inRange, occurredOnInRange } from "@/lib/ops/dates";
 import { financeTotals, productMovement, salesByPayment } from "@/lib/ops/metrics";
 import { PAYMENT_LABELS } from "@/lib/ops/types";
 import { formatMinor, formatQty } from "@/lib/pos/money";
@@ -99,7 +99,7 @@ function DashboardBody() {
     [rangedSales, rangedReturns, remainingMilli],
   );
   const series = useMemo(() => dailySeries(rangedSales, shell.range.from, shell.range.to), [rangedSales, shell.range]);
-  const latest = rangedSales[0];
+  const latest = rangedSales.slice(0, 5);
   const paymentMax = Math.max(1, payments.cash, payments.card, payments.transfer, payments.mixed);
 
   return (
@@ -110,9 +110,6 @@ function DashboardBody() {
         </p>
       ) : null}
       {loading && sales.length === 0 ? <p className="mb-4 text-sm text-[var(--muted)]">جارٍ تحميل لوحة التحكم...</p> : null}
-      <p className="mb-4 text-sm text-[var(--muted)]">
-        الفترة من {toDateInput(shell.range.from)} إلى {toDateInput(shell.range.to)}
-      </p>
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard label="إجمالي المبيعات" value={formatMinor(totals.sales_minor)} highlight hint="مجموع الفواتير في الفترة المحددة" />
         <KpiCard label="عدد الفواتير" value={rangedSales.length} />
@@ -163,13 +160,17 @@ function DashboardBody() {
         </section>
         <section className="surface-card p-5">
           <h2 className="text-base font-semibold">أحدث الفواتير</h2>
-          {latest ? (
-            <div className="mt-4">
-              <p className="font-medium">{latest.invoice_number}</p>
-              <p className="mt-1 text-sm tabular-nums text-[var(--muted)]">{formatMinor(latest.total_minor)}</p>
-            </div>
-          ) : (
+          {latest.length === 0 ? (
             <p className="mt-4 text-sm text-[var(--muted)]">لا توجد فواتير بعد.</p>
+          ) : (
+            <ul className="mt-3 grid gap-2">
+              {latest.map((sale) => (
+                <li key={sale.id} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="min-w-0 truncate font-medium">{sale.invoice_number}</span>
+                  <span className="tabular-nums text-[var(--muted)]">{formatMinor(sale.total_minor)}</span>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
         <section className="surface-card p-5">

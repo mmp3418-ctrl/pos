@@ -4,16 +4,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { loadExpenses, pullExpenses } from "@/lib/ops/expenses";
 import { flushAllPending } from "@/lib/sync/engine";
+import { subscribeOperationalReset } from "@/lib/sync/reset-local";
 import { loadReturns, pullReturns } from "@/lib/ops/returns";
 import { hydrateSaleItems, loadSalesHistory } from "@/lib/ops/sales";
-import { fetchCloudProducts, loadLocalProducts, mergeProducts } from "@/lib/pos/products";
+import { pullCloudCatalog } from "@/lib/products/catalog";
+import { loadLocalProducts } from "@/lib/pos/products";
 import { subscribePosRealtime } from "@/lib/pos/realtime";
 import { loadInvoices } from "@/lib/pos/sales";
 import type { PosInvoice, PosProduct } from "@/lib/pos/types";
 import { subscribeProductsChanged } from "@/lib/products/bus";
 import type { SaleReturn, StoreExpense } from "@/lib/ops/types";
 
-const FLUSH_MS = 8_000;
+const FLUSH_MS = 2_500;
 
 export function useOpsLive() {
   const [sales, setSales] = useState<PosInvoice[]>([]);
@@ -55,8 +57,8 @@ export function useOpsLive() {
     const local = await loadLocalProducts();
     setProducts(local);
     try {
-      const remote = await fetchCloudProducts(new Set());
-      setProducts(mergeProducts(local, remote, new Map()));
+      await pullCloudCatalog();
+      setProducts(await loadLocalProducts());
     } catch (cause) {
       console.warn("products refresh failed", cause);
     }
@@ -107,10 +109,23 @@ export function useOpsLive() {
     const stopLocal = subscribeProductsChanged(() => {
       void loadLocalProducts().then(setProducts);
     });
+    const stopReset = subscribeOperationalReset(() => {
+      setSales([]);
+      setReturns([]);
+      setExpenses([]);
+      setProducts([]);
+      void refreshAll();
+    });
     const onOnline = () => {
       void flush();
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void flush();
+      }
+    };
     window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(() => {
       if (navigator.onLine !== false) {
         void flush();
@@ -120,7 +135,9 @@ export function useOpsLive() {
       alive = false;
       stopLive();
       stopLocal();
+      stopReset();
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(timer);
     };
   }, [flush, refreshAll, refreshExpenses, refreshProducts, refreshReturns, refreshSales]);

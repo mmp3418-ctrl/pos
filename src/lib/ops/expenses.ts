@@ -1,10 +1,11 @@
 import { majorToMinor, minorToDecimalString } from "@/lib/pos/money";
 import { newId } from "@/lib/pos/id";
-import { idbGetAll, idbPut, POS_EXPENSES } from "@/lib/pos/idb";
+import { idbClearStores, idbDeleteMissing, idbGetAll, idbPut, POS_EXPENSES } from "@/lib/pos/idb";
 import { invokePayloadRpc } from "@/lib/ops/rpc";
 import type { ExpenseCategory, StoreExpense } from "@/lib/ops/types";
 import { createClient } from "@/lib/supabase/client";
-import { enqueueOp } from "@/lib/sync/outbox";
+import { enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
+import { mergeRemoteRecords } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
 
 export async function loadExpenses(): Promise<StoreExpense[]> {
@@ -130,15 +131,19 @@ export async function pullExpenses(): Promise<StoreExpense[]> {
     const remote = (query.data ?? [])
       .map((row) => mapExpenseRow(row as Record<string, unknown>))
       .filter((row): row is StoreExpense => row !== null);
-    const byId = new Map(remote.map((row) => [row.id, row]));
-    for (const row of local) {
-      if (row.sync_status !== "synced" || !byId.has(row.id)) {
-        byId.set(row.id, row);
-      }
+    const wipeMissing = !(await hasPendingKind("expense"));
+    const merged = mergeRemoteRecords(local, remote, wipeMissing).sort(
+      (a, b) => b.occurred_on.localeCompare(a.occurred_on) || b.created_at.localeCompare(a.created_at),
+    );
+    if (wipeMissing && merged.length === 0) {
+      await idbClearStores([POS_EXPENSES]);
+      return [];
     }
-    const merged = [...byId.values()].sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || b.created_at.localeCompare(a.created_at));
     for (const row of merged) {
       await saveExpense(row);
+    }
+    if (wipeMissing) {
+      await idbDeleteMissing(POS_EXPENSES, new Set(merged.map((row) => row.id)));
     }
     return merged;
   } catch (error) {

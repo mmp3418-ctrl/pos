@@ -24,23 +24,21 @@ export function ConnectionPill() {
     window.addEventListener("online", syncOnline);
     window.addEventListener("offline", syncOnline);
     window.addEventListener("focus", syncQueue);
+    document.addEventListener("visibilitychange", syncQueue);
     const timer = window.setInterval(() => {
       void syncQueue();
-    }, 4_000);
+    }, 2_500);
     return () => {
       window.removeEventListener("online", syncOnline);
       window.removeEventListener("offline", syncOnline);
       window.removeEventListener("focus", syncQueue);
+      document.removeEventListener("visibilitychange", syncQueue);
       window.clearInterval(timer);
     };
   }, []);
 
-  const label = !online ? "دون اتصال" : pending > 0 ? `مزامنة ${pending}` : "متصل · مباشر";
-  const tone = !online ? "badge-danger" : pending > 0 ? "badge-warning" : "badge-success";
+  const label = !online ? "دون اتصال" : pending > 0 ? "مزامنة" : "متصل";
+  const tone = !online ? "offline" : pending > 0 ? "syncing" : "online";
 
-  return (
-    <span className={`status-badge ${tone}`} role="status">
-      {label}
-    </span>
-  );
+  return <span className={`connection-dot ${tone}`} role="status" title={label} aria-label={label} />;
 }

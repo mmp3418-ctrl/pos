@@ -56,4 +56,8 @@ export async function pendingOutboxCount(): Promise<number> {
   return (await pendingOutbox()).length;
 }
 
+export async function hasPendingKind(kind: OutboxOp["kind"]): Promise<boolean> {
+  return (await pendingOutbox()).some((row) => row.kind === kind);
+}
+
 export { dropOutbox, opKeyFor };

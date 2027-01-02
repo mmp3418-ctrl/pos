@@ -1,12 +1,13 @@
 import { createClient } from "@/lib/supabase/client";
 import { newId } from "@/lib/pos/id";
-import { idbGetAll, idbPut, POS_PRODUCTS } from "@/lib/pos/idb";
+import { idbClearStores, idbDeleteMissing, idbGetAll, idbPut, POS_PRODUCTS } from "@/lib/pos/idb";
 import { majorToMinor, milliToQtyString, minorToDecimalString } from "@/lib/pos/money";
 import { notifyProductsChanged } from "@/lib/products/bus";
 import { isPlaceholderProductName, normalizeProductName, validateProductDraft } from "@/lib/products/parse";
 import { mirroredStockQuantity, shouldKeepLocalStock } from "@/lib/products/stock";
 import type { CatalogProduct, ProductDraft } from "@/lib/products/types";
-import { enqueueOp } from "@/lib/sync/outbox";
+import { enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
+import { isLocalNewer } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -279,14 +280,19 @@ async function fetchCloudCatalog(): Promise<CatalogProduct[]> {
     .filter((row): row is CatalogProduct => row !== null);
 }
 
-export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[]): CatalogProduct[] {
-  const byId = new Map(local.map((product) => [product.id, product]));
+export function mergeCatalog(local: CatalogProduct[], remote: CatalogProduct[], wipeMissing = false): CatalogProduct[] {
+  const byId = new Map<string, CatalogProduct>();
+  if (!wipeMissing) {
+    for (const product of local) {
+      byId.set(product.id, product);
+    }
+  }
   for (const product of remote) {
     const current = byId.get(product.id);
     if (current && (current.sync_status === "pending" || current.sync_status === "syncing")) {
       continue;
     }
-    if (current && shouldKeepLocalStock(current, product)) {
+    if (current && (shouldKeepLocalStock(current, product) || isLocalNewer(current, product))) {
       byId.set(product.id, {
         ...product,
         name: current.name && !isPlaceholderProductName(current.name) ? current.name : product.name,
@@ -317,9 +323,18 @@ export async function pullCloudCatalog(): Promise<CatalogProduct[]> {
   const local = await loadLocalCatalog();
   try {
     const remote = await fetchCloudCatalog();
-    const merged = mergeCatalog(local, remote);
+    const wipeMissing = !(await hasPendingKind("product"));
+    const merged = mergeCatalog(local, remote, wipeMissing);
+    if (wipeMissing && merged.length === 0) {
+      await idbClearStores([POS_PRODUCTS]);
+      notifyProductsChanged();
+      return [];
+    }
     for (const product of merged) {
       await writeLocal(product);
+    }
+    if (wipeMissing) {
+      await idbDeleteMissing(POS_PRODUCTS, new Set(merged.map((product) => product.id)));
     }
     notifyProductsChanged();
     return merged;
@@ -359,13 +374,25 @@ export async function upsertProductFromDraft(
 export function subscribeCatalogRealtime(onChange: () => void): () => void {
   const client = createClient();
   const channel = client.channel("catalog-live-products");
-  channel.on("postgres_changes", { event: "*", schema: "public", table: "products" }, () => onChange());
+  let timer: number | null = null;
+  channel.on("postgres_changes", { event: "*", schema: "public", table: "products" }, () => {
+    if (timer) {
+      window.clearTimeout(timer);
+    }
+    timer = window.setTimeout(() => {
+      timer = null;
+      onChange();
+    }, 280);
+  });
   channel.subscribe((status) => {
     if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
       console.warn("product realtime unavailable");
     }
   });
   return () => {
+    if (timer) {
+      window.clearTimeout(timer);
+    }
     void client.removeChannel(channel);
   };
 }

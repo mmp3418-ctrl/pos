@@ -1,7 +1,9 @@
 import { createClient } from "@/lib/supabase/client";
+import { idbClearStores, idbDeleteMissing, POS_INVOICES } from "@/lib/pos/idb";
 import { loadInvoices, saveInvoice } from "@/lib/pos/sales";
 import type { PosInvoice } from "@/lib/pos/types";
 import { mapSaleRow } from "@/lib/ops/map";
+import { hasPendingKind } from "@/lib/sync/outbox";
 
 function richerItems(local: PosInvoice, remote: PosInvoice): boolean {
   if (local.items.length === 0) {
@@ -16,11 +18,17 @@ function richerItems(local: PosInvoice, remote: PosInvoice): boolean {
   });
 }
 
-function mergeSales(local: PosInvoice[], remote: PosInvoice[]): PosInvoice[] {
+function mergeSales(local: PosInvoice[], remote: PosInvoice[], wipeMissing = false): PosInvoice[] {
   const byId = new Map(remote.map((sale) => [sale.id, sale]));
   for (const sale of local) {
     const current = byId.get(sale.id);
-    if (!current || sale.sync_status !== "synced") {
+    if (!current) {
+      if (!wipeMissing) {
+        byId.set(sale.id, sale);
+      }
+      continue;
+    }
+    if (!wipeMissing && sale.sync_status !== "synced") {
       byId.set(sale.id, sale);
       continue;
     }
@@ -75,11 +83,19 @@ export async function loadSalesHistory(): Promise<PosInvoice[]> {
   const local = await loadInvoices();
   try {
     const remote = await fetchCloudSales();
-    const merged = mergeSales(local, remote);
+    const wipeMissing = !(await hasPendingKind("sale"));
+    const merged = mergeSales(local, remote, wipeMissing);
+    if (wipeMissing && merged.length === 0) {
+      await idbClearStores([POS_INVOICES]);
+      return [];
+    }
     for (const sale of merged) {
       if (sale.sync_status === "synced") {
         await saveInvoice(sale);
       }
+    }
+    if (wipeMissing) {
+      await idbDeleteMissing(POS_INVOICES, new Set(merged.map((sale) => sale.id)));
     }
     return merged;
   } catch (error) {

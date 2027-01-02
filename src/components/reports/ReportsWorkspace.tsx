@@ -8,15 +8,8 @@ import { useShell } from "@/components/shell/ShellProvider";
 import { downloadCsv, toCsv } from "@/lib/ops/csv";
 import { inRange, occurredOnInRange, toDateInput } from "@/lib/ops/dates";
 import { financeTotals, productMovement, salesByPayment } from "@/lib/ops/metrics";
-import { PAYMENT_LABELS, type DatePreset, type ReportKind } from "@/lib/ops/types";
+import { PAYMENT_LABELS, type ReportKind } from "@/lib/ops/types";
 import { cartLineTotal, formatMinor, formatQty } from "@/lib/pos/money";
-
-const PRESETS: Array<{ id: DatePreset; label: string }> = [
-  { id: "today", label: "اليوم" },
-  { id: "7d", label: "آخر 7 أيام" },
-  { id: "month", label: "هذا الشهر" },
-  { id: "custom", label: "مخصص" },
-];
 
 const KINDS: Array<{ id: ReportKind; label: string }> = [
   { id: "sales", label: "تقرير المبيعات" },
@@ -30,7 +23,6 @@ function ReportsBody() {
   const shell = useShell();
   const [kind, setKind] = useState<ReportKind>("sales");
   const range = shell.range;
-  const preset = shell.preset;
   const rangedSales = useMemo(() => sales.filter((row) => inRange(row.created_at, range.from, range.to)), [sales, range]);
   const rangedReturns = useMemo(() => returns.filter((row) => inRange(row.created_at, range.from, range.to)), [returns, range]);
   const rangedExpenses = useMemo(
@@ -121,42 +113,7 @@ function ReportsBody() {
         </p>
       ) : null}
       <section className="no-print surface-card p-4">
-        <h2 className="text-base font-semibold">الفترة</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {PRESETS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={preset === item.id ? "btn-pos-primary min-h-11" : "btn-pos min-h-11"}
-              onClick={() => shell.setPreset(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        {preset === "custom" ? (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <label className="text-sm font-medium">
-              من
-              <input
-                type="date"
-                value={shell.customFrom}
-                onChange={(event) => shell.setCustomFrom(event.target.value)}
-                className="input-app mt-1"
-              />
-            </label>
-            <label className="text-sm font-medium">
-              إلى
-              <input
-                type="date"
-                value={shell.customTo}
-                onChange={(event) => shell.setCustomTo(event.target.value)}
-                className="input-app mt-1"
-              />
-            </label>
-          </div>
-        ) : null}
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           {KINDS.map((item) => (
             <button
               key={item.id}
@@ -169,10 +126,7 @@ function ReportsBody() {
           ))}
         </div>
       </section>
-      <p className="mt-3 text-sm text-zinc-600">
-        من {range.from.toLocaleDateString("ar")} إلى {range.to.toLocaleDateString("ar")}
-      </p>
-      {loading ? <p className="mt-4 text-sm text-zinc-600">جارٍ تحميل التقارير...</p> : null}
+      {loading ? <p className="mt-4 text-sm text-[var(--muted)]">جارٍ تحميل التقارير...</p> : null}
       {kind === "sales" ? (
         <section className="mt-4 surface-card p-4">
           <h2 className="text-base font-semibold">تقرير المبيعات حسب طريقة الدفع</h2>

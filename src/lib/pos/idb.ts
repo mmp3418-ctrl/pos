@@ -96,6 +96,31 @@ export async function idbGetAll<T>(store: StoreName): Promise<T[]> {
   });
 }
 
+export async function idbClearStores(stores: StoreName[]): Promise<void> {
+  if (stores.length === 0) {
+    return;
+  }
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(stores, "readwrite");
+    for (const store of stores) {
+      tx.objectStore(store).clear();
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("تعذر مسح التخزين المحلي."));
+  });
+}
+
+export async function idbDeleteMissing(store: StoreName, keepIds: ReadonlySet<string>): Promise<void> {
+  const rows = await idbGetAll<{ id?: string; idempotency_key?: string; op_key?: string }>(store);
+  for (const row of rows) {
+    const key = row.id || row.idempotency_key || row.op_key;
+    if (key && !keepIds.has(key)) {
+      await idbDelete(store, key);
+    }
+  }
+}
+
 export async function idbDelete(store: StoreName, id: string): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {

@@ -5,7 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppFrame } from "@/components/shell/AppFrame";
 import { useShell } from "@/components/shell/ShellProvider";
 import { flushAllPending } from "@/lib/sync/engine";
-import { pendingOutboxCount } from "@/lib/sync/outbox";
+import { hasPendingKind, pendingOutboxCount } from "@/lib/sync/outbox";
+import { subscribeOperationalReset } from "@/lib/sync/reset-local";
+import { idbDeleteMissing, POS_PRODUCTS } from "@/lib/pos/idb";
 
 import { CartPanel } from "@/components/pos/CartPanel";
 import { HeldDrawer } from "@/components/pos/HeldDrawer";
@@ -29,7 +31,7 @@ import { buildInvoice, pendingInvoices, saveInvoice, syncInvoice } from "@/lib/p
 import { clearCart, readCart, writeCart } from "@/lib/pos/cart";
 import type { CartItem, HeldInvoice, PaymentMethod, PosProduct, SplitTender } from "@/lib/pos/types";
 
-const FLUSH_MS = 8_000;
+const FLUSH_MS = 2_500;
 const STOCK_HOLD_MS = 60_000;
 
 function PosBody() {
@@ -99,11 +101,15 @@ function PosBody() {
         }
         holds.set(id, hold.qty);
       }
-      const merged = mergeProducts(local, remote, holds).map((product) => ({
+      const wipeMissing = !(await hasPendingKind("product"));
+      const merged = mergeProducts(local, remote, holds, wipeMissing).map((product) => ({
         ...product,
         is_pinned: pins.has(product.id) || product.is_pinned,
       }));
       await applyProducts(merged);
+      if (wipeMissing) {
+        await idbDeleteMissing(POS_PRODUCTS, new Set(merged.map((product) => product.id)));
+      }
       setError(null);
     } catch (cause) {
       console.warn("cloud product refresh failed", cause);
@@ -176,12 +182,27 @@ function PosBody() {
         setProducts(rows.map((product) => ({ ...product, is_pinned: pins.has(product.id) || product.is_pinned })));
       });
     });
+    const stopReset = subscribeOperationalReset(() => {
+      setCart([]);
+      setHeld([]);
+      setProducts([]);
+      setPending(0);
+      void refreshCatalog();
+      void refreshHeld();
+      void refreshPending();
+    });
     const onOnline = () => {
       void flush();
       void refreshCatalog();
       void refreshHeld();
     };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void flush();
+      }
+    };
     window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(() => {
       if (navigator.onLine !== false) {
         void flush();
@@ -191,10 +212,12 @@ function PosBody() {
       alive = false;
       stopLive();
       stopLocal();
+      stopReset();
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(timer);
     };
-  }, [flush, refreshCatalog, refreshHeld]);
+  }, [flush, refreshCatalog, refreshHeld, refreshPending]);
 
   function addProduct(product: PosProduct) {
     if (busy || !product.is_active) {
@@ -348,9 +371,11 @@ function PosBody() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--workspace)] text-[var(--ink)]">
-      <p className="sr-only" role="status">
-        {pending > 0 ? `${pending} بانتظار المزامنة` : "متزامن"}
-      </p>
+      {pending > 0 ? (
+        <p className="sr-only" role="status">
+          {pending} بانتظار المزامنة
+        </p>
+      ) : null}
       <PinnedStrip products={pinnedProducts} disabled={busy} onAdd={addProduct} onUnpin={(id) => {
         const product = products.find((row) => row.id === id);
         if (product) {

@@ -1,5 +1,6 @@
 import { completeOp, enqueueOp, saveOutboxOp } from "@/lib/sync/outbox";
 import { recordSyncOp } from "@/lib/sync/record";
+import { scheduleFlush } from "@/lib/sync/schedule";
 import type { SyncKind } from "@/lib/sync/types";
 
 const inflight = new Map<string, Promise<unknown>>();
@@ -34,6 +35,7 @@ export async function withOutbox<T>(
         status: "failed",
         last_error: "تعذر الدفع إلى السحابة. ستتم إعادة المحاولة تلقائياً.",
       });
+      scheduleFlush(1_200);
       return result;
     } catch (error) {
       console.warn("outbox run failed", error instanceof Error ? error.name : "unknown");
@@ -43,6 +45,7 @@ export async function withOutbox<T>(
         status: "failed",
         last_error: "تعذر الدفع إلى السحابة. ستتم إعادة المحاولة تلقائياً.",
       });
+      scheduleFlush(1_200);
       throw error;
     }
   })();

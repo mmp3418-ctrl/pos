@@ -9,10 +9,11 @@ import { loadInvoices, syncInvoice } from "@/lib/pos/sales";
 import { flushStoreSettings, pullStoreSettings } from "@/lib/settings/rpc";
 import { completeOp, pendingOutbox, saveOutboxOp } from "@/lib/sync/outbox";
 import { recordSyncOp } from "@/lib/sync/record";
+import { maybeApplyAuthoritativeEmpty } from "@/lib/sync/reset-local";
 import { isOpInflight } from "@/lib/sync/track";
 import type { OutboxOp } from "@/lib/sync/types";
 
-const FLUSH_MS = 8_000;
+const FLUSH_MS = 2_500;
 
 let flushing = false;
 let started = false;
@@ -131,6 +132,11 @@ export async function flushOutbox(): Promise<void> {
 }
 
 export async function flushAllPending(): Promise<void> {
+  if (await maybeApplyAuthoritativeEmpty()) {
+    await flushStoreSettings();
+    await flushPendingUsers();
+    return;
+  }
   await flushOutbox();
   await flushPendingCatalog();
   await flushDomainOps();

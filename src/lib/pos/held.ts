@@ -1,9 +1,10 @@
 import { createClient } from "@/lib/supabase/client";
-import { idbDelete, idbGetAll, idbPut, POS_HELD } from "@/lib/pos/idb";
+import { idbClearStores, idbDelete, idbDeleteMissing, idbGetAll, idbPut, POS_HELD } from "@/lib/pos/idb";
 import { computeCartTotals } from "@/lib/pos/money";
 import { newId } from "@/lib/pos/id";
 import type { CartItem, HeldInvoice } from "@/lib/pos/types";
-import { completeOp, enqueueOp } from "@/lib/sync/outbox";
+import { completeOp, enqueueOp, hasPendingKind } from "@/lib/sync/outbox";
+import { isLocalNewer } from "@/lib/sync/merge-list";
 import { withOutbox } from "@/lib/sync/track";
 
 function asHeld(value: unknown): HeldInvoice | null {
@@ -137,19 +138,35 @@ export async function pullHeldInvoices(): Promise<HeldInvoice[]> {
       return local.filter((row) => !row.discarded);
     }
     const remote = (result.data ?? []).map((row) => asHeld(row)).filter((row): row is HeldInvoice => Boolean(row));
-    const byId = new Map(local.map((row) => [row.id, row]));
+    const wipeMissing = !(await hasPendingKind("held"));
+    const byId = new Map<string, HeldInvoice>();
+    if (!wipeMissing) {
+      for (const row of local) {
+        byId.set(row.id, row);
+      }
+    }
     for (const invoice of remote) {
-      if (discarded.has(invoice.id)) {
+      if (!wipeMissing && discarded.has(invoice.id)) {
         continue;
       }
       const current = byId.get(invoice.id);
+      if (current && isLocalNewer(current, invoice)) {
+        continue;
+      }
       if (!current || invoice.updated_at >= current.updated_at) {
         byId.set(invoice.id, { ...invoice, sync_status: "synced", discarded: false });
       }
     }
     const merged = [...byId.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    if (wipeMissing && merged.length === 0) {
+      await idbClearStores([POS_HELD]);
+      return [];
+    }
     for (const invoice of merged) {
       await idbPut(POS_HELD, invoice);
+    }
+    if (wipeMissing) {
+      await idbDeleteMissing(POS_HELD, new Set(merged.map((row) => row.id)));
     }
     return merged.filter((row) => !row.discarded);
   } catch (error) {

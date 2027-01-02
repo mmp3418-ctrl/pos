@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SETTINGS_FIELD } from "@/components/settings/field";
 import { CURRENCY_OPTIONS, type CurrencyCode, type StoreSettings } from "@/lib/settings/types";
 import { DEFAULT_STORE_NAME } from "@/lib/store-defaults";
+import { wipeOperationalLocalData } from "@/lib/sync/reset-local";
 
 export function OrganizationSection({
   settings,
@@ -21,6 +22,8 @@ export function OrganizationSection({
   const [taxNumber, setTaxNumber] = useState(settings.organization.tax_number);
   const [currency, setCurrency] = useState<CurrencyCode>(settings.organization.currency);
   const [busy, setBusy] = useState(false);
+  const [confirmWipe, setConfirmWipe] = useState(false);
+  const [wiping, setWiping] = useState(false);
   const lock = useRef(false);
 
   useEffect(() => {
@@ -87,11 +90,51 @@ export function OrganizationSection({
           </select>
         </label>
         <div className="flex items-end">
-          <button type="submit" className="btn-pos-primary w-full md:w-auto" disabled={busy || pending}>
+          <button type="submit" className="btn-pos-primary w-full md:w-auto" disabled={busy || pending || wiping}>
             {busy ? "جارٍ الحفظ..." : "حفظ إعدادات المنشأة"}
           </button>
         </div>
       </form>
+      <div className="mt-6 border-t border-[var(--border)] pt-4">
+        <h3 className="text-sm font-semibold">مسح بيانات التشغيل</h3>
+        <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+          يمسح الأصناف والفواتير والمعلّقات والمرتجعات والمصروفات والمثبتات وطابور المزامنة وعداد الفواتير. لا يمس اسم المحل أو تسجيل الدخول.
+        </p>
+        {confirmWipe ? (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-pos min-h-11"
+              disabled={wiping}
+              onClick={() => setConfirmWipe(false)}
+            >
+              إلغاء
+            </button>
+            <button
+              type="button"
+              className="btn-pos min-h-11 border-[var(--danger)] text-[var(--danger)]"
+              disabled={wiping}
+              onClick={() => {
+                void (async () => {
+                  setWiping(true);
+                  try {
+                    await wipeOperationalLocalData();
+                    setConfirmWipe(false);
+                  } finally {
+                    setWiping(false);
+                  }
+                })();
+              }}
+            >
+              {wiping ? "جارٍ المسح..." : "تأكيد المسح"}
+            </button>
+          </div>
+        ) : (
+          <button type="button" className="btn-pos mt-3 min-h-11" disabled={wiping} onClick={() => setConfirmWipe(true)}>
+            مسح البيانات المحلية
+          </button>
+        )}
+      </div>
     </section>
   );
 }
